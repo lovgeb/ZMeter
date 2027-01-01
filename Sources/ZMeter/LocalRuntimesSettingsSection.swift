@@ -126,57 +126,24 @@ struct LocalRuntimesSettingsSection: View {
                 .font(ZType.microMedium)
                 .foregroundStyle(.secondary)
             Spacer(minLength: 6)
-            portTextField(for: kind, isDirty: isDirty)
-            applyPortButton(for: kind, isDirty: isDirty)
-        }
-    }
-
-    private func portTextField(for kind: LocalRuntimeKind, isDirty: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        let fill = colorScheme == .dark ? Color.black.opacity(0.32) : Color.primary.opacity(0.05)
-        let stroke = Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10)
-        return TextField(
-            String(kind.defaultPort),
-            text: Binding(
-                get: {
-                    portInputs[kind]
-                        ?? String(store.quotaSettings.localRuntimeSettings.port(for: kind))
-                },
-                set: { portInputs[kind] = $0 }
-            )
-        )
-        .textFieldStyle(.plain)
-        .font(.system(size: 11, weight: .regular, design: .monospaced).monospacedDigit())
-        .multilineTextAlignment(.trailing)
-        .frame(width: 68)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3.5)
-        .background(fill, in: shape)
-        .overlay { shape.strokeBorder(stroke, lineWidth: 0.5) }
-        .onSubmit {
-            if isDirty {
+            SettingsMonospacedTextField(
+                placeholder: String(kind.defaultPort),
+                text: Binding(
+                    get: {
+                        portInputs[kind]
+                            ?? String(store.quotaSettings.localRuntimeSettings.port(for: kind))
+                    },
+                    set: { portInputs[kind] = $0 }
+                )
+            ) {
+                if isDirty {
+                    applyPort(for: kind)
+                }
+            }
+            SettingsApplyButton(isDirty: isDirty) {
                 applyPort(for: kind)
             }
         }
-    }
-
-    private func applyPortButton(for kind: LocalRuntimeKind, isDirty: Bool) -> some View {
-        let applyFill: Color = isDirty
-            ? Color.accentColor
-            : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06)
-        return Button {
-            applyPort(for: kind)
-        } label: {
-            Text(L("Apply"))
-                .font(ZType.microSemibold)
-                .foregroundStyle(isDirty ? Color.white : Color.secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3.5)
-                .background(applyFill, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(!isDirty)
-        .opacity(isDirty ? 1.0 : 0.6)
     }
 
     private func applyPort(for kind: LocalRuntimeKind) {
