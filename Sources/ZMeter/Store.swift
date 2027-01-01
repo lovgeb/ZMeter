@@ -2531,6 +2531,8 @@ final class Store: ObservableObject {
                 || previous.dailySpendCapUSD != sanitized.dailySpendCapUSD
                 || previous.monthlySpendCapUSD != sanitized.monthlySpendCapUSD
                 || previous.preferredCurrency != sanitized.preferredCurrency
+                || previous.highContrastStatusColors != sanitized.highContrastStatusColors
+                || previous.statusColorOverrides != sanitized.statusColorOverrides
                 || languageChanged
             if widgetDisplayChanged {
                 syncWidgetSnapshot(immediateReload: true, context: context)

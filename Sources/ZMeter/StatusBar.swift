@@ -114,9 +114,23 @@ extension StatusBarRingStyle {
 /// per-provider style selector pills.
 struct StatusBarStyleGlyph: View {
     let style: StatusBarProviderStyle
+    var highContrastStatusColors: Bool?
+    var statusColorOverrides: StatusColorOverrides?
+
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.statusColorPreferences) private var environmentStatusColorPreferences
+
+    private var resolvedPreferences: StatusColorPreferences {
+        StatusColorPreferences(
+            highContrast: highContrastStatusColors ?? environmentStatusColorPreferences.highContrast,
+            overrides: statusColorOverrides ?? environmentStatusColorPreferences.overrides
+        )
+    }
 
     var body: some View {
+        let preferences = resolvedPreferences
+        let useHighContrast = preferences.effectiveHighContrast(for: colorSchemeContrast)
         Group {
             switch style {
             case .rainbowRings:
@@ -133,8 +147,22 @@ struct StatusBarStyleGlyph: View {
                     .scaleEffect(12.0 / 16.0)
             case .bars:
                 HStack(alignment: .bottom, spacing: 1.5) {
-                    miniBar(filledHeight: 8.5, fill: SharedQuotaColors.positive(for: colorScheme))
-                    miniBar(filledHeight: 5.5, fill: SharedQuotaColors.warning(for: colorScheme))
+                    miniBar(
+                        filledHeight: 8.5,
+                        fill: SharedQuotaColors.positive(
+                            for: colorScheme,
+                            highContrast: useHighContrast,
+                            overrides: preferences.overrides
+                        )
+                    )
+                    miniBar(
+                        filledHeight: 5.5,
+                        fill: SharedQuotaColors.warning(
+                            for: colorScheme,
+                            highContrast: useHighContrast,
+                            overrides: preferences.overrides
+                        )
+                    )
                 }
                 .frame(width: 12, height: 11, alignment: .center)
             case .monochromeBars:
@@ -180,6 +208,15 @@ struct StatusBarContent: Equatable {
     let providerStatuses: [String: ProviderServiceStatus]
     let allQuotas: [ProviderQuota]
     let hidePersonalInfo: Bool
+    let highContrastStatusColors: Bool
+    let statusColorOverrides: StatusColorOverrides
+
+    var statusColorPreferences: StatusColorPreferences {
+        StatusColorPreferences(
+            highContrast: highContrastStatusColors,
+            overrides: statusColorOverrides
+        )
+    }
 
     init(
         mode: StatusBarQuotaMode,
@@ -197,7 +234,9 @@ struct StatusBarContent: Equatable {
         lastSuccessfulQuotaFetch: Date? = nil,
         providerStatuses: [String: ProviderServiceStatus] = [:],
         allQuotas: [ProviderQuota] = [],
-        hidePersonalInfo: Bool = false
+        hidePersonalInfo: Bool = false,
+        highContrastStatusColors: Bool = false,
+        statusColorOverrides: StatusColorOverrides = .empty
     ) {
         self.mode = mode
         self.layoutMode = layoutMode
@@ -221,6 +260,8 @@ struct StatusBarContent: Equatable {
         self.providerStatuses = activeIncidents
         self.allQuotas = allQuotas
         self.hidePersonalInfo = hidePersonalInfo
+        self.highContrastStatusColors = highContrastStatusColors
+        self.statusColorOverrides = statusColorOverrides.sanitized
         readoutText = StatusBarView.readoutText(
             mode: mode, tokens: formattedTodayTokens, spend: formattedSpendReadout, readoutMode: readoutMode,
             quotaOrientation: quotaOrientation, resetTimeDisplayStyle: resetTimeDisplayStyle, now: statusBarNow
@@ -255,6 +296,8 @@ struct StatusBarContent: Equatable {
             && lhs.lastSuccessfulQuotaFetch == rhs.lastSuccessfulQuotaFetch
             && lhs.providerStatuses == rhs.providerStatuses
             && lhs.hidePersonalInfo == rhs.hidePersonalInfo
+            && lhs.highContrastStatusColors == rhs.highContrastStatusColors
+            && lhs.statusColorOverrides == rhs.statusColorOverrides
     }
 }
 
@@ -319,7 +362,9 @@ final class StatusBarState: ObservableObject {
             lastSuccessfulQuotaFetch: lastSuccessfulQuotaFetch,
             providerStatuses: providerStatuses,
             allQuotas: quotas,
-            hidePersonalInfo: quotaSettings.hidePersonalInfo
+            hidePersonalInfo: quotaSettings.hidePersonalInfo,
+            highContrastStatusColors: quotaSettings.highContrastStatusColors,
+            statusColorOverrides: quotaSettings.statusColorOverrides
         )
         return update(content: next)
     }
@@ -340,6 +385,7 @@ struct StatusBarView: View {
 
     var body: some View {
         let content = state.content
+        let colorPreferences = content.statusColorPreferences
         Group {
             if let rows = content.stackedRowReadouts, rows.count == 2, content.mode.items.count == 2 {
                 stackedRowsView(content: content, rows: rows)
@@ -353,7 +399,8 @@ struct StatusBarView: View {
                         now: content.paceReferenceDate,
                         providerSeverities: content.providerStatuses.mapValues(\.severity),
                         layoutMode: content.layoutMode,
-                        showMonogramForSingleItem: content.showsMonogramForSingleItem
+                        showMonogramForSingleItem: content.showsMonogramForSingleItem,
+                        statusColorPreferences: colorPreferences
                     )
                     if let readout = content.readoutText {
                         Text(readout)
@@ -365,6 +412,7 @@ struct StatusBarView: View {
                 }
             }
         }
+        .statusColorPreferences(colorPreferences)
         .padding(.horizontal, 4)
         .frame(maxHeight: .infinity, alignment: .center)
         .animation(nil, value: content.mode)
@@ -372,6 +420,8 @@ struct StatusBarView: View {
         .animation(nil, value: content.readoutMode)
         .animation(nil, value: content.quotaOrientation)
         .animation(nil, value: content.resetTimeDisplayStyle)
+        .animation(nil, value: content.highContrastStatusColors)
+        .animation(nil, value: content.statusColorOverrides)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(content.accessibilityText)
     }

@@ -21,6 +21,8 @@ import Foundation
         public var monogram: String?
 
         @Environment(\.colorScheme) private var colorScheme
+        @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+        @Environment(\.statusColorPreferences) private var statusColorPreferences
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         public init(
@@ -90,15 +92,29 @@ import Foundation
         }
 
         private func barFillColor(remainingPercent: Double?, pace: QuotaPaceAssessment?) -> Color {
+            let highContrast = statusColorPreferences.effectiveHighContrast(for: colorSchemeContrast)
+            let overrides = statusColorPreferences.overrides
             switch Self.fillTone(remainingPercent: remainingPercent, pace: pace, monochrome: monochrome) {
             case .primary:
-                Color.primary
+                return Color.primary
             case .positive:
-                SharedQuotaColors.positive(for: colorScheme)
+                return SharedQuotaColors.positive(
+                    for: colorScheme,
+                    highContrast: highContrast,
+                    overrides: overrides
+                )
             case .warning:
-                SharedQuotaColors.warning(for: colorScheme)
+                return SharedQuotaColors.warning(
+                    for: colorScheme,
+                    highContrast: highContrast,
+                    overrides: overrides
+                )
             case .critical:
-                SharedQuotaColors.critical(for: colorScheme)
+                return SharedQuotaColors.critical(
+                    for: colorScheme,
+                    highContrast: highContrast,
+                    overrides: overrides
+                )
             }
         }
 

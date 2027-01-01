@@ -943,7 +943,15 @@ private let zhMap: [String: String] = [
     "Credits": "额度",
     "Unlimited": "无限制",
     "Show extended quota details": "展开附加配额明细",
-    "Hide extended quota details": "收起附加配额明细"
+    "Hide extended quota details": "收起附加配额明细",
+    "Status colors": "状态颜色",
+    "High contrast": "高对比度",
+    "Uses 4.5:1 status colors; also enabled automatically with macOS Increase Contrast":
+        "使用 4.5:1 高对比度状态色；开启 macOS 增强对比度时自动生效",
+    "Healthy": "充裕",
+    "Warning": "偏低",
+    "Critical": "告急",
+    "Reset to defaults": "恢复默认"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

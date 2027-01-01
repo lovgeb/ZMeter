@@ -235,6 +235,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var localRuntimeSettings: LocalRuntimeSettings = .default
     public var hidePersonalInfo: Bool = false
     public var disableKeychainAccess: Bool = false
+    public var highContrastStatusColors: Bool = false
+    public var statusColorOverrides: StatusColorOverrides = .empty
 
     public static let `default` = QuotaDisplaySettings()
 
@@ -269,7 +271,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         preferredCurrency: PreferredCurrency = .auto,
         localRuntimeSettings: LocalRuntimeSettings = .default,
         hidePersonalInfo: Bool = false,
-        disableKeychainAccess: Bool = false
+        disableKeychainAccess: Bool = false,
+        highContrastStatusColors: Bool = false,
+        statusColorOverrides: StatusColorOverrides = .empty
     ) {
         self.statusBarSourceMode = statusBarSourceMode
         self.statusBarLayoutMode = statusBarLayoutMode
@@ -310,9 +314,11 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.localRuntimeSettings = localRuntimeSettings.sanitized
         self.hidePersonalInfo = hidePersonalInfo
         self.disableKeychainAccess = disableKeychainAccess
+        self.highContrastStatusColors = highContrastStatusColors
+        self.statusColorOverrides = statusColorOverrides.sanitized
     }
 
-    private enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, CodingKey {
         case statusBarSourceMode
         case statusBarLayoutMode
         case statusBarStyle
@@ -344,6 +350,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case localRuntimeSettings
         case hidePersonalInfo
         case disableKeychainAccess
+        case highContrastStatusColors
+        case statusColorOverrides
     }
 
     public init(from decoder: Decoder) throws {
@@ -436,16 +444,13 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         agentMonthlySpendCapsUSD = try SpendBudgetSanitizer.sanitizeAgentCapsUSD(
             container.decodeIfPresent([String: Double].self, forKey: .agentMonthlySpendCapsUSD) ?? [:]
         )
-        preferredCurrency = (try? container.decodeIfPresent(
-            PreferredCurrency.self,
-            forKey: .preferredCurrency
-        )) ?? .auto
-        localRuntimeSettings = (try? container.decodeIfPresent(
-            LocalRuntimeSettings.self,
-            forKey: .localRuntimeSettings
-        ))?.sanitized ?? .default
-        hidePersonalInfo = try container.decodeIfPresent(Bool.self, forKey: .hidePersonalInfo) ?? false
-        disableKeychainAccess = try container.decodeIfPresent(Bool.self, forKey: .disableKeychainAccess) ?? false
+        let auxiliary = Self.decodeAuxiliarySettings(from: container)
+        preferredCurrency = auxiliary.preferredCurrency
+        localRuntimeSettings = auxiliary.localRuntimeSettings
+        hidePersonalInfo = auxiliary.hidePersonalInfo
+        disableKeychainAccess = auxiliary.disableKeychainAccess
+        highContrastStatusColors = auxiliary.highContrastStatusColors
+        statusColorOverrides = auxiliary.statusColorOverrides
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -497,23 +502,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         if sanitizedLocalRuntimes != .default {
             try container.encode(sanitizedLocalRuntimes, forKey: .localRuntimeSettings)
         }
-        try container.encode(hidePersonalInfo, forKey: .hidePersonalInfo)
-        try container.encode(disableKeychainAccess, forKey: .disableKeychainAccess)
-    }
-
-    private func encodeSpendCaps(to container: inout KeyedEncodingContainer<CodingKeys>) throws {
-        try container.encodeIfPresent(
-            SpendBudgetSanitizer.sanitizeCapUSD(dailySpendCapUSD),
-            forKey: .dailySpendCapUSD
-        )
-        try container.encodeIfPresent(
-            SpendBudgetSanitizer.sanitizeCapUSD(monthlySpendCapUSD),
-            forKey: .monthlySpendCapUSD
-        )
-        let sanitizedAgentCaps = SpendBudgetSanitizer.sanitizeAgentCapsUSD(agentMonthlySpendCapsUSD)
-        if !sanitizedAgentCaps.isEmpty {
-            try container.encode(sanitizedAgentCaps, forKey: .agentMonthlySpendCapsUSD)
-        }
+        try encodePrivacyAndStatusColors(to: &container)
     }
 
     public var defaultProviderStyle: StatusBarProviderStyle {
@@ -933,7 +922,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             preferredCurrency: preferredCurrency,
             localRuntimeSettings: localRuntimeSettings.sanitized,
             hidePersonalInfo: hidePersonalInfo,
-            disableKeychainAccess: disableKeychainAccess
+            disableKeychainAccess: disableKeychainAccess,
+            highContrastStatusColors: highContrastStatusColors,
+            statusColorOverrides: statusColorOverrides.sanitized
         )
     }
 
