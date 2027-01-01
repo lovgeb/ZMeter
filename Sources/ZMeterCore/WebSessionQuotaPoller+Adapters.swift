@@ -24,7 +24,7 @@ extension WebSessionQuotaPoller {
                 additionalHeaders: ["anthropic-beta": "oauth-2025-04-20"]
             )
             let response = try await executeRequestAsync(request, runner: runner)
-            try DirectAPIBalancePoller.validateSuccessStatus(response.statusCode)
+            try DirectAPIBalancePoller.validateSuccessStatus(response.statusCode, retryAfter: response.retryAfter)
             return try parseClaudeUsageResponse(response.body)
 
         case let .sessionKey(rawSecret):
@@ -44,7 +44,7 @@ extension WebSessionQuotaPoller {
             if usageResp.statusCode == 401 || usageResp.statusCode == 403 {
                 invalidateCachedClaudeOrg(for: cookieHeader)
             }
-            try DirectAPIBalancePoller.validateSuccessStatus(usageResp.statusCode)
+            try DirectAPIBalancePoller.validateSuccessStatus(usageResp.statusCode, retryAfter: usageResp.retryAfter)
             return try parseClaudeUsageResponse(usageResp.body)
 
         case .localToken:
@@ -71,7 +71,7 @@ extension WebSessionQuotaPoller {
                 additionalHeaders: ["anthropic-beta": "oauth-2025-04-20"]
             )
             let response = try executeRequest(request, runner: runner)
-            try DirectAPIBalancePoller.validateSuccessStatus(response.statusCode)
+            try DirectAPIBalancePoller.validateSuccessStatus(response.statusCode, retryAfter: response.retryAfter)
             return try parseClaudeUsageResponse(response.body)
 
         case let .sessionKey(rawSecret):
@@ -91,7 +91,7 @@ extension WebSessionQuotaPoller {
             if usageResp.statusCode == 401 || usageResp.statusCode == 403 {
                 invalidateCachedClaudeOrg(for: cookieHeader)
             }
-            try DirectAPIBalancePoller.validateSuccessStatus(usageResp.statusCode)
+            try DirectAPIBalancePoller.validateSuccessStatus(usageResp.statusCode, retryAfter: usageResp.retryAfter)
             return try parseClaudeUsageResponse(usageResp.body)
 
         case .localToken:
@@ -158,7 +158,7 @@ extension WebSessionQuotaPoller {
         }
         let request = try makeCodexRequest(url: url, credential: credential, timeout: timeout)
         let response = try await executeRequestAsync(request, runner: runner)
-        try DirectAPIBalancePoller.validateSuccessStatus(response.statusCode)
+        try DirectAPIBalancePoller.validateSuccessStatus(response.statusCode, retryAfter: response.retryAfter)
         return try parseCodexUsageResponse(response.body)
     }
 
@@ -172,7 +172,7 @@ extension WebSessionQuotaPoller {
         }
         let request = try makeCodexRequest(url: url, credential: credential, timeout: timeout)
         let response = try executeRequest(request, runner: runner)
-        try DirectAPIBalancePoller.validateSuccessStatus(response.statusCode)
+        try DirectAPIBalancePoller.validateSuccessStatus(response.statusCode, retryAfter: response.retryAfter)
         return try parseCodexUsageResponse(response.body)
     }
 
@@ -257,7 +257,7 @@ extension WebSessionQuotaPoller {
         }
         let req = makeSessionRequest(url: orgsURL, cookieHeader: cookieHeader, timeout: timeout)
         let resp = try await executeRequestAsync(req, runner: runner)
-        try DirectAPIBalancePoller.validateSuccessStatus(resp.statusCode)
+        try DirectAPIBalancePoller.validateSuccessStatus(resp.statusCode, retryAfter: resp.retryAfter)
         guard let orgID = parseFirstOrganizationID(from: resp.body) else {
             throw DirectAPIBalanceError.malformedResponse("Claude organizations response missing organization UUID")
         }
@@ -278,7 +278,7 @@ extension WebSessionQuotaPoller {
         }
         let req = makeSessionRequest(url: orgsURL, cookieHeader: cookieHeader, timeout: timeout)
         let resp = try executeRequest(req, runner: runner)
-        try DirectAPIBalancePoller.validateSuccessStatus(resp.statusCode)
+        try DirectAPIBalancePoller.validateSuccessStatus(resp.statusCode, retryAfter: resp.retryAfter)
         guard let orgID = parseFirstOrganizationID(from: resp.body) else {
             throw DirectAPIBalanceError.malformedResponse("Claude organizations response missing organization UUID")
         }

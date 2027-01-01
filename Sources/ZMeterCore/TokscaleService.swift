@@ -253,6 +253,7 @@ public enum QuotaSource: Codable, Equatable, Hashable, Sendable {
 public enum QuotaErrorCategory: String, Codable, Equatable, Sendable {
     case binaryNotFound = "binary_not_found"
     case authExpired = "auth_expired"
+    case rateLimited = "rate_limited"
     case timeout
     case executionFailed = "execution_failed"
     case invalidOutput = "invalid_output"
@@ -264,6 +265,8 @@ public enum QuotaErrorCategory: String, Codable, Equatable, Sendable {
             L("CLI not found", chinese: chinese)
         case .authExpired:
             L("expired credentials", chinese: chinese)
+        case .rateLimited:
+            L("rate limited", chinese: chinese)
         case .timeout:
             L("timed out", chinese: chinese)
         case .executionFailed:
@@ -607,6 +610,7 @@ public final class TokscaleService {
     let cursorStateDBURL: URL?
     let ghAuthTokenProvider: (() -> String?)?
     let userDefaults: UserDefaults
+    public let backoffStore: QuotaBackoffStore
     private let negativeCacheTTL: TimeInterval
     let now: () -> Date
     private let tokscaleCandidatePaths: [String]
@@ -656,6 +660,7 @@ public final class TokscaleService {
         ghAuthTokenProvider: (() -> String?)? = nil,
         extensionsDirectoryURL: URL? = nil,
         userDefaults: UserDefaults = .standard,
+        backoffStore: QuotaBackoffStore? = nil,
         negativeCacheTTL: TimeInterval = 900,
         now: @escaping () -> Date = Date.init,
         tokscaleCandidatePaths: [String]? = nil,
@@ -685,27 +690,12 @@ public final class TokscaleService {
         self.ghAuthTokenProvider = ghAuthTokenProvider
             ?? (useProductionLocalFallbacks ? { ProviderCredentialRegistry.readGitHubCLIToken() } : nil)
         self.userDefaults = userDefaults
+        self.backoffStore = backoffStore ?? QuotaBackoffStore(defaults: userDefaults)
         self.negativeCacheTTL = negativeCacheTTL
         self.now = now
-        self.tokscaleCandidatePaths = tokscaleCandidatePaths ?? [
-            "/opt/homebrew/bin/tokscale",
-            "/usr/local/bin/tokscale",
-            home + "/.npm-global/bin/tokscale",
-            home + "/.volta/bin/tokscale"
-        ]
-        self.ompCandidatePaths = ompCandidatePaths ?? [
-            "/opt/homebrew/bin/omp",
-            "/usr/local/bin/omp",
-            home + "/bin/omp",
-            home + "/.local/bin/omp",
-            home + "/.bun/bin/omp"
-        ]
-        self.agyCandidatePaths = agyCandidatePaths ?? [
-            "/opt/homebrew/bin/agy",
-            "/usr/local/bin/agy",
-            home + "/.local/bin/agy",
-            home + "/bin/agy"
-        ]
+        self.tokscaleCandidatePaths = tokscaleCandidatePaths ?? Self.defaultTokscalePaths(home: home)
+        self.ompCandidatePaths = ompCandidatePaths ?? Self.defaultOmpPaths(home: home)
+        self.agyCandidatePaths = agyCandidatePaths ?? Self.defaultAgyPaths(home: home)
         self.environmentProvider = environmentProvider
             ?? (useProductionLocalFallbacks ? { ProcessInfo.processInfo.environment } : { [:] })
         self.shellWhichProvider = shellWhichProvider ?? Self.shellWhich
@@ -2067,5 +2057,35 @@ public final class TokscaleService {
         ].compactMap { $0 }
         guard let start = candidates.min() else { return data }
         return Data(data[start...])
+    }
+}
+
+private extension TokscaleService {
+    static func defaultTokscalePaths(home: String) -> [String] {
+        [
+            "/opt/homebrew/bin/tokscale",
+            "/usr/local/bin/tokscale",
+            home + "/.npm-global/bin/tokscale",
+            home + "/.volta/bin/tokscale"
+        ]
+    }
+
+    static func defaultOmpPaths(home: String) -> [String] {
+        [
+            "/opt/homebrew/bin/omp",
+            "/usr/local/bin/omp",
+            home + "/bin/omp",
+            home + "/.local/bin/omp",
+            home + "/.bun/bin/omp"
+        ]
+    }
+
+    static func defaultAgyPaths(home: String) -> [String] {
+        [
+            "/opt/homebrew/bin/agy",
+            "/usr/local/bin/agy",
+            home + "/.local/bin/agy",
+            home + "/bin/agy"
+        ]
     }
 }

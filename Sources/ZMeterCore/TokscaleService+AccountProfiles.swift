@@ -24,15 +24,17 @@ public extension TokscaleService {
 
     func fetchQuota(
         profiles: [AccountProfile] = [],
+        ignoreBackoff: Bool = false,
         completion: @escaping (Result<QuotaFetchResult, Error>) -> Void
     ) {
-        fetchQuota(profiles: profiles) { result, _ in
+        fetchQuota(profiles: profiles, ignoreBackoff: ignoreBackoff) { result, _ in
             completion(result)
         }
     }
 
     func fetchQuota(
         profiles: [AccountProfile] = [],
+        ignoreBackoff: Bool = false,
         completion: @escaping (Result<QuotaFetchResult, Error>, APIKeyState) -> Void
     ) {
         quotaQueue.async { [self] in
@@ -51,6 +53,7 @@ public extension TokscaleService {
                 let fetched = await runConcurrentQuotaSourcesAsync(
                     profiles: profiles,
                     extraEnv: extraEnv,
+                    ignoreBackoff: ignoreBackoff,
                     queue: quotaWorkerQueue
                 )
 
@@ -60,7 +63,8 @@ public extension TokscaleService {
                     agyResult: fetched.agy,
                     extensionResults: fetched.extensions,
                     directAPIResults: fetched.directAPI,
-                    webSessionResults: fetched.webSession
+                    webSessionResults: fetched.webSession,
+                    at: now()
                 )
                 completion(assembled, keyState)
             }

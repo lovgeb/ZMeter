@@ -7,10 +7,12 @@ import Foundation
 public struct DirectAPIHTTPResponse: Equatable, Sendable {
     public let statusCode: Int
     public let body: Data
+    public let retryAfter: TimeInterval?
 
-    public init(statusCode: Int, body: Data) {
+    public init(statusCode: Int, body: Data, retryAfter: TimeInterval? = nil) {
         self.statusCode = statusCode
         self.body = body
+        self.retryAfter = retryAfter
     }
 }
 
@@ -18,6 +20,7 @@ public struct DirectAPIHTTPResponse: Equatable, Sendable {
 public enum DirectAPIBalanceError: Error, Equatable, Sendable {
     case invalidURL
     case authenticationFailed(statusCode: Int)
+    case rateLimited(retryAfter: TimeInterval?)
     case httpStatus(Int)
     case timedOut
     case disallowedRedirect
@@ -31,6 +34,11 @@ public enum DirectAPIBalanceError: Error, Equatable, Sendable {
             return "Invalid HTTPS endpoint URL"
         case let .authenticationFailed(statusCode):
             return "HTTP \(statusCode) authentication failed"
+        case let .rateLimited(retryAfter):
+            if let retryAfter, retryAfter.isFinite, retryAfter > 0 {
+                return "HTTP 429 rate limited (retry after \(Int(ceil(retryAfter)))s)"
+            }
+            return "HTTP 429 rate limited"
         case let .httpStatus(code):
             return "HTTP \(code)"
         case .timedOut:
@@ -152,7 +160,11 @@ public enum DirectAPIHTTPTransport {
                 delegate: delegate,
                 timeout: effectiveTimeout
             )
-            return DirectAPIHTTPResponse(statusCode: response.statusCode, body: response.body)
+            return DirectAPIHTTPResponse(
+                statusCode: response.statusCode,
+                body: response.body,
+                retryAfter: response.retryAfter
+            )
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -259,7 +271,12 @@ public enum DirectAPIHTTPTransport {
                     if http.expectedContentLength > Int64(maxResponseBytes) || body.count > maxResponseBytes {
                         box.store(.failure(DirectAPIBalanceError.responseTooLarge(maxBytes: maxResponseBytes)))
                     } else {
-                        box.store(.success(DirectAPIHTTPResponse(statusCode: http.statusCode, body: body)))
+                        let retryAfter = parseRetryAfter(http.value(forHTTPHeaderField: "Retry-After"))
+                        box.store(.success(DirectAPIHTTPResponse(
+                            statusCode: http.statusCode,
+                            body: body,
+                            retryAfter: retryAfter
+                        )))
                     }
                 } else {
                     box.store(.failure(DirectAPIBalanceError.networkError("Invalid HTTP response")))
@@ -296,12 +313,48 @@ public enum DirectAPIHTTPTransport {
                     configuration: config,
                     session: pooledSession
                 )
-                return DirectAPIHTTPResponse(statusCode: response.statusCode, body: response.body)
+                return DirectAPIHTTPResponse(
+                    statusCode: response.statusCode,
+                    body: response.body,
+                    retryAfter: response.retryAfter
+                )
             } catch {
                 throw mapTransportError(error)
             }
         }
     #endif
+}
+
+public extension DirectAPIHTTPTransport {
+    /// Parses an HTTP `Retry-After` header value supporting both RFC 9110 delta-seconds
+    /// and HTTP-date formats (IMF-fixdate, RFC 850, and ANSI C asctime). Returns `nil`
+    /// for missing or invalid values.
+    static func parseRetryAfter(_ rawValue: String?, now: Date = Date()) -> TimeInterval? {
+        guard let rawValue else { return nil }
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        if trimmed.allSatisfy({ $0 >= "0" && $0 <= "9" }), let seconds = Int(trimmed) {
+            return TimeInterval(seconds)
+        }
+
+        for format in retryAfterDateFormats {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            formatter.dateFormat = format
+            if let date = formatter.date(from: trimmed) {
+                return max(0, date.timeIntervalSince(now))
+            }
+        }
+        return nil
+    }
+
+    private static let retryAfterDateFormats = [
+        "EEE, dd MMM yyyy HH:mm:ss zzz",
+        "EEEE, dd-MMM-yy HH:mm:ss zzz",
+        "EEE MMM d HH:mm:ss yyyy"
+    ]
 }
 
 #if canImport(FoundationNetworking)

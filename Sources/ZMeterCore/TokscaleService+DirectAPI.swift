@@ -9,7 +9,8 @@ extension TokscaleService {
     }
 
     func pollDirectAPIBalancesAsync(
-        profiles: [AccountProfile]
+        profiles: [AccountProfile],
+        ignoreBackoff: Bool = false
     ) async -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
         let pausedDirectProviders = Set(
             profiles
@@ -22,12 +23,16 @@ extension TokscaleService {
             localConfigURL: localConfigURL,
             pausedProviderKeys: pausedDirectProviders,
             runner: resolvedAsyncDirectAPIRunner,
-            ghAuthTokenProvider: ghAuthTokenProvider
+            ghAuthTokenProvider: ghAuthTokenProvider,
+            backoffStore: backoffStore,
+            ignoreBackoff: ignoreBackoff,
+            now: now()
         )
     }
 
     func enqueueDirectAPIBalances(
         profiles: [AccountProfile],
+        ignoreBackoff: Bool = false,
         into group: DispatchGroup,
         on queue: DispatchQueue,
         completion: @escaping ([(provider: String, result: Result<[ProviderQuota], Error>)]) -> Void
@@ -46,18 +51,22 @@ extension TokscaleService {
             group: group,
             runner: directAPIResponseRunner,
             ghAuthTokenProvider: ghAuthTokenProvider,
+            backoffStore: backoffStore,
+            ignoreBackoff: ignoreBackoff,
+            now: now(),
             completion: completion
         )
     }
 
     func pollDirectAPIBalances(
         profiles: [AccountProfile],
+        ignoreBackoff: Bool = false,
         queue: DispatchQueue
     ) -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
         let group = DispatchGroup()
         let lock = NSLock()
         var results: [(provider: String, result: Result<[ProviderQuota], Error>)] = []
-        enqueueDirectAPIBalances(profiles: profiles, into: group, on: queue) { snapshot in
+        enqueueDirectAPIBalances(profiles: profiles, ignoreBackoff: ignoreBackoff, into: group, on: queue) { snapshot in
             lock.lock()
             results = snapshot
             lock.unlock()
