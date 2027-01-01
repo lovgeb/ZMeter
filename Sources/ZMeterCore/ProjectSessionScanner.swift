@@ -45,19 +45,7 @@ public final class ProjectSessionScanner: @unchecked Sendable {
     public static let defaultColdReconciliationInterval: TimeInterval = SessionFileDiscovery
         .defaultColdReconciliationInterval
 
-    enum SourceKind {
-        case claude
-        case omp
-        case codex
-
-        var clientID: String {
-            switch self {
-            case .claude: "claude"
-            case .omp: OmpReader.clientID
-            case .codex: "codex"
-            }
-        }
-    }
+    typealias DiscoveredFile = DiscoveredSessionFile<JSONLSessionSourceKind>
 
     struct CachedSessionFile: IncrementalSessionCacheEntry, Codable, Equatable {
         var mtime: Double
@@ -73,19 +61,6 @@ public final class ProjectSessionScanner: @unchecked Sendable {
 
         var activityTimestamp: Double? { last }
     }
-
-    typealias DiscoveredFile = DiscoveredSessionFile<SourceKind>
-
-    static let cwdNeedle = Data("\"cwd\"".utf8)
-    static let usageNeedle = Data("\"usage\"".utf8)
-    static let workingDirNeedle = Data("\"workingDirectory\"".utf8)
-    static let projectDirNeedle = Data("\"projectDir\"".utf8)
-    static let workspaceNeedle = Data("\"workspace\"".utf8)
-    static let tokenUsageNeedle = Data("token_usage".utf8)
-    static let modelNeedle = Data("\"model\"".utf8)
-    static let gitBranchNeedle = Data("\"gitBranch\"".utf8)
-    static let gitBranchSnakeNeedle = Data("\"git_branch\"".utf8)
-    static let branchNeedle = Data("\"branch\"".utf8)
 
     private let queue = DispatchQueue(label: "zmeter.project.scanner", qos: .utility)
     private let lock = NSLock()
@@ -155,9 +130,9 @@ public final class ProjectSessionScanner: @unchecked Sendable {
         )
         let syncResult = store.sync(
             sources: [
-                (SessionFileDiscovery.claudeRoots(custom: customClaudeRoots), SourceKind.claude),
-                (SessionFileDiscovery.ompRoots(custom: customOmpRoots), SourceKind.omp),
-                (SessionFileDiscovery.codexRoots(custom: customCodexRoots), SourceKind.codex)
+                (SessionFileDiscovery.claudeRoots(custom: customClaudeRoots), JSONLSessionSourceKind.claude),
+                (SessionFileDiscovery.ompRoots(custom: customOmpRoots), JSONLSessionSourceKind.omp),
+                (SessionFileDiscovery.codexRoots(custom: customCodexRoots), JSONLSessionSourceKind.codex)
             ],
             request: request
         ) { file, existing in

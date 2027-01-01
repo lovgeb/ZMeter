@@ -120,19 +120,19 @@ extension Store {
         let targetKey = ProviderCatalog.normalizeProviderKey(rawProviderKey)
         guard !targetKey.isEmpty else { return }
         clearSessionKeyDraft(forProvider: targetKey)
-        apiKeyStateRevision &+= 1
-        let revision = apiKeyStateRevision
         providerStatusNotices.removeValue(forKey: targetKey)
-        service.deleteSessionKeyFromKeychain(forProvider: targetKey) { [weak self] _, state in
-            DispatchQueue.main.async {
-                guard let self, revision == self.apiKeyStateRevision else { return }
-                self.providerKeySources[targetKey] = state.source
-                self.providerKeychainPresence[targetKey] = state.hasKeychainKey
-                self.updateWebCredentialPresence(for: targetKey, hasAPIKey: state.hasKeychainKey, hasSessionKey: false)
-                self.maybeFetchQuota(force: true, immediateWidgetReload: true)
-                self.onUpdate?()
+        clearKeychainCredential(
+            delete: { completion in
+                service.deleteSessionKeyFromKeychain(forProvider: targetKey) { _, state in
+                    completion(state)
+                }
+            },
+            applyClearedState: { store, state in
+                store.providerKeySources[targetKey] = state.source
+                store.providerKeychainPresence[targetKey] = state.hasKeychainKey
+                store.updateWebCredentialPresence(for: targetKey, hasAPIKey: state.hasKeychainKey, hasSessionKey: false)
             }
-        }
+        )
     }
 
     func startBrowserOAuthSignIn(forProvider rawProviderKey: String) {
@@ -238,18 +238,18 @@ extension Store {
         guard !targetKey.isEmpty else { return }
         cancelBrowserOAuthSignIn(forProvider: targetKey, clearNotice: true)
         oauthCallbackURLDrafts.removeValue(forKey: targetKey)
-        apiKeyStateRevision &+= 1
-        let revision = apiKeyStateRevision
-        service.deleteOAuthTokenFromKeychain(forProvider: targetKey) { [weak self] _, state in
-            DispatchQueue.main.async {
-                guard let self, revision == self.apiKeyStateRevision else { return }
-                self.providerKeySources[targetKey] = state.source
-                self.providerKeychainPresence[targetKey] = state.hasKeychainKey
-                self.updateWebCredentialPresence(for: targetKey, hasAPIKey: state.hasKeychainKey, hasOAuthToken: false)
-                self.maybeFetchQuota(force: true, immediateWidgetReload: true)
-                self.onUpdate?()
+        clearKeychainCredential(
+            delete: { completion in
+                service.deleteOAuthTokenFromKeychain(forProvider: targetKey) { _, state in
+                    completion(state)
+                }
+            },
+            applyClearedState: { store, state in
+                store.providerKeySources[targetKey] = state.source
+                store.providerKeychainPresence[targetKey] = state.hasKeychainKey
+                store.updateWebCredentialPresence(for: targetKey, hasAPIKey: state.hasKeychainKey, hasOAuthToken: false)
             }
-        }
+        )
     }
 
     func handleOAuthListenerReady(port: Int, config: BrowserOAuthProviderConfig, state: String) {

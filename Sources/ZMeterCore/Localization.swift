@@ -941,7 +941,17 @@ private let zhMap: [String: String] = [
         "后台刷新不会弹出钥匙串密码提示。同时支持 ZMETER_DISABLE_KEYCHAIN_ACCESS=1。",
     "Enable Keychain access above to save keys in macOS Keychain": "在上方启用钥匙串访问以将密钥保存到 macOS 钥匙串",
     "Keychain access is disabled. Credentials resolve from environment variables and local config.":
-        "已禁用钥匙串访问。凭据将从环境变量和本地配置解析。"
+        "已禁用钥匙串访问。凭据将从环境变量和本地配置解析。",
+    "Models & Extra Usage": "模型限额与额外用量",
+    "Additional Limits & Credits": "附加限额与额度余额",
+    "Model Limits": "模型限额",
+    "Additional Quotas": "附加配额",
+    "Extra Usage": "额外用量",
+    "Extra": "额外",
+    "Credits": "额度",
+    "Unlimited": "无限制",
+    "Show extended quota details": "展开附加配额明细",
+    "Hide extended quota details": "收起附加配额明细"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

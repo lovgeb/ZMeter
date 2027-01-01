@@ -216,8 +216,8 @@ extension StatusBarView {
             return nil
         case .percent, .resetCountdown, .percentAndReset:
             return mode.items.map { item in
-                singleItemReadout(
-                    item: item,
+                quotaItemReadout(
+                    for: item,
                     readoutMode: readoutMode,
                     quotaOrientation: quotaOrientation,
                     resetTimeDisplayStyle: resetTimeDisplayStyle,
@@ -227,53 +227,6 @@ extension StatusBarView {
                     chinese: chinese
                 )
             }
-        }
-    }
-
-    private static func singleItemReadout(
-        item: StatusBarQuotaItem,
-        readoutMode: StatusBarReadoutMode,
-        quotaOrientation: StatusBarQuotaOrientation = .remaining,
-        resetTimeDisplayStyle: ResetTimeDisplayStyle = .countdown,
-        now: Date = Date(),
-        calendar: Calendar = .current,
-        locale: Locale? = nil,
-        chinese: Bool = prefersChinese
-    ) -> String {
-        switch readoutMode {
-        case .percent:
-            return primaryPercentText(for: item, quotaOrientation: quotaOrientation) ?? "—"
-        case .resetCountdown:
-            return primaryResetText(
-                for: item,
-                style: resetTimeDisplayStyle,
-                now: now,
-                calendar: calendar,
-                locale: locale,
-                chinese: chinese
-            ) ?? "—"
-        case .percentAndReset:
-            let pct = primaryPercentText(for: item, quotaOrientation: quotaOrientation)
-            let reset = primaryResetText(
-                for: item,
-                style: resetTimeDisplayStyle,
-                now: now,
-                calendar: calendar,
-                locale: locale,
-                chinese: chinese
-            )
-            switch (pct, reset) {
-            case let (pct?, reset?):
-                return "\(pct) · \(reset)"
-            case let (pct?, nil):
-                return pct
-            case let (nil, reset?):
-                return reset
-            case (nil, nil):
-                return "—"
-            }
-        case .iconOnly, .tokens, .spend:
-            return "—"
         }
     }
 

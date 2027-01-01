@@ -43,6 +43,16 @@ enum SankeyFlowReadout {
         "\(Fmt.tokens(tokens)) · \(formatShare(share))"
     }
 
+    private struct CounterpartBreakdownSide {
+        let pinnedNode: SankeyNode?
+        let matchesFlow: (SankeyFlow) -> Bool
+        let counterpartID: (SankeyFlow) -> String
+        let counterpartNode: (String) -> SankeyNode?
+        let makeKind: (String, Bool) -> SankeyCounterpartRow.Kind
+        let fallbackLabel: (String) -> String
+        let share: (SankeyFlow) -> Double
+    }
+
     /// Builds the sorted counterpart breakdown list for a pinned Agent or Model with `>= 2` counterparts.
     /// Caps output to `maxRows` entries, collapsing extra items into a single `+N other` overflow row
     /// while preserving exact token conservation.
@@ -53,86 +63,69 @@ enum SankeyFlowReadout {
         chinese: Bool = prefersChinese
     ) -> [SankeyCounterpartRow] {
         guard let target else { return [] }
+        let side: CounterpartBreakdownSide
         switch target {
         case let .agent(agentID):
-            return agentCounterpartRows(agentID: agentID, in: graph, maxRows: maxRows, chinese: chinese)
+            side = CounterpartBreakdownSide(
+                pinnedNode: graph.agent(id: agentID),
+                matchesFlow: { $0.agentID == agentID },
+                counterpartID: \.modelID,
+                counterpartNode: { graph.model(id: $0) },
+                makeKind: { .model(id: $0, isTail: $1) },
+                fallbackLabel: { $0 },
+                share: \.shareOfAgent
+            )
         case let .model(modelID):
-            return modelCounterpartRows(modelID: modelID, in: graph, maxRows: maxRows, chinese: chinese)
+            side = CounterpartBreakdownSide(
+                pinnedNode: graph.model(id: modelID),
+                matchesFlow: { $0.modelID == modelID },
+                counterpartID: \.agentID,
+                counterpartNode: { graph.agent(id: $0) },
+                makeKind: { .agent(id: $0, isTail: $1) },
+                fallbackLabel: { AgentNaming.displayName(for: $0) },
+                share: \.shareOfModel
+            )
         case .flow:
             return []
         }
+        return counterpartRows(side: side, in: graph, maxRows: maxRows, chinese: chinese)
     }
 
-    private static func agentCounterpartRows(
-        agentID: String,
+    private static func counterpartRows(
+        side: CounterpartBreakdownSide,
         in graph: SankeyGraph,
         maxRows: Int,
         chinese: Bool
     ) -> [SankeyCounterpartRow] {
-        guard let agentNode = graph.agent(id: agentID), agentNode.tokens > 0 else { return [] }
+        guard let pinnedNode = side.pinnedNode, pinnedNode.tokens > 0 else { return [] }
         let flows = graph.flows
-            .filter { $0.agentID == agentID && $0.tokens > 0 }
+            .filter { side.matchesFlow($0) && $0.tokens > 0 }
             .sorted { lhs, rhs in
-                let lhsTail = graph.model(id: lhs.modelID)?.isTail ?? false
-                let rhsTail = graph.model(id: rhs.modelID)?.isTail ?? false
+                let lhsID = side.counterpartID(lhs)
+                let rhsID = side.counterpartID(rhs)
+                let lhsTail = side.counterpartNode(lhsID)?.isTail ?? false
+                let rhsTail = side.counterpartNode(rhsID)?.isTail ?? false
                 if lhsTail != rhsTail { return !lhsTail }
                 if lhs.tokens != rhs.tokens { return lhs.tokens > rhs.tokens }
-                return lhs.modelID < rhs.modelID
+                return lhsID < rhsID
             }
         return buildCounterpartRows(
             flows: flows,
-            totalTokens: agentNode.tokens,
+            totalTokens: pinnedNode.tokens,
             maxRows: maxRows,
             chinese: chinese
         ) { flow in
-            let modelNode = graph.model(id: flow.modelID)
-            let weight = (modelNode?.isTail == true && (modelNode?.tailCount ?? 0) > 0)
-                ? (modelNode?.tailCount ?? 1)
-                : 1
+            let counterpartID = side.counterpartID(flow)
+            let counterpartNode = side.counterpartNode(counterpartID)
+            let isTail = counterpartNode?.isTail ?? false
+            let tailCount = counterpartNode?.tailCount ?? 0
+            let weight = (isTail && tailCount > 0) ? tailCount : 1
             let row = SankeyCounterpartRow(
                 id: flow.id,
-                kind: .model(id: flow.modelID, isTail: modelNode?.isTail ?? false),
-                label: modelNode?.label ?? flow.modelID,
+                kind: side.makeKind(counterpartID, isTail),
+                label: counterpartNode?.label ?? side.fallbackLabel(counterpartID),
                 tokens: flow.tokens,
-                share: flow.shareOfAgent,
-                flow: flow
-            )
-            return (row, weight)
-        }
-    }
-
-    private static func modelCounterpartRows(
-        modelID: String,
-        in graph: SankeyGraph,
-        maxRows: Int,
-        chinese: Bool
-    ) -> [SankeyCounterpartRow] {
-        guard let modelNode = graph.model(id: modelID), modelNode.tokens > 0 else { return [] }
-        let flows = graph.flows
-            .filter { $0.modelID == modelID && $0.tokens > 0 }
-            .sorted { lhs, rhs in
-                let lhsTail = graph.agent(id: lhs.agentID)?.isTail ?? false
-                let rhsTail = graph.agent(id: rhs.agentID)?.isTail ?? false
-                if lhsTail != rhsTail { return !lhsTail }
-                if lhs.tokens != rhs.tokens { return lhs.tokens > rhs.tokens }
-                return lhs.agentID < rhs.agentID
-            }
-        return buildCounterpartRows(
-            flows: flows,
-            totalTokens: modelNode.tokens,
-            maxRows: maxRows,
-            chinese: chinese
-        ) { flow in
-            let agentNode = graph.agent(id: flow.agentID)
-            let weight = (agentNode?.isTail == true && (agentNode?.tailCount ?? 0) > 0)
-                ? (agentNode?.tailCount ?? 1)
-                : 1
-            let row = SankeyCounterpartRow(
-                id: flow.id,
-                kind: .agent(id: flow.agentID, isTail: agentNode?.isTail ?? false),
-                label: agentNode?.label ?? AgentNaming.displayName(for: flow.agentID),
-                tokens: flow.tokens,
-                share: flow.shareOfModel,
+                share: side.share(flow),
                 flow: flow
             )
             return (row, weight)
