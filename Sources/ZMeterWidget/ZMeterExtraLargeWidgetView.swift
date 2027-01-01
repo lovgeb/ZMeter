@@ -159,13 +159,27 @@ struct ZMeterExtraLargeWidgetView: View {
         .zmeterWidgetCardChrome(cornerRadius: 12)
     }
 
+    private func metricColor(for quota: ProviderQuota, isWeekly: Bool) -> Color {
+        let schedule = snapshot.displaySettings.paceSchedule
+        let remaining = isWeekly ? quota.weeklyRemainingPercent : quota.sessionRemainingPercent
+        let pace = isWeekly
+            ? QuotaPaceCalculator.evaluateWeekly(for: quota, now: now, schedule: schedule)
+            : QuotaPaceCalculator.evaluateSession(for: quota, now: now, schedule: schedule)
+        return SharedQuotaColors.healthColor(
+            remainingPercent: remaining,
+            pace: pace,
+            isWeekly: isWeekly,
+            isFullColor: renderingMode.isFullColor,
+            colorScheme: colorScheme
+        )
+    }
+
     private func cardMetricsLine(
         quota: ProviderQuota,
         orientation: StatusBarQuotaOrientation
     ) -> some View {
-        let isFullColor = renderingMode.isFullColor
-        let sessionColor = isFullColor ? SharedQuotaColors.positive(for: colorScheme) : .primary
-        let weeklyColor = isFullColor ? SharedQuotaColors.maintenance(for: colorScheme) : .primary
+        let sessionColor = metricColor(for: quota, isWeekly: false)
+        let weeklyColor = metricColor(for: quota, isWeekly: true)
 
         return HStack(spacing: 4) {
             if let session = quota.sessionRemainingPercent {
@@ -197,6 +211,7 @@ struct ZMeterExtraLargeWidgetView: View {
                 Text(text)
                     .font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
                     .foregroundStyle(weeklyColor)
+                    .zmeterWidgetAccentable()
             }
         }
         .lineLimit(1)

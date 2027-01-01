@@ -31,24 +31,13 @@ enum ZMeterWidgetQuotaStyling {
         isFullColor: Bool,
         colorScheme: ColorScheme
     ) -> Color {
-        guard isFullColor else { return .primary }
-        let tone = QuotaBarPair.fillTone(
+        SharedQuotaColors.healthColor(
             remainingPercent: remainingPercent,
             pace: pace,
-            monochrome: false
+            isWeekly: isWeekly,
+            isFullColor: isFullColor,
+            colorScheme: colorScheme
         )
-        switch tone {
-        case .primary:
-            return .primary
-        case .positive:
-            return isWeekly
-                ? SharedQuotaColors.maintenance(for: colorScheme)
-                : SharedQuotaColors.positive(for: colorScheme)
-        case .warning:
-            return SharedQuotaColors.warning(for: colorScheme)
-        case .critical:
-            return SharedQuotaColors.critical(for: colorScheme)
-        }
     }
 
     static func paceMarkerFraction(
