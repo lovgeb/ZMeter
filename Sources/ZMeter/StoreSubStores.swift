@@ -197,10 +197,13 @@ final class SettingsStore: ObservableObject {
     @Published var stagedPortablePreferencesImport: PortablePreferencesImportPreview?
     @Published var launchAtLoginState: LaunchAtLoginState
     @Published var globalHotkeyState: GlobalHotkeyRegistrationState = .disabled
+    @Published var cycleProviderHotkeyState: GlobalHotkeyRegistrationState = .disabled
     @Published var isRecordingGlobalHotkey = false
     @Published var isShowingSettings = false
     @Published var selectedSettingsTab: SettingsTab = .general
     @Published var pendingSettingsSectionAnchor: SettingsSectionAnchor?
+    @Published var settingsSearchQuery = ""
+    @Published var settingsSearchFocusRequestID = 0
     @Published var settingsAPIKeyInput = "" {
         didSet {
             guard !isSyncingSettingsAPIKeyDraft else { return }

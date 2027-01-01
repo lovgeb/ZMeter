@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
 
     let store: Store
     let hotkeyManager: GlobalHotkeyManager
+    let cycleProviderHotkeyManager: GlobalHotkeyManager
     var statusItem: NSStatusItem?
     var providerStatusItemOrder: [String] = []
     var providerStatusItems: [String: ProviderStatusItemController] = [:]
@@ -64,10 +65,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         now: @escaping () -> Date = Date.init,
         deepLinkRefreshCooldown: TimeInterval = AppDelegate.defaultDeepLinkRefreshCooldown,
         activateApp: (@MainActor () -> Void)? = nil,
-        hotkeyManager: GlobalHotkeyManager? = nil
+        hotkeyManager: GlobalHotkeyManager? = nil,
+        cycleProviderHotkeyManager: GlobalHotkeyManager? = nil
     ) {
         self.store = store
         self.hotkeyManager = hotkeyManager ?? GlobalHotkeyManager()
+        self.cycleProviderHotkeyManager = cycleProviderHotkeyManager
+            ?? GlobalHotkeyManager(hotKeyID: GlobalHotkeyManager.cycleProviderHotKeyID)
         self.now = now
         self.deepLinkRefreshCooldown = deepLinkRefreshCooldown
         self.activateApp = activateApp ?? { NSApp.activate(ignoringOtherApps: true) }
@@ -134,6 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         store.stopLocalAPIServer()
         store.releaseKeepAwake()
         hotkeyManager.unregister()
+        cycleProviderHotkeyManager.unregister()
         if ModalPanelCoordinator.suspender === self {
             ModalPanelCoordinator.suspender = nil
         }
@@ -392,24 +397,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         }
     }
 
-    private func setupGlobalHotkey() {
+    func setupGlobalHotkey() {
         hotkeyManager.onTrigger = { [weak self] in
             self?.togglePopover(activateOnOpen: true)
         }
         hotkeyManager.onStateChange = { [weak self] state in
             self?.store.globalHotkeyState = state
         }
+        cycleProviderHotkeyManager.onTrigger = { [weak self] in
+            self?.store.cyclePrimaryTrackedProvider(step: 1)
+        }
+        cycleProviderHotkeyManager.onStateChange = { [weak self] state in
+            self?.store.cycleProviderHotkeyState = state
+        }
         store.onGlobalHotkeyCommit = { [weak self] hotkey in
             guard let self else { return false }
             let accepted = hotkeyManager.update(hotkey: hotkey, resumeIfPaused: true)
+            cycleProviderHotkeyManager.resume()
             store.globalHotkeyState = hotkeyManager.state
+            return accepted
+        }
+        store.onCycleProviderHotkeyCommit = { [weak self] hotkey in
+            guard let self else { return false }
+            let accepted = cycleProviderHotkeyManager.update(hotkey: hotkey, resumeIfPaused: true)
+            hotkeyManager.resume()
+            store.cycleProviderHotkeyState = cycleProviderHotkeyManager.state
             return accepted
         }
         store.onGlobalHotkeyCaptureChange = { [weak self] capturing in
             if capturing {
                 self?.hotkeyManager.pause()
+                self?.cycleProviderHotkeyManager.pause()
             } else {
                 self?.hotkeyManager.resume()
+                self?.cycleProviderHotkeyManager.resume()
             }
         }
         store.onDismissPopover = { [weak self] in
@@ -417,6 +438,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         }
         hotkeyManager.update(hotkey: store.quotaSettings.globalHotkey)
         store.globalHotkeyState = hotkeyManager.state
+        cycleProviderHotkeyManager.update(hotkey: store.quotaSettings.cycleProviderHotkey)
+        store.cycleProviderHotkeyState = cycleProviderHotkeyManager.state
     }
 
     func togglePopover(activateOnOpen: Bool = true, relativeTo button: NSStatusBarButton? = nil) {
@@ -900,6 +923,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         if isPopoverEscapeEvent(event) {
             guard !event.isARepeat else { return nil }
             handlePopoverEscapeKey(event: event)
+            return nil
+        }
+        if handlePopoverExtendedKeyEvent(event) {
             return nil
         }
         guard let command = AppShortcutCommand.match(event: event) else {

@@ -88,11 +88,27 @@ struct DashboardView: View {
                                 get: { store.selectedSettingsTab },
                                 set: { store.selectedSettingsTab = $0 }
                             ),
+                            searchQuery: Binding(
+                                get: { store.settingsSearchQuery },
+                                set: { store.settingsSearchQuery = $0 }
+                            ),
+                            searchFocusRequestID: store.settingsSearchFocusRequestID,
                             isRecordingShortcut: store.isRecordingGlobalHotkey,
                             hasUnsavedProviderDrafts: store.hasUnsavedProviderOrExtensionDrafts,
                             onBack: {
                                 withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
                                     store.closeSettings()
+                                }
+                            },
+                            onSubmitSearch: {
+                                let results = SettingsSearchIndex.search(
+                                    query: store.settingsSearchQuery,
+                                    customProviders: store.quotaSettings.customProviders,
+                                    detectedQuotas: store.quotas,
+                                    hasHiddenProviders: !store.quotaSettings.hiddenProviderKeys.isEmpty
+                                )
+                                if let first = results.first {
+                                    navigateToSettingsSearchResult(first)
                                 }
                             }
                         )
@@ -138,7 +154,9 @@ struct DashboardView: View {
                                     StoreObserverView<SettingsStore, _> {
                                         QuotaSettingsView(
                                             selectedTab: store.selectedSettingsTab,
-                                            highlightedSection: highlightedSettingsAnchor
+                                            highlightedSection: highlightedSettingsAnchor,
+                                            searchQuery: store.settingsSearchQuery,
+                                            onSelectSearchResult: navigateToSettingsSearchResult
                                         )
                                         .padding(.horizontal, ZMetrics.contentPadding)
                                         .padding(.top, 10)
@@ -372,6 +390,15 @@ struct DashboardView: View {
         highlightClearTask?.cancel()
         highlightClearTask = nil
         highlightedSettingsAnchor = nil
+    }
+
+    private func navigateToSettingsSearchResult(_ result: SettingsSearchResult) {
+        if let providerKey = result.providerKey {
+            store.settingsExpandedProviderKey = providerKey
+        }
+        store.clearSettingsSearch()
+        store.selectedSettingsTab = result.tab
+        store.pendingSettingsSectionAnchor = result.anchor
     }
 
     private func handleEscapeCommand() {

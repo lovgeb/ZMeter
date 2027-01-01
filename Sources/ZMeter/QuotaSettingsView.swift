@@ -13,6 +13,8 @@ struct QuotaSettingsView: View {
 
     var selectedTab: SettingsTab = .menuBar
     var highlightedSection: SettingsSectionAnchor?
+    var searchQuery: String = ""
+    var onSelectSearchResult: ((SettingsSearchResult) -> Void)?
     var onBodyEvaluation: (@MainActor () -> Void)?
 
     @State private var showAllMenuBarCandidates = false
@@ -39,19 +41,43 @@ struct QuotaSettingsView: View {
 
     var body: some View {
         onBodyEvaluation?()
+        let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         return VStack(alignment: .leading, spacing: 16) {
-            switch selectedTab {
-            case .general:
+            if !trimmedQuery.isEmpty {
                 DualStoreObserverView<SettingsStore, QuotaStore, _> {
-                    generalTabContent
+                    let results = SettingsSearchIndex.search(
+                        query: trimmedQuery,
+                        customProviders: store.quotaSettings.customProviders,
+                        detectedQuotas: store.quotas,
+                        hasHiddenProviders: !store.quotaSettings.hiddenProviderKeys.isEmpty
+                    )
+                    SettingsSearchResultsView(results: results) { result in
+                        if let onSelectSearchResult {
+                            onSelectSearchResult(result)
+                        } else {
+                            if let providerKey = result.providerKey {
+                                store.settingsExpandedProviderKey = providerKey
+                            }
+                            store.selectedSettingsTab = result.tab
+                            store.pendingSettingsSectionAnchor = result.anchor
+                            store.clearSettingsSearch()
+                        }
+                    }
                 }
-            case .menuBar:
-                StoreObserverView<QuotaStore, _> {
-                    menuBarTabContent
-                }
-            case .providers:
-                StoreObserverView<SettingsStore, _> {
-                    providersTabContent
+            } else {
+                switch selectedTab {
+                case .general:
+                    DualStoreObserverView<SettingsStore, QuotaStore, _> {
+                        generalTabContent
+                    }
+                case .menuBar:
+                    StoreObserverView<QuotaStore, _> {
+                        menuBarTabContent
+                    }
+                case .providers:
+                    StoreObserverView<SettingsStore, _> {
+                        providersTabContent
+                    }
                 }
             }
         }
@@ -59,10 +85,12 @@ struct QuotaSettingsView: View {
 
     private var generalTabContent: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SettingsGroupCard(L("General").uppercased()) {
+            SettingsGroupCard(L("General").uppercased(), isHighlighted: highlightedSection == .general) {
                 launchAtLoginSection()
                 CardHairline()
-                GlobalHotkeyRecorderRow()
+                GlobalHotkeyRecorderRow(slot: .togglePopover)
+                CardHairline()
+                GlobalHotkeyRecorderRow(slot: .cycleProvider)
                 CardHairline()
                 languageSection()
                 CardHairline()
@@ -76,12 +104,17 @@ struct QuotaSettingsView: View {
                 CardHairline()
                 hidePersonalInfoSection()
             }
+            .id(SettingsSectionAnchor.general.id)
             PaceScheduleSettingsSection()
+                .id(SettingsSectionAnchor.paceSchedule.id)
             SpendBudgetSettingsSection()
+                .id(SettingsSectionAnchor.spendBudget.id)
             KeepAwakeSettingsSection(isHighlighted: highlightedSection == .keepAwake)
                 .id(SettingsSectionAnchor.keepAwake.id)
             LocalAPISettingsSection()
+                .id(SettingsSectionAnchor.localAPI.id)
             portablePreferencesSection()
+                .id(SettingsSectionAnchor.portablePreferences.id)
         }
     }
 
@@ -90,12 +123,17 @@ struct QuotaSettingsView: View {
             StoreObserverView<QuotaStore, _> {
                 KeychainAccessSectionView()
             }
+            .id(SettingsSectionAnchor.keychainAccess.id)
             providersAndKeysSection()
+                .id(SettingsSectionAnchor.providersAndKeys.id)
             AccountProfilesSectionView()
+                .id(SettingsSectionAnchor.accountProfiles.id)
             LocalRuntimesSettingsSection(isHighlighted: highlightedSection == .localRuntimes)
                 .id(SettingsSectionAnchor.localRuntimes.id)
             LocalExtensionsSectionView()
+                .id(SettingsSectionAnchor.localExtensions.id)
             CustomPricingSectionView()
+                .id(SettingsSectionAnchor.customPricing.id)
             StoreObserverView<QuotaStore, _> {
                 let settings = store.quotaSettings
                 let visibleUnavailable = store.unavailableQuotaProviders.filter { !settings.isProviderHidden($0) }
@@ -262,7 +300,7 @@ struct QuotaSettingsView: View {
                 )
             }
 
-            SettingsGroupCard(L("MENU BAR")) {
+            SettingsGroupCard(L("MENU BAR"), isHighlighted: highlightedSection == .menuBar) {
                 if settings.statusBarSourceMode == .autoLimiting {
                     autoLimitingHeaderBadge(colorScheme: colorScheme)
                 } else {
@@ -420,18 +458,21 @@ struct QuotaSettingsView: View {
                     }
                 }
             }
+            .id(SettingsSectionAnchor.menuBar.id)
 
             topBarSection(
                 enabledSupplementary: enabledSupplementary,
                 availableSupplementary: availableSupplementary,
                 hasMenuBarQuotas: !shownStatusBar.isEmpty
             )
+            .id(SettingsSectionAnchor.popoverHeader.id)
 
             if !hiddenProviderItems.isEmpty {
                 hiddenProvidersSection(
                     items: hiddenProviderItems,
                     detectedByKey: detectedByKey
                 )
+                .id(SettingsSectionAnchor.hiddenProviders.id)
             }
         }
         .statusColorPreferences(statusColorPreferences)
@@ -601,7 +642,7 @@ struct QuotaSettingsView: View {
     }
 
     private func portablePreferencesSection() -> some View {
-        SettingsGroupCard(L("PORTABLE PREFERENCES")) {
+        SettingsGroupCard(L("PORTABLE PREFERENCES"), isHighlighted: highlightedSection == .portablePreferences) {
             Text(L("Versioned JSON"))
                 .font(ZType.micro)
                 .foregroundStyle(.secondary)

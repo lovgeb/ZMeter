@@ -6,13 +6,13 @@ import XCTest
 @testable import ZMeterCore
 
 final class GlobalHotkeyTests: XCTestCase {
-    private struct RegisterCall: Equatable {
+    struct RegisterCall: Equatable {
         let hotkey: GlobalHotkey
         let signature: OSType
         let hotKeyID: UInt32
     }
 
-    private final class MockCarbonHotKeyRegistrar: CarbonHotKeyRegistering {
+    final class MockCarbonHotKeyRegistrar: CarbonHotKeyRegistering {
         var registerCalls: [RegisterCall] = []
         var unregisterCount = 0
         var nextStatus: OSStatus = noErr
@@ -46,7 +46,7 @@ final class GlobalHotkeyTests: XCTestCase {
         }
     }
 
-    private func makeIsolatedDefaults() throws -> UserDefaults {
+    func makeIsolatedDefaults() throws -> UserDefaults {
         let suiteName = "com.zmeter.tests.hotkey.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         addTeardownBlock {
