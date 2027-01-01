@@ -80,11 +80,18 @@ struct UsageFlowCardView: View {
                     subtitle: periodRangeLabel(period)
                 )
             } else {
-                if period.cacheSummary.shouldDisplay {
+                let cacheSummary = activeAgent.map { period.cacheSummary(forAgent: $0) } ?? period.cacheSummary
+                let cacheScopeLabel = activeAgent.map { agentID in
+                    memoized.graph.agent(id: agentID)?.shortLabel ?? AgentStyle.shortName(for: agentID)
+                }
+                if cacheSummary.shouldDisplay {
                     CacheEfficiencyStripView(
-                        summary: period.cacheSummary,
-                        currencyContext: currencyContext
+                        summary: cacheSummary,
+                        scopeLabel: cacheScopeLabel,
+                        currencyContext: currencyContext,
+                        chinese: chinese
                     )
+                    .transition(.opacity)
                 }
 
                 columnHeadersRow(graph: memoized.graph, activeTarget: activeTarget, isPinned: showingPinned)

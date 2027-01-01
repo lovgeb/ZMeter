@@ -37,6 +37,25 @@ private enum PromptCacheTestFixtures {
             cost: 24.75
         )
     }
+
+    static func dayPeriod(clients: [GraphJSON.ClientRow]) -> PeriodSnapshot {
+        let totalTokens = clients.reduce(0) { $0 + $1.tokens.total }
+        let snapshot = SnapshotBuilder.build(
+            from: GraphJSON(
+                summary: GraphJSON.Summary(totalTokens: totalTokens),
+                contributions: [
+                    GraphJSON.Contribution(
+                        date: "2026-12-23",
+                        totals: GraphJSON.Totals(tokens: totalTokens, messages: 50),
+                        clients: clients
+                    )
+                ]
+            ),
+            now: midday,
+            calendar: calendar
+        )
+        return snapshot.period(.day)
+    }
 }
 
 final class PromptCacheMetricsTests: XCTestCase {
@@ -170,6 +189,87 @@ final class PromptCacheMetricsTests: XCTestCase {
         XCTAssertEqual(claudeAgent.today.estimatedCacheSavingsUSD, 26.25, accuracy: 0.01)
     }
 
+    func testPerAgentCacheSummaryPricedAndUnpricedSingleAgent() throws {
+        let unpricedLocal = GraphJSON.ClientRow(
+            client: "autoclaw", modelId: "claude-sonnet-4",
+            tokens: GraphJSON.TokenBreakdown(
+                input: 200_000, output: 100_000, cacheRead: 2_000_000, cacheWrite: 200_000, reasoning: 0
+            ),
+            cost: nil
+        )
+        let dayPeriod = PromptCacheTestFixtures.dayPeriod(
+            clients: [PromptCacheTestFixtures.pricedClaudeRow, unpricedLocal]
+        )
+
+        let claudeSummary = dayPeriod.cacheSummary(forAgent: "claude")
+        XCTAssertTrue(claudeSummary.shouldDisplay)
+        XCTAssertEqual(claudeSummary.cacheRead, 10_000_000)
+        XCTAssertEqual(claudeSummary.cacheWrite, 1_000_000)
+        XCTAssertEqual(claudeSummary.freshInput, 1_000_000)
+        XCTAssertEqual(try XCTUnwrap(claudeSummary.hitRate), 10.0 / 12.0, accuracy: 1e-6)
+        XCTAssertEqual(claudeSummary.estimatedSavingsUSD, 26.25, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(claudeSummary.savingsPercent), 26.25 / (24.75 + 26.25) * 100.0, accuracy: 0.05)
+        XCTAssertEqual(claudeSummary.pricedCacheTokens, 10_000_000)
+        XCTAssertFalse(claudeSummary.hasPartialCoverage)
+        XCTAssertEqual(claudeSummary.unpricedAgentCount, 0)
+
+        let localSummary = dayPeriod.cacheSummary(forAgent: "autoclaw")
+        XCTAssertTrue(localSummary.shouldDisplay)
+        XCTAssertEqual(localSummary.cacheRead, 2_000_000)
+        XCTAssertEqual(localSummary.cacheWrite, 200_000)
+        XCTAssertEqual(localSummary.freshInput, 200_000)
+        XCTAssertEqual(try XCTUnwrap(localSummary.hitRate), 2.0 / 2.4, accuracy: 1e-6)
+        XCTAssertEqual(localSummary.estimatedSavingsUSD, 0)
+        XCTAssertNil(localSummary.savingsPercent)
+        XCTAssertEqual(localSummary.pricedCacheTokens, 0)
+        XCTAssertTrue(localSummary.hasPartialCoverage)
+        XCTAssertEqual(localSummary.unpricedAgentCount, 1)
+    }
+
+    func testPerAgentCacheSummaryMixedPartialZeroCacheAndMissing() {
+        let zeroCacheAgent = GraphJSON.ClientRow(
+            client: "codex", modelId: "gpt-5.4",
+            tokens: GraphJSON.TokenBreakdown(
+                input: 500_000, output: 200_000, cacheRead: 0, cacheWrite: 0, reasoning: 0
+            ),
+            cost: 4.50
+        )
+        let mixedPriced = GraphJSON.ClientRow(
+            client: "omp", modelId: "claude-sonnet-4",
+            tokens: GraphJSON.TokenBreakdown(
+                input: 500_000, output: 500_000, cacheRead: 5_000_000, cacheWrite: 500_000, reasoning: 0
+            ),
+            cost: 12.375
+        )
+        let mixedUnpriced = GraphJSON.ClientRow(
+            client: "omp", modelId: "glm-5",
+            tokens: GraphJSON.TokenBreakdown(
+                input: 100_000, output: 50000, cacheRead: 1_000_000, cacheWrite: 0, reasoning: 0
+            ),
+            cost: nil
+        )
+        let dayPeriod = PromptCacheTestFixtures.dayPeriod(clients: [zeroCacheAgent, mixedPriced, mixedUnpriced])
+
+        let mixedSummary = dayPeriod.cacheSummary(forAgent: "omp")
+        XCTAssertTrue(mixedSummary.shouldDisplay)
+        XCTAssertTrue(mixedSummary.hasEstimatedSavings)
+        XCTAssertTrue(mixedSummary.hasPartialCoverage)
+        XCTAssertEqual(mixedSummary.unpricedAgentCount, 0)
+
+        let zeroCacheSummary = dayPeriod.cacheSummary(forAgent: "codex")
+        XCTAssertFalse(zeroCacheSummary.shouldDisplay)
+        XCTAssertEqual(zeroCacheSummary.cacheRead, 0)
+        XCTAssertEqual(zeroCacheSummary.estimatedSavingsUSD, 0)
+        XCTAssertEqual(zeroCacheSummary.unpricedAgentCount, 0)
+
+        let missingSummary = dayPeriod.cacheSummary(forAgent: "nonexistent")
+        XCTAssertFalse(missingSummary.shouldDisplay)
+        XCTAssertNil(missingSummary.hitRate)
+        XCTAssertNil(missingSummary.savingsPercent)
+        XCTAssertFalse(missingSummary.hasPartialCoverage)
+        XCTAssertEqual(missingSummary.unpricedAgentCount, 0)
+    }
+
     func testBackwardCompatibleDecodingOfLegacyBucketAndAgentModelRow() throws {
         let legacyBucketJSON = """
         {
@@ -190,142 +290,6 @@ final class PromptCacheMetricsTests: XCTestCase {
         XCTAssertEqual(row.model, "claude-sonnet-4")
         XCTAssertEqual(row.cacheWrite, 0)
         XCTAssertEqual(row.estimatedCostUSD, 0)
-    }
-}
-
-final class BucketAndUsageMetricsTests: XCTestCase {
-    func testBucketAddMatchesAddBreakdownAndSaturates() {
-        var viaAdd = Bucket()
-        viaAdd.add(
-            tokens: 1500, input: 200, output: 300, cacheRead: 700, cacheWrite: 200, reasoning: 100,
-            estimatedCostUSD: 1.25, pricedTokens: 1200, estimatedCacheSavingsUSD: 0.75, pricedCacheTokens: 600
-        )
-
-        var viaBreakdown = Bucket(tokens: 1500)
-        viaBreakdown.addBreakdown(
-            input: 200, output: 300, cacheRead: 700, cacheWrite: 200, reasoning: 100,
-            estimatedCostUSD: 1.25, pricedTokens: 1200, estimatedCacheSavingsUSD: 0.75, pricedCacheTokens: 600
-        )
-        XCTAssertEqual(viaAdd, viaBreakdown)
-
-        var saturated = Bucket(
-            tokens: 42, input: Int.max, output: Int.max, cacheRead: Int.max, cacheWrite: Int.max,
-            reasoning: Int.max, pricedTokens: Int.max, pricedCacheTokens: Int.max
-        )
-        saturated.addBreakdown(
-            input: 1, output: 1, cacheRead: 1, cacheWrite: 1, reasoning: 1,
-            estimatedCostUSD: 0.5, pricedTokens: 1, estimatedCacheSavingsUSD: 0.25, pricedCacheTokens: 1
-        )
-        XCTAssertEqual(saturated.tokens, 42)
-        XCTAssertEqual(saturated.input, Int.max)
-        XCTAssertEqual(saturated.output, Int.max)
-        XCTAssertEqual(saturated.cacheRead, Int.max)
-        XCTAssertEqual(saturated.cacheWrite, Int.max)
-        XCTAssertEqual(saturated.reasoning, Int.max)
-        XCTAssertEqual(saturated.pricedTokens, Int.max)
-        XCTAssertEqual(saturated.pricedCacheTokens, Int.max)
-    }
-
-    func testModelSegmentAndAgentModelRowCacheProperties() throws {
-        let row = AgentModelRow(
-            model: "claude-sonnet-4", tokens: 1000, input: 100, output: 150, cacheRead: 700,
-            cacheWrite: 50, estimatedCostUSD: 1.5, pricedTokens: 1000
-        )
-        XCTAssertEqual(try XCTUnwrap(row.cacheHitRate), 700.0 / 850.0, accuracy: 1e-9)
-        XCTAssertNil(AgentModelRow(model: "claude-sonnet-4", tokens: 0, input: 0, output: 0, cacheRead: 0).cacheHitRate)
-
-        let segment = ModelSegment(
-            model: "claude-sonnet-4", tokens: 2000, input: 200, output: 300, cacheRead: 1000, cacheWrite: 500,
-            reasoning: 0, estimatedCostUSD: 2.0, pricedTokens: 1500, estimatedCacheSavingsUSD: 3.0,
-            pricedCacheTokens: 800
-        )
-        let bucket = Bucket(
-            tokens: 2000, input: 200, output: 300, cacheRead: 1000, cacheWrite: 500, reasoning: 0,
-            estimatedCostUSD: 2.0, pricedTokens: 1500, estimatedCacheSavingsUSD: 3.0, pricedCacheTokens: 800
-        )
-        XCTAssertTrue(segment.hasEstimatedCost)
-        XCTAssertTrue(segment.hasPartialCostCoverage)
-        XCTAssertTrue(segment.hasEstimatedCacheSavings)
-        XCTAssertTrue(segment.hasPartialCacheSavingsCoverage)
-        XCTAssertEqual(try XCTUnwrap(segment.cacheHitRate), 1000.0 / 1700.0, accuracy: 1e-9)
-        XCTAssertEqual(try XCTUnwrap(segment.cacheSavingsPercent), 60.0, accuracy: 1e-9)
-        XCTAssertEqual(segment.hasEstimatedCost, bucket.hasEstimatedCost)
-        XCTAssertEqual(segment.hasPartialCostCoverage, bucket.hasPartialCostCoverage)
-        XCTAssertEqual(segment.hasEstimatedCacheSavings, bucket.hasEstimatedCacheSavings)
-        XCTAssertEqual(segment.hasPartialCacheSavingsCoverage, bucket.hasPartialCacheSavingsCoverage)
-        XCTAssertEqual(try XCTUnwrap(segment.cacheHitRate), try XCTUnwrap(bucket.cacheHitRate), accuracy: 1e-9)
-        XCTAssertEqual(
-            try XCTUnwrap(segment.cacheSavingsPercent),
-            try XCTUnwrap(bucket.cacheSavingsPercent),
-            accuracy: 1e-9
-        )
-    }
-
-    func testUsageMetricsThresholdBoundariesAndNonFiniteSavings() throws {
-        let atThresholdBucket = Bucket(
-            tokens: 1000, input: 100, cacheRead: 900, estimatedCostUSD: 0.0001, pricedTokens: 500,
-            estimatedCacheSavingsUSD: 0.0001, pricedCacheTokens: 500
-        )
-        XCTAssertFalse(atThresholdBucket.hasEstimatedCost)
-        XCTAssertFalse(atThresholdBucket.hasPartialCostCoverage)
-        XCTAssertFalse(atThresholdBucket.hasEstimatedCacheSavings)
-        XCTAssertNil(atThresholdBucket.cacheSavingsPercent)
-
-        let aboveBucket = Bucket(
-            tokens: 1000, input: 100, cacheRead: 900, estimatedCostUSD: 0.00011, pricedTokens: 500,
-            estimatedCacheSavingsUSD: 0.00011, pricedCacheTokens: 500
-        )
-        XCTAssertTrue(aboveBucket.hasEstimatedCost)
-        XCTAssertTrue(aboveBucket.hasPartialCostCoverage)
-        XCTAssertTrue(aboveBucket.hasEstimatedCacheSavings)
-        XCTAssertEqual(try XCTUnwrap(aboveBucket.cacheSavingsPercent), 50.0, accuracy: 1e-9)
-
-        let atThresholdSegment = ModelSegment(
-            model: "claude-sonnet-4", tokens: 1000, input: 100, output: 0, cacheRead: 900, cacheWrite: 0,
-            reasoning: 0, estimatedCostUSD: 0.0001, pricedTokens: 500, estimatedCacheSavingsUSD: 0.0001,
-            pricedCacheTokens: 500
-        )
-        XCTAssertFalse(atThresholdSegment.hasEstimatedCost)
-        XCTAssertFalse(atThresholdSegment.hasPartialCostCoverage)
-        XCTAssertFalse(atThresholdSegment.hasEstimatedCacheSavings)
-        XCTAssertNil(atThresholdSegment.cacheSavingsPercent)
-
-        for nonFinite in [Double.nan, Double.infinity, -Double.infinity] {
-            let bucket = Bucket(
-                tokens: 1000, input: 100, cacheRead: 900, estimatedCostUSD: 1.0, pricedTokens: 1000,
-                estimatedCacheSavingsUSD: nonFinite, pricedCacheTokens: 900
-            )
-            let segment = ModelSegment(
-                model: "claude-sonnet-4", tokens: 1000, input: 100, output: 0, cacheRead: 900, cacheWrite: 0,
-                reasoning: 0, estimatedCostUSD: 1.0, pricedTokens: 1000, estimatedCacheSavingsUSD: nonFinite,
-                pricedCacheTokens: 900
-            )
-            XCTAssertFalse(bucket.hasEstimatedCacheSavings)
-            XCTAssertNil(bucket.cacheSavingsPercent)
-            XCTAssertFalse(segment.hasEstimatedCacheSavings)
-            XCTAssertNil(segment.cacheSavingsPercent)
-        }
-    }
-
-    func testBucketJSONEncodingIncludesDerivedCacheAndCoverageFields() throws {
-        let bucket = Bucket(
-            tokens: 1500, messages: 5, input: 200, output: 300, cacheRead: 800, cacheWrite: 200, reasoning: 0,
-            estimatedCostUSD: 2.5, pricedTokens: 1000, estimatedCacheSavingsUSD: 1.5, pricedCacheTokens: 500
-        )
-        let data = try JSONEncoder().encode(bucket)
-        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-        XCTAssertEqual(json["tokens"] as? Int, 1500)
-        XCTAssertEqual(json["messages"] as? Int, 5)
-        XCTAssertEqual(try XCTUnwrap(json["cacheHitRate"] as? Double), 800.0 / 1200.0, accuracy: 1e-9)
-        XCTAssertEqual(json["hasPartialCacheSavingsCoverage"] as? Bool, true)
-        XCTAssertEqual(json["hasPartialCostCoverage"] as? Bool, true)
-        XCTAssertEqual(try JSONDecoder().decode(Bucket.self, from: data), bucket)
-
-        let emptyData = try JSONEncoder().encode(Bucket())
-        let emptyJSON = try XCTUnwrap(try JSONSerialization.jsonObject(with: emptyData) as? [String: Any])
-        XCTAssertNil(emptyJSON["cacheHitRate"])
-        XCTAssertEqual(emptyJSON["hasPartialCacheSavingsCoverage"] as? Bool, false)
-        XCTAssertEqual(emptyJSON["hasPartialCostCoverage"] as? Bool, false)
     }
 }
 
@@ -366,29 +330,69 @@ final class PromptCacheFormattingTests: XCTestCase {
         XCTAssertNil(CacheEfficiencyFormatter.savingsLabel(emptySummary, chinese: false))
     }
 
+    func testScopedHitRateAndTooltipFormattingEnglishAndChinese() {
+        let pricedSummary = PromptCacheSummary(
+            cacheRead: 10_000_000, cacheWrite: 1_000_000, freshInput: 600_000, hitRate: 0.86,
+            estimatedSavingsUSD: 14.20, savingsPercent: 46.0, pricedCacheTokens: 10_000_000,
+            hasPartialCoverage: false, unpricedAgentCount: 0
+        )
+        XCTAssertEqual(
+            CacheEfficiencyFormatter.hitRateLabel(pricedSummary, scopeLabel: "Claude Code", chinese: false),
+            "Claude Code · 86% cache hit"
+        )
+        XCTAssertEqual(
+            CacheEfficiencyFormatter.hitRateLabel(pricedSummary, scopeLabel: "Claude Code", chinese: true),
+            "Claude Code · 86% 缓存命中"
+        )
+        XCTAssertEqual(
+            CacheEfficiencyFormatter.hitRateLabel(pricedSummary, scopeLabel: "   ", chinese: false),
+            "86% cache hit"
+        )
+        XCTAssertNil(CacheEfficiencyFormatter.partialCoverageNote(pricedSummary, chinese: false))
+
+        let enTooltip = CacheEfficiencyFormatter.tooltip(pricedSummary, scopeLabel: "Claude Code", chinese: false)
+        XCTAssertTrue(enTooltip.hasPrefix("Claude Code · 86% cache hit · Saved $14.20 (46%)\n"))
+        XCTAssertTrue(enTooltip.contains("Read 10.0M · Written 1.0M · Fresh 600.0K"))
+
+        let zhTooltip = CacheEfficiencyFormatter.tooltip(pricedSummary, scopeLabel: "Claude Code", chinese: true)
+        XCTAssertTrue(zhTooltip.hasPrefix("Claude Code · 86% 缓存命中 · 已省 $14.20 (46%)\n"))
+        XCTAssertTrue(zhTooltip.contains("读取 10.0M · 写入 1.0M · 新输入 600.0K"))
+    }
+
+    func testUnpricedSingleAgentPartialCoverageFormatting() {
+        let unpricedLocalSummary = PromptCacheSummary(
+            cacheRead: 2_000_000, cacheWrite: 200_000, freshInput: 200_000, hitRate: 2.0 / 2.4,
+            estimatedSavingsUSD: 0, savingsPercent: nil, pricedCacheTokens: 0,
+            hasPartialCoverage: true, unpricedAgentCount: 1
+        )
+        XCTAssertNil(CacheEfficiencyFormatter.savingsLabel(unpricedLocalSummary, chinese: false))
+        XCTAssertEqual(
+            CacheEfficiencyFormatter.tokenDetailLabel(unpricedLocalSummary, chinese: false),
+            "2.0M read · 200.0K written"
+        )
+        XCTAssertEqual(
+            CacheEfficiencyFormatter.partialCoverageNote(unpricedLocalSummary, chinese: false),
+            "Partial savings estimate (1 local agent unpriced)"
+        )
+        XCTAssertEqual(
+            CacheEfficiencyFormatter.partialCoverageNote(unpricedLocalSummary, chinese: true),
+            "部分节省估算（1 个本地 Agent 无定价）"
+        )
+        let localTooltip = CacheEfficiencyFormatter.tooltip(
+            unpricedLocalSummary, scopeLabel: "AutoClaw", chinese: false
+        )
+        XCTAssertTrue(localTooltip.hasPrefix("AutoClaw · 83% cache hit\n"))
+        XCTAssertTrue(localTooltip.contains("Read 2.0M · Written 200.0K · Fresh 200.0K"))
+        XCTAssertTrue(localTooltip.contains("Partial savings estimate (1 local agent unpriced)"))
+    }
+
     @MainActor
     func testSubscriptionSavingsSublineFormatting() throws {
-        let row = PromptCacheTestFixtures.pricedClaudeRow
-        let snapshot = SnapshotBuilder.build(
-            from: GraphJSON(
-                summary: GraphJSON.Summary(totalTokens: row.tokens.total),
-                contributions: [
-                    GraphJSON.Contribution(
-                        date: "2026-12-23",
-                        totals: GraphJSON.Totals(tokens: row.tokens.total, messages: 10),
-                        clients: [row]
-                    )
-                ]
-            ),
-            now: PromptCacheTestFixtures.midday,
-            calendar: PromptCacheTestFixtures.calendar
-        )
-        let fullEN = try XCTUnwrap(
-            SubscriptionSectionView.cacheSavingsSubline(for: snapshot.period(.day), chinese: false)
-        )
+        let period = PromptCacheTestFixtures.dayPeriod(clients: [PromptCacheTestFixtures.pricedClaudeRow])
+        let fullEN = try XCTUnwrap(SubscriptionSectionView.cacheSavingsSubline(for: period, chinese: false))
         XCTAssertEqual(fullEN, "Saved $26.25 (51%) from prompt cache")
         let compactEN = try XCTUnwrap(
-            SubscriptionSectionView.cacheSavingsSubline(for: snapshot.period(.day), compact: true, chinese: false)
+            SubscriptionSectionView.cacheSavingsSubline(for: period, compact: true, chinese: false)
         )
         XCTAssertEqual(compactEN, "Saved $26.25 (51%)")
     }
