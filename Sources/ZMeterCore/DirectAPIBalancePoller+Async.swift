@@ -35,13 +35,14 @@ public extension DirectAPIBalancePoller {
         }
     }
 
-    /// Resolves credentials for all supported direct API providers and polls them concurrently
-    /// using bounded Swift structured concurrency without blocking GCD worker threads.
+    /// Resolves credentials for all supported direct API providers and configured custom providers,
+    /// then polls them concurrently using bounded Swift structured concurrency without blocking GCD worker threads.
     static func pollAllAsync(
         keychain: APIKeyStoring,
         environment: [String: String],
         localConfigURL: URL,
         pausedProviderKeys: Set<String> = [],
+        customProviders: [CustomProviderEntry] = [],
         maxConcurrency: Int = defaultMaxConcurrency,
         runner: DirectAPIHTTPTransport.AsyncResponseRunner? = nil,
         ghAuthTokenProvider: (() -> String?)? = nil,
@@ -54,6 +55,7 @@ public extension DirectAPIBalancePoller {
             environment: environment,
             localConfigURL: localConfigURL,
             pausedProviderKeys: pausedProviderKeys,
+            customProviders: customProviders,
             ghAuthTokenProvider: ghAuthTokenProvider
         )
         guard !targets.isEmpty else { return [] }
@@ -79,9 +81,8 @@ public extension DirectAPIBalancePoller {
                         continue
                     }
                     group.addTask {
-                        let outcome = await pollSingleTargetAsync(
-                            provider: target.provider,
-                            apiKey: target.apiKey,
+                        let outcome = await pollTargetAsync(
+                            target,
                             runner: runner,
                             backoffStore: backoffStore,
                             now: now
@@ -104,20 +105,21 @@ public extension DirectAPIBalancePoller {
 
         return slots.compactMap { $0 }
     }
-}
 
-extension DirectAPIBalancePoller {
-    private static func pollSingleTargetAsync(
-        provider: String,
-        apiKey: String,
+    private static func pollTargetAsync(
+        _ target: PollTarget,
         runner: DirectAPIHTTPTransport.AsyncResponseRunner?,
         backoffStore: QuotaBackoffStore?,
         now: Date
     ) async -> Result<[ProviderQuota], Error> {
-        let source = QuotaSource.directAPI(provider: provider)
+        let source = QuotaSource.directAPI(provider: target.provider)
         do {
             try Task.checkCancellation()
-            let quota = try await fetchBalanceAsync(for: provider, apiKey: apiKey, runner: runner)
+            let quota: ProviderQuota = if let customEntry = target.customEntry {
+                try await fetchCustomBalanceAsync(for: customEntry, apiKey: target.apiKey, runner: runner)
+            } else {
+                try await fetchBalanceAsync(for: target.provider, apiKey: target.apiKey, runner: runner)
+            }
             backoffStore?.recordSuccess(for: source)
             return .success([quota])
         } catch {
@@ -128,9 +130,11 @@ extension DirectAPIBalancePoller {
             return .failure(mapped)
         }
     }
+}
 
+extension DirectAPIBalancePoller {
     private static func pollSingleTargetSync(
-        target: (provider: String, apiKey: String),
+        target: PollTarget,
         runner: DirectAPIHTTPTransport.ResponseRunner?,
         backoffStore: QuotaBackoffStore?,
         ignoreBackoff: Bool,
@@ -141,7 +145,11 @@ extension DirectAPIBalancePoller {
             return .failure(DirectAPIBalanceError.rateLimited(retryAfter: remaining))
         }
         do {
-            let quota = try fetchBalance(for: target.provider, apiKey: target.apiKey, runner: runner)
+            let quota: ProviderQuota = if let customEntry = target.customEntry {
+                try fetchCustomBalance(for: customEntry, apiKey: target.apiKey, runner: runner)
+            } else {
+                try fetchBalance(for: target.provider, apiKey: target.apiKey, runner: runner)
+            }
             backoffStore?.recordSuccess(for: source)
             return .success([quota])
         } catch {
@@ -158,6 +166,7 @@ extension DirectAPIBalancePoller {
         environment: [String: String],
         localConfigURL: URL,
         pausedProviderKeys: Set<String> = [],
+        customProviders: [CustomProviderEntry] = [],
         maxConcurrency: Int = defaultMaxConcurrency,
         queue: DispatchQueue = DispatchQueue.global(qos: .utility),
         group: DispatchGroup,
@@ -173,6 +182,7 @@ extension DirectAPIBalancePoller {
             environment: environment,
             localConfigURL: localConfigURL,
             pausedProviderKeys: pausedProviderKeys,
+            customProviders: customProviders,
             ghAuthTokenProvider: ghAuthTokenProvider
         )
         guard !targets.isEmpty else {

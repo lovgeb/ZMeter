@@ -31,6 +31,7 @@ extension TokscaleService {
 
     func runConcurrentQuotaSources(
         profiles: [AccountProfile],
+        customProviders: [CustomProviderEntry] = [],
         extraEnv: [String: String],
         ignoreBackoff: Bool = false,
         queue: DispatchQueue
@@ -41,6 +42,7 @@ extension TokscaleService {
         enqueueBaseCLIQuotaSources(extraEnv: extraEnv, into: group, on: queue, collector: collector)
         enqueueSecondaryQuotaSources(
             profiles: profiles,
+            customProviders: customProviders,
             ignoreBackoff: ignoreBackoff,
             into: group,
             on: queue,
@@ -79,6 +81,7 @@ extension TokscaleService {
 
     private func enqueueSecondaryQuotaSources(
         profiles: [AccountProfile],
+        customProviders: [CustomProviderEntry] = [],
         ignoreBackoff: Bool,
         into group: DispatchGroup,
         on queue: DispatchQueue,
@@ -96,6 +99,7 @@ extension TokscaleService {
             defer { group.leave() }
             enqueueDirectAPIBalances(
                 profiles: profiles,
+                customProviders: customProviders,
                 ignoreBackoff: ignoreBackoff,
                 into: group,
                 on: queue
@@ -155,6 +159,7 @@ extension TokscaleService {
 
     func runConcurrentQuotaSourcesAsync(
         profiles: [AccountProfile],
+        customProviders: [CustomProviderEntry] = [],
         extraEnv: [String: String],
         ignoreBackoff: Bool = false,
         queue: DispatchQueue
@@ -170,7 +175,11 @@ extension TokscaleService {
         }
         async let extensions = runEnabledExtensionsAsync(on: queue)
         async let profileResults = pollActiveProfilesAsync(profiles, on: queue)
-        async let directAPI = pollDirectAPIBalancesAsync(profiles: profiles, ignoreBackoff: ignoreBackoff)
+        async let directAPI = pollDirectAPIBalancesAsync(
+            profiles: profiles,
+            customProviders: customProviders,
+            ignoreBackoff: ignoreBackoff
+        )
         async let webSession = pollWebSessionQuotasAsync(profiles: profiles, ignoreBackoff: ignoreBackoff)
 
         let (profileTok, profileOmp) = await profileResults

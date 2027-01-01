@@ -102,14 +102,29 @@ public enum DirectAPIHTTPTransport {
         return (sharedSession, false)
     }
 
+    public static func isStrictLoopbackHost(_ host: String) -> Bool {
+        let normalized = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+        return normalized == "localhost" || normalized == "127.0.0.1"
+    }
+
     public static func isAllowedRequestURL(_ url: URL?) -> Bool {
+        isAllowedRequestURL(url, allowLoopbackHTTP: false)
+    }
+
+    public static func isAllowedRequestURL(_ url: URL?, allowLoopbackHTTP: Bool) -> Bool {
         guard let url,
-              url.scheme?.lowercased() == "https",
               url.user == nil,
               url.password == nil,
-              let host = url.host?.lowercased(), !host.isEmpty,
-              !URLSessionProviderStatusTransport.isLoopbackOrIPLiteral(host: host) else { return false }
-        return true
+              let scheme = url.scheme?.lowercased(),
+              let host = url.host?.lowercased(), !host.isEmpty else { return false }
+
+        if scheme == "https", !URLSessionProviderStatusTransport.isLoopbackOrIPLiteral(host: host) {
+            return true
+        }
+        if allowLoopbackHTTP, scheme == "http" || scheme == "https", isStrictLoopbackHost(host) {
+            return true
+        }
+        return false
     }
 
     public static func makeSessionConfiguration(timeout: TimeInterval = defaultTimeout) -> URLSessionConfiguration {
@@ -123,10 +138,11 @@ public enum DirectAPIHTTPTransport {
         _ request: URLRequest,
         maxResponseBytes: Int = defaultMaxResponseBytes,
         maxRedirects: Int = defaultMaxRedirects,
+        allowLoopbackHTTP: Bool = false,
         configuration: URLSessionConfiguration? = nil,
         session: URLSession? = nil
     ) async throws -> DirectAPIHTTPResponse {
-        guard isAllowedRequestURL(request.url) else {
+        guard isAllowedRequestURL(request.url, allowLoopbackHTTP: allowLoopbackHTTP) else {
             throw DirectAPIBalanceError.invalidURL
         }
         try Task.checkCancellation()
@@ -136,10 +152,15 @@ public enum DirectAPIHTTPTransport {
         effectiveRequest.timeoutInterval = effectiveTimeout
         let clampedMaxBytes = max(0, maxResponseBytes)
         let clampedMaxRedirects = max(0, maxRedirects)
+        let isLoopbackRequest = allowLoopbackHTTP
+            && request.url?.host.map(isStrictLoopbackHost) == true
+        let redirectPolicy: BoundedHTTPRedirectPolicy = isLoopbackRequest
+            ? .rejectAll
+            : .sameHostHTTPS(maxRedirects: clampedMaxRedirects)
 
         let delegate = BoundedHTTPStreamingDelegate(
             maxResponseBytes: clampedMaxBytes,
-            redirectPolicy: .sameHostHTTPS(maxRedirects: clampedMaxRedirects)
+            redirectPolicy: redirectPolicy
         )
 
         #if canImport(FoundationNetworking)
@@ -180,9 +201,10 @@ public enum DirectAPIHTTPTransport {
         _ request: URLRequest,
         maxResponseBytes: Int = defaultMaxResponseBytes,
         maxRedirects: Int = defaultMaxRedirects,
+        allowLoopbackHTTP: Bool = false,
         configuration: URLSessionConfiguration? = nil
     ) throws -> DirectAPIHTTPResponse {
-        guard isAllowedRequestURL(request.url) else {
+        guard isAllowedRequestURL(request.url, allowLoopbackHTTP: allowLoopbackHTTP) else {
             throw DirectAPIBalanceError.invalidURL
         }
         let effectiveTimeout = request.timeoutInterval > 0 ? request.timeoutInterval : defaultTimeout
@@ -190,8 +212,14 @@ public enum DirectAPIHTTPTransport {
         effectiveRequest.timeoutInterval = effectiveTimeout
         let clampedMaxBytes = max(0, maxResponseBytes)
         let clampedMaxRedirects = max(0, maxRedirects)
+        let isLoopbackRequest = allowLoopbackHTTP
+            && request.url?.host.map(isStrictLoopbackHost) == true
+        let redirectPolicy: BoundedHTTPRedirectPolicy = isLoopbackRequest
+            ? .rejectAll
+            : .sameHostHTTPS(maxRedirects: clampedMaxRedirects)
 
         #if canImport(FoundationNetworking)
+            _ = redirectPolicy
             return try performBufferedRequest(
                 effectiveRequest,
                 timeout: effectiveTimeout,
@@ -203,7 +231,7 @@ public enum DirectAPIHTTPTransport {
                 effectiveRequest,
                 timeout: effectiveTimeout,
                 maxResponseBytes: clampedMaxBytes,
-                maxRedirects: clampedMaxRedirects,
+                redirectPolicy: redirectPolicy,
                 configuration: configuration
             )
         #endif
@@ -224,8 +252,10 @@ public enum DirectAPIHTTPTransport {
         }
         return .networkError(ZMeterLogger.redact(error.localizedDescription))
     }
+}
 
-    private static func mapProviderStatusError(_ error: ProviderStatusTransportError) -> DirectAPIBalanceError {
+private extension DirectAPIHTTPTransport {
+    static func mapProviderStatusError(_ error: ProviderStatusTransportError) -> DirectAPIBalanceError {
         switch error {
         case .invalidResponse:
             .networkError("Invalid HTTP response")
@@ -236,7 +266,7 @@ public enum DirectAPIHTTPTransport {
         }
     }
 
-    private static func mapStreamingError(_ error: BoundedHTTPStreamingError) -> DirectAPIBalanceError {
+    static func mapStreamingError(_ error: BoundedHTTPStreamingError) -> DirectAPIBalanceError {
         switch error {
         case .invalidResponse:
             .networkError("Invalid HTTP response")
@@ -252,7 +282,7 @@ public enum DirectAPIHTTPTransport {
     }
 
     #if canImport(FoundationNetworking)
-        private static func performBufferedRequest(
+        static func performBufferedRequest(
             _ request: URLRequest,
             timeout: TimeInterval,
             maxResponseBytes: Int,
@@ -299,11 +329,11 @@ public enum DirectAPIHTTPTransport {
             return try outcome.get()
         }
     #else
-        private static func performStreamingRequest(
+        static func performStreamingRequest(
             _ request: URLRequest,
             timeout: TimeInterval,
             maxResponseBytes: Int,
-            maxRedirects: Int,
+            redirectPolicy: BoundedHTTPRedirectPolicy,
             configuration: URLSessionConfiguration?
         ) throws -> DirectAPIHTTPResponse {
             let config = configuration ?? makeSessionConfiguration(timeout: timeout)
@@ -313,7 +343,7 @@ public enum DirectAPIHTTPTransport {
                     request: request,
                     timeout: timeout,
                     maxResponseBytes: maxResponseBytes,
-                    redirectPolicy: .sameHostHTTPS(maxRedirects: maxRedirects),
+                    redirectPolicy: redirectPolicy,
                     configuration: config,
                     session: pooledSession
                 )
@@ -327,38 +357,6 @@ public enum DirectAPIHTTPTransport {
             }
         }
     #endif
-}
-
-public extension DirectAPIHTTPTransport {
-    /// Parses an HTTP `Retry-After` header value supporting both RFC 9110 delta-seconds
-    /// and HTTP-date formats (IMF-fixdate, RFC 850, and ANSI C asctime). Returns `nil`
-    /// for missing or invalid values.
-    static func parseRetryAfter(_ rawValue: String?, now: Date = Date()) -> TimeInterval? {
-        guard let rawValue else { return nil }
-        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-
-        if trimmed.allSatisfy({ $0 >= "0" && $0 <= "9" }), let seconds = Int(trimmed) {
-            return TimeInterval(seconds)
-        }
-
-        for format in retryAfterDateFormats {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = TimeZone(secondsFromGMT: 0)
-            formatter.dateFormat = format
-            if let date = formatter.date(from: trimmed) {
-                return max(0, date.timeIntervalSince(now))
-            }
-        }
-        return nil
-    }
-
-    private static let retryAfterDateFormats = [
-        "EEE, dd MMM yyyy HH:mm:ss zzz",
-        "EEEE, dd-MMM-yy HH:mm:ss zzz",
-        "EEE MMM d HH:mm:ss yyyy"
-    ]
 }
 
 #if canImport(FoundationNetworking)

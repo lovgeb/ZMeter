@@ -84,13 +84,15 @@ public enum DirectAPIBalancePoller {
     }
 
     /// Resolves credentials for all supported direct API providers (mapped environment variables
-    /// first, then local fallbacks and non-interactive Keychain fallback), skips paused or
-    /// unconfigured providers, and polls them concurrently with a bounded concurrency cap.
+    /// first, then local fallbacks and non-interactive Keychain fallback) plus configured custom
+    /// providers with Keychain credentials, skips paused or unconfigured providers, and polls
+    /// them concurrently with a bounded concurrency cap.
     public static func pollAll(
         keychain: APIKeyStoring,
         environment: [String: String],
         localConfigURL: URL,
         pausedProviderKeys: Set<String> = [],
+        customProviders: [CustomProviderEntry] = [],
         maxConcurrency: Int = defaultMaxConcurrency,
         queue: DispatchQueue = DispatchQueue.global(qos: .utility),
         runner: DirectAPIHTTPTransport.ResponseRunner? = nil,
@@ -107,6 +109,7 @@ public enum DirectAPIBalancePoller {
             environment: environment,
             localConfigURL: localConfigURL,
             pausedProviderKeys: pausedProviderKeys,
+            customProviders: customProviders,
             maxConcurrency: maxConcurrency,
             queue: queue,
             group: group,
@@ -181,16 +184,24 @@ extension DirectAPIBalancePoller {
         return try QuotaPollingSupport.executeMappedRequest(request, runner: runner)
     }
 
+    struct PollTarget: Sendable {
+        let provider: String
+        let apiKey: String
+        let customEntry: CustomProviderEntry?
+    }
+
     static func resolvePollTargets(
         keychain: APIKeyStoring,
         environment: [String: String],
         localConfigURL: URL,
         pausedProviderKeys: Set<String>,
+        customProviders: [CustomProviderEntry] = [],
         ghAuthTokenProvider: (() -> String?)? = nil
-    ) -> [(provider: String, apiKey: String)] {
+    ) -> [PollTarget] {
         let backgroundKeychain = keychain.nonInteractive
         let normalizedPaused = Set(pausedProviderKeys.map(ProviderCatalog.normalizeProviderKey))
-        var targets: [(provider: String, apiKey: String)] = []
+        var targets: [PollTarget] = []
+        var seenProviders = Set<String>()
 
         for providerKey in supportedProviderKeys {
             guard !normalizedPaused.contains(providerKey) else { continue }
@@ -202,7 +213,25 @@ extension DirectAPIBalancePoller {
                 ghAuthTokenProvider: ghAuthTokenProvider
             )
             if let key = resolved.key, !key.isEmpty {
-                targets.append((provider: providerKey, apiKey: key))
+                seenProviders.insert(providerKey)
+                targets.append(PollTarget(provider: providerKey, apiKey: key, customEntry: nil))
+            }
+        }
+
+        for rawEntry in customProviders {
+            guard let entry = rawEntry.sanitized,
+                  entry.hasConfiguredEndpoint,
+                  !normalizedPaused.contains(entry.key),
+                  !seenProviders.contains(entry.key) else { continue }
+            let resolved = ProviderCredentialRegistry.resolveCredential(
+                for: entry.key,
+                keychain: backgroundKeychain,
+                environment: environment,
+                localConfigURL: localConfigURL
+            )
+            if let key = resolved.key, !key.isEmpty {
+                seenProviders.insert(entry.key)
+                targets.append(PollTarget(provider: entry.key, apiKey: key, customEntry: entry))
             }
         }
         return targets
