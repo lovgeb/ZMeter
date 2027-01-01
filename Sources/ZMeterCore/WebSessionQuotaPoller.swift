@@ -22,11 +22,6 @@ public enum WebSessionQuotaPoller {
     private static let orgCacheLock = NSLock()
     private static var claudeOrgCache: [String: String] = [:]
 
-    public static func supports(providerKey rawProviderKey: String) -> Bool {
-        let key = ProviderCatalog.normalizeProviderKey(rawProviderKey)
-        return supportedProviderKeys.contains(key)
-    }
-
     /// Normalizes a user-pasted `sessionKey` token or `Cookie:` header string into a safe
     /// single-line HTTP `Cookie` header value and registers it with `ZMeterLogger`.
     public static func normalizeCookieHeader(raw: String, providerKey rawProviderKey: String) -> String? {

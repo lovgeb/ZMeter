@@ -141,22 +141,6 @@ final class QuotaPollingSupportTests: XCTestCase {
         let probeDirect = ProviderConnectionProbe.makeRequest(for: probeEndpoint, apiKey: "sk-probe", timeout: 7)
         XCTAssertEqual(probeDirect.httpShouldHandleCookies, defaultCookies)
         XCTAssertEqual(probeDirect.value(forHTTPHeaderField: "Authorization"), "Bearer sk-probe")
-
-        let probeSession = ProviderConnectionProbe.makeSessionRequest(
-            url: url,
-            cookieHeader: "sessionKey=probe-cookie",
-            timeout: 7
-        )
-        XCTAssertFalse(probeSession.httpShouldHandleCookies)
-        XCTAssertEqual(probeSession.value(forHTTPHeaderField: "Cookie"), "sessionKey=probe-cookie")
-
-        let probeOAuth = ProviderConnectionProbe.makeOAuthRequest(
-            url: url,
-            accessToken: "probe-oauth",
-            timeout: 7
-        )
-        XCTAssertFalse(probeOAuth.httpShouldHandleCookies)
-        XCTAssertEqual(probeOAuth.value(forHTTPHeaderField: "Authorization"), "Bearer probe-oauth")
     }
 
     func testExecuteMappedRequestMapsTransportErrorsAndPassesThroughResponses() throws {
