@@ -60,5 +60,14 @@ let zhMapExtended: [String: String] = [
     "Rate service returned HTTP %d.": "汇率服务返回 HTTP %d。",
     "Received an invalid rate response.": "收到的汇率数据无效。",
     "Using saved rates.": "当前仍使用已保存的汇率。",
-    "Using offline fallback rates.": "当前仍使用离线备用汇率。"
+    "Using offline fallback rates.": "当前仍使用离线备用汇率。",
+    "Menu bar preview": "菜单栏预览",
+    "Creates one menu bar item per provider. Global readouts appear once on the first item.":
+        "为每个服务创建独立菜单栏图标。全局读数仅显示在首个图标上。",
+    "Showing Merged — Auto-Limiting is active": "当前显示合并布局 — 已启用自动限额",
+    "Showing Merged — Frontmost App is active": "当前显示合并布局 — 已启用当前应用模式",
+    "Showing Merged — Stacked requires 2 providers": "当前显示合并布局 — 堆叠需要 2 个服务",
+    "Showing Merged — Stacked is unavailable with Icon readout": "当前显示合并布局 — 仅图标模式不支持堆叠",
+    "Showing Merged — Stacked requires a per-provider readout (%, Reset, or % · Reset)":
+        "当前显示合并布局 — 堆叠需要按服务显示读数（%、重置或 % · 重置）"
 ]

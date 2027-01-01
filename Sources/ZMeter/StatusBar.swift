@@ -399,7 +399,7 @@ struct StatusBarView: View {
                         paceSchedule: content.paceSchedule,
                         now: content.paceReferenceDate,
                         providerSeverities: content.providerStatuses.mapValues(\.severity),
-                        layoutMode: content.layoutMode,
+                        layoutMode: .mergedHorizontal,
                         showMonogramForSingleItem: content.showsMonogramForSingleItem,
                         statusColorPreferences: colorPreferences
                     )
