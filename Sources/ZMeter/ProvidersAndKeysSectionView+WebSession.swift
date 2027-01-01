@@ -83,14 +83,18 @@ extension ProvidersAndKeysSectionView {
 
         return VStack(alignment: .leading, spacing: 6) {
             BrowserOAuthSignInControlsView(
+                providerName: item.displayName,
                 isSignedIn: isSignedIn,
                 isAwaitingCallback: isAwaiting,
-                listeningPort: isAwaiting ? store.activeOAuthPort : nil,
+                authorizeURL: isAwaiting ? store.activeOAuthAuthorizeURL : nil,
+                browserLaunchFailed: isAwaiting && store.activeOAuthBrowserLaunchFailed,
                 isBusy: isBusy,
                 isDisabled: keychainDisabled,
                 callbackURLText: oauthCallbackBinding(for: key),
                 onSignIn: { store.startBrowserOAuthSignIn(forProvider: key) },
                 onCancel: { store.cancelBrowserOAuthSignIn(forProvider: key) },
+                onReopenBrowser: { store.reopenActiveOAuthAuthorizeURL(forProvider: key) },
+                onCopyAuthorizeURL: { store.copyToPasteboard($0.absoluteString) },
                 onSubmitCallback: {
                     store.completeBrowserOAuthWithCallbackURL(
                         store.oauthCallbackDraft(forProvider: key),

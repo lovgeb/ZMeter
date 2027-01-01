@@ -63,14 +63,21 @@ struct ProviderAuthModePickerView: View {
 
 struct BrowserOAuthSignInControlsView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var signOutGuard = BrowserOAuthSignOutGuardState()
+
+    let providerName: String
     let isSignedIn: Bool
     let isAwaitingCallback: Bool
-    let listeningPort: Int?
+    var authorizeURL: URL?
+    var browserLaunchFailed: Bool = false
     let isBusy: Bool
     var isDisabled: Bool = false
     @Binding var callbackURLText: String
     let onSignIn: () -> Void
     let onCancel: () -> Void
+    var onReopenBrowser: (() -> Void)?
+    var onCopyAuthorizeURL: ((URL) -> Void)?
     let onSubmitCallback: () -> Void
     let onTest: () -> Void
     let onClear: () -> Void
@@ -78,10 +85,36 @@ struct BrowserOAuthSignInControlsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            actionRow
+            if signOutGuard.isConfirmingSignOut, isSignedIn, !isAwaitingCallback {
+                signOutConfirmationRow
+            } else {
+                actionRow
+            }
             if isAwaitingCallback {
-                listeningBanner
-                callbackPasteField
+                waitingStatusRow
+                BrowserOAuthManualRecoverySection(
+                    authorizeURL: authorizeURL,
+                    browserLaunchFailed: browserLaunchFailed,
+                    isBusy: isBusy,
+                    callbackURLText: $callbackURLText,
+                    onReopenBrowser: onReopenBrowser,
+                    onCopyAuthorizeURL: onCopyAuthorizeURL,
+                    onSubmitCallback: onSubmitCallback
+                )
+            }
+        }
+        .onChange(of: isSignedIn) { _ in
+            resetSignOutConfirmation()
+        }
+        .onChange(of: isAwaitingCallback) { _ in
+            resetSignOutConfirmation()
+        }
+        .onChange(of: isBusy) { _ in
+            resetSignOutConfirmation()
+        }
+        .onChange(of: isDisabled) { disabled in
+            if disabled {
+                resetSignOutConfirmation()
             }
         }
     }
@@ -126,7 +159,9 @@ struct BrowserOAuthSignInControlsView: View {
                 ))
                 .disabled(isBusy || isDisabled)
 
-                Button(action: onClear) {
+                Button {
+                    requestSignOutConfirmation()
+                } label: {
                     Text(L("Sign Out"))
                         .font(ZType.microMedium)
                         .foregroundStyle(isBusy || isDisabled ? Color.secondary.opacity(0.6) : Color.primary)
@@ -163,6 +198,53 @@ struct BrowserOAuthSignInControlsView: View {
         }
     }
 
+    private var signOutConfirmationRow: some View {
+        let criticalColor = ZColor.critical(for: colorScheme)
+        let destructiveFill = criticalColor.opacity(colorScheme == .dark ? 0.22 : 0.14)
+
+        return HStack(alignment: .center, spacing: 6) {
+            Text(String(format: L("Sign out of %@?"), providerName))
+                .font(ZType.microMedium)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.9)
+
+            Spacer(minLength: 4)
+
+            Button {
+                resetSignOutConfirmation()
+            } label: {
+                Text(L("Cancel"))
+                    .font(ZType.microMedium)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+            .buttonStyle(HoverPillButtonStyle(
+                horizontalPadding: 8,
+                verticalPadding: 4,
+                cornerRadius: 999,
+                baseOpacity: 0.10
+            ))
+
+            Button {
+                if confirmSignOut() {
+                    onClear()
+                }
+            } label: {
+                Text(L("Sign Out"))
+                    .font(ZType.microSemibold)
+                    .foregroundStyle(criticalColor)
+                    .lineLimit(1)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(destructiveFill, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(isBusy || isDisabled)
+        }
+    }
+
     private var primaryButtonTitle: String {
         if isBusy {
             return L("Signing In…")
@@ -173,40 +255,48 @@ struct BrowserOAuthSignInControlsView: View {
         return isSignedIn ? L("Sign In Again") : L("Sign In")
     }
 
-    private var listeningBanner: some View {
-        let portText = listeningPort.map { "127.0.0.1:\($0)" } ?? "127.0.0.1"
-        return Text(String(format: L("Waiting for browser callback on %@ — or paste callback URL below"), portText))
-            .font(ZType.micro)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
+    private var waitingStatusRow: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(Color.accentColor)
+                .frame(width: 6, height: 6)
+            Text(L("Finish signing in using your browser."))
+                .font(ZType.micro)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
-    private var callbackPasteField: some View {
-        let canComplete = !callbackURLText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isBusy
-        let inputShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        return HStack(spacing: 6) {
-            TextField(L("Paste callback URL or code#state"), text: $callbackURLText)
-                .textFieldStyle(.plain)
-                .font(ZType.caption)
-                .foregroundStyle(.primary)
-                .onSubmit {
-                    guard canComplete else { return }
-                    onSubmitCallback()
-                }
-            Button(action: onSubmitCallback) {
-                Text(L("Complete"))
-                    .font(ZType.microSemibold)
-                    .foregroundStyle(canComplete ? Color.accentColor : Color.secondary.opacity(0.6))
-                    .lineLimit(1)
-            }
-            .buttonStyle(.plain)
-            .disabled(!canComplete)
+    private func requestSignOutConfirmation() {
+        applyMotion {
+            signOutGuard.requestSignOut(
+                isSignedIn: isSignedIn,
+                isAwaitingCallback: isAwaitingCallback,
+                isBusy: isBusy
+            )
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5.5)
-        .background(Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045), in: inputShape)
-        .overlay {
-            inputShape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.09), lineWidth: 0.5)
+    }
+
+    private func resetSignOutConfirmation() {
+        guard signOutGuard.isConfirmingSignOut else { return }
+        applyMotion {
+            signOutGuard.reset()
+        }
+    }
+
+    private func confirmSignOut() -> Bool {
+        var confirmed = false
+        applyMotion {
+            confirmed = signOutGuard.confirm()
+        }
+        return confirmed
+    }
+
+    private func applyMotion(_ updates: () -> Void) {
+        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
+            withAnimation(anim, updates)
+        } else {
+            updates()
         }
     }
 }

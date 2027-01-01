@@ -150,6 +150,8 @@ extension Store {
         providerStatusNotices.removeValue(forKey: targetKey)
         activeOAuthProviderKey = targetKey
         activeOAuthPort = nil
+        activeOAuthAuthorizeURL = nil
+        activeOAuthBrowserLaunchFailed = false
         oauthCallbackURLDrafts.removeValue(forKey: targetKey)
 
         let state = BrowserOAuthPKCE.generateRandomURLSafeString(byteCount: 24)
@@ -183,12 +185,25 @@ extension Store {
         if activeOAuthProviderKey == targetKey || targetKey.isEmpty {
             activeOAuthProviderKey = nil
             activeOAuthPort = nil
+            activeOAuthAuthorizeURL = nil
+            activeOAuthBrowserLaunchFailed = false
             activeOAuthSession = nil
             isExchangingOAuthToken = false
         }
         if clearNotice, !targetKey.isEmpty {
             providerStatusNotices.removeValue(forKey: targetKey)
         }
+    }
+
+    @discardableResult
+    func reopenActiveOAuthAuthorizeURL(forProvider rawProviderKey: String) -> Bool {
+        let targetKey = ProviderCatalog.normalizeProviderKey(rawProviderKey)
+        guard activeOAuthProviderKey == targetKey, let url = activeOAuthAuthorizeURL else {
+            return false
+        }
+        let opened = browserURLOpener(url)
+        activeOAuthBrowserLaunchFailed = !opened
+        return opened
     }
 
     func completeBrowserOAuthWithCallbackURL(_ rawInput: String, forProvider rawProviderKey: String) {
@@ -237,7 +252,7 @@ extension Store {
         }
     }
 
-    private func handleOAuthListenerReady(port: Int, config: BrowserOAuthProviderConfig, state: String) {
+    func handleOAuthListenerReady(port: Int, config: BrowserOAuthProviderConfig, state: String) {
         guard activeOAuthProviderKey == config.providerKey else { return }
         guard let session = BrowserOAuthPKCE.makeSession(
             config: config,
@@ -250,21 +265,19 @@ extension Store {
         }
         activeOAuthPort = port
         activeOAuthSession = session
+        activeOAuthAuthorizeURL = session.authorizeURL
         let opened = browserURLOpener(session.authorizeURL)
-        if !opened {
-            providerStatusNotices[config.providerKey] = QuotaStatusNotice(
-                kind: .warning,
-                message: L("Could not open browser automatically — paste the callback URL below after signing in")
-            )
-        }
+        activeOAuthBrowserLaunchFailed = !opened
     }
 
-    private func handleOAuthListenerError(_ message: String, forProvider targetKey: String) {
+    func handleOAuthListenerError(_ message: String, forProvider targetKey: String) {
         guard activeOAuthProviderKey == targetKey else { return }
         oauthLoopbackListener?.stop()
         oauthLoopbackListener = nil
         activeOAuthProviderKey = nil
         activeOAuthPort = nil
+        activeOAuthAuthorizeURL = nil
+        activeOAuthBrowserLaunchFailed = false
         activeOAuthSession = nil
         isExchangingOAuthToken = false
         providerStatusNotices[targetKey] = QuotaStatusNotice(
@@ -300,6 +313,8 @@ extension Store {
                 self.isExchangingOAuthToken = false
                 self.activeOAuthProviderKey = nil
                 self.activeOAuthPort = nil
+                self.activeOAuthAuthorizeURL = nil
+                self.activeOAuthBrowserLaunchFailed = false
                 self.activeOAuthSession = nil
                 self.oauthCallbackURLDrafts.removeValue(forKey: targetKey)
 

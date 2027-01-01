@@ -1051,9 +1051,69 @@ struct DashboardView: View {
             : "\(label) session expired. Sign in again to resume live quota tracking."
     }
 
+    struct ExpiredProviderRecoveryItem: Identifiable, Equatable {
+        let id: String
+        let providerKey: String
+        let providerDisplayName: String
+        let sourceDisplayName: String
+        let iconClientID: String
+        let supportsBrowserOAuth: Bool
+    }
+
     static func quotaAuthExpiredCommands(sources: [SourceHealth]) -> [String] {
         var seen: Set<String> = []
         return sources.compactMap(\.source.reauthCommand).filter { seen.insert($0).inserted }
+    }
+
+    static func quotaAuthExpiredProviderRecoveries(
+        sources: [SourceHealth],
+        chinese: Bool = prefersChinese
+    ) -> [ExpiredProviderRecoveryItem] {
+        var itemsByProvider: [String: ExpiredProviderRecoveryItem] = [:]
+        var orderedKeys: [String] = []
+
+        for health in sources {
+            guard health.source.reauthCommand == nil else { continue }
+            let rawProvider: String
+            let isWebSession: Bool
+            switch health.source {
+            case let .webSession(provider):
+                rawProvider = provider
+                isWebSession = true
+            case let .directAPI(provider):
+                rawProvider = provider
+                isWebSession = false
+            default:
+                continue
+            }
+
+            let providerKey = ProviderCatalog.normalizeProviderKey(rawProvider)
+            guard !providerKey.isEmpty else { continue }
+            let entry = ProviderCatalog.entry(for: providerKey)
+            let providerDisplayName = entry?.displayName(chinese: chinese)
+                ?? QuotaParser.displayName(forProvider: providerKey)
+            let iconClientID = entry?.iconClientID ?? providerKey
+            let supportsBrowserOAuth = isWebSession && ProviderAuthMode.supportsBrowserOAuth(for: providerKey)
+            let item = ExpiredProviderRecoveryItem(
+                id: providerKey,
+                providerKey: providerKey,
+                providerDisplayName: providerDisplayName,
+                sourceDisplayName: health.source.displayName(chinese: chinese),
+                iconClientID: iconClientID,
+                supportsBrowserOAuth: supportsBrowserOAuth
+            )
+
+            if let existing = itemsByProvider[providerKey] {
+                if !existing.supportsBrowserOAuth, item.supportsBrowserOAuth {
+                    itemsByProvider[providerKey] = item
+                }
+            } else {
+                orderedKeys.append(providerKey)
+                itemsByProvider[providerKey] = item
+            }
+        }
+
+        return orderedKeys.compactMap { itemsByProvider[$0] }
     }
 
     @ViewBuilder
@@ -1095,6 +1155,7 @@ struct DashboardView: View {
     private func authExpiredBanner(sources: [SourceHealth], title: String) -> some View {
         let warningColor = ZColor.warning(for: colorScheme)
         let commands = Self.quotaAuthExpiredCommands(sources: sources)
+        let providerRecoveries = Self.quotaAuthExpiredProviderRecoveries(sources: sources)
         return PopoverAlertBannerCard(
             iconName: "exclamationmark.triangle",
             title: title,
@@ -1110,14 +1171,24 @@ struct DashboardView: View {
                     }
                 }
 
+                if !providerRecoveries.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(providerRecoveries) { item in
+                            authExpiredProviderRecoveryRow(item: item)
+                        }
+                    }
+                }
+
                 HStack(spacing: 6) {
                     healthBannerRetryButton(
                         warningColor: warningColor,
                         isRetrying: store.isQuotaRefreshing,
                         onRetry: { store.refresh(force: true) }
                     )
-                    BannerSecondaryPillButton(title: L("Providers & Keys")) {
-                        store.openSettings(tab: .providers)
+                    if providerRecoveries.isEmpty {
+                        BannerSecondaryPillButton(title: L("Providers & Keys")) {
+                            store.openSettings(tab: .providers)
+                        }
                     }
                     BannerSecondaryPillButton(title: L("Open Log")) {
                         store.openLogs()
@@ -1126,6 +1197,51 @@ struct DashboardView: View {
                 }
             }
         )
+    }
+
+    private func authExpiredProviderRecoveryRow(item: ExpiredProviderRecoveryItem) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        return HStack(alignment: .center, spacing: 6) {
+            HStack(spacing: 5) {
+                AgentIconView(clientID: item.iconClientID, size: 16)
+                Text(item.sourceDisplayName)
+                    .font(ZType.microMedium)
+                    .foregroundStyle(Color.primary.opacity(colorScheme == .dark ? 0.92 : 0.88))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(minWidth: 0, alignment: .leading)
+            Spacer(minLength: 4)
+            if item.supportsBrowserOAuth {
+                Button {
+                    store.openProviderSetup(forProvider: item.providerKey)
+                    if !store.isKeychainAccessDisabled {
+                        store.startBrowserOAuthSignIn(forProvider: item.providerKey)
+                    }
+                } label: {
+                    Text(L("Sign In Again"))
+                        .font(ZType.microSemibold)
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.accentColor.opacity(0.92), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            BannerSecondaryPillButton(
+                title: String(format: L("Open %@ Settings"), item.providerDisplayName)
+            ) {
+                store.openProviderSetup(forProvider: item.providerKey)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.045), in: shape)
+        .overlay {
+            shape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08), lineWidth: 0.5)
+        }
     }
 
     private func authExpiredCommandChip(command: String) -> some View {
