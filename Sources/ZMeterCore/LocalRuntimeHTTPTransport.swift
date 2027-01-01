@@ -3,6 +3,17 @@ import Foundation
     import FoundationNetworking
 #endif
 
+/// Detailed outcome of a loopback HTTP probe to distinguish stopped servers from timeouts and protocol errors.
+public enum LocalRuntimeTransportOutcome: Equatable, Sendable {
+    case response(Data, Int)
+    case timedOut
+    case connectionFailed
+    case invalidResponse
+}
+
+/// Injectable detailed loopback HTTP probe closure returning typed transport outcomes.
+public typealias LocalRuntimeDetailedTransport = @Sendable (URL, TimeInterval) async -> LocalRuntimeTransportOutcome
+
 public extension LocalRuntimeCollector {
     static let maxResponseBytes = 2 * 1024 * 1024
 
@@ -25,7 +36,28 @@ public extension LocalRuntimeCollector {
         maxResponseBytes: Int = LocalRuntimeCollector.maxResponseBytes,
         extraHeaders: [String: String] = [:]
     ) async -> (Data, Int)? {
-        guard isLoopbackURL(url) else { return nil }
+        switch await fetchLoopbackHTTPDetailed(
+            url: url,
+            timeout: timeout,
+            session: session,
+            maxResponseBytes: maxResponseBytes,
+            extraHeaders: extraHeaders
+        ) {
+        case let .response(data, statusCode):
+            (data, statusCode)
+        case .timedOut, .connectionFailed, .invalidResponse:
+            nil
+        }
+    }
+
+    static func fetchLoopbackHTTPDetailed(
+        url: URL,
+        timeout: TimeInterval,
+        session: URLSession? = nil,
+        maxResponseBytes: Int = LocalRuntimeCollector.maxResponseBytes,
+        extraHeaders: [String: String] = [:]
+    ) async -> LocalRuntimeTransportOutcome {
+        guard isLoopbackURL(url) else { return .invalidResponse }
 
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
@@ -66,9 +98,26 @@ public extension LocalRuntimeCollector {
                 delegate: delegate,
                 timeout: timeout
             )
-            return (response.body, response.statusCode)
+            return .response(response.body, response.statusCode)
         } catch {
-            return nil
+            return classifyTransportError(error)
         }
+    }
+
+    static func classifyTransportError(_ error: Error) -> LocalRuntimeTransportOutcome {
+        if let streamingError = error as? BoundedHTTPStreamingError {
+            switch streamingError {
+            case .timedOut:
+                return .timedOut
+            case .invalidResponse, .responseTooLarge, .disallowedRedirect:
+                return .invalidResponse
+            case .noResponse:
+                return .connectionFailed
+            }
+        }
+        if let urlError = error as? URLError, urlError.code == .timedOut {
+            return .timedOut
+        }
+        return .connectionFailed
     }
 }

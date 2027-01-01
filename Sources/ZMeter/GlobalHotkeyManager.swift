@@ -139,6 +139,8 @@ final class GlobalHotkeyManager {
     /// Four-character signature `"ZMTR"` identifying ZMeter Carbon hotkeys.
     static let defaultSignature: OSType = 0x5A4D_5452
     static let togglePopoverHotKeyID: UInt32 = 1
+    static let cycleProviderHotKeyID: UInt32 = 2
+    static let conflictStatus = OSStatus(eventHotKeyExistsErr)
 
     private let registrar: CarbonHotKeyRegistering
     private let signature: OSType
@@ -205,6 +207,10 @@ final class GlobalHotkeyManager {
         isPaused = false
         registrar.unregister()
         publishState(.disabled)
+    }
+
+    func reportConflict(rejected: GlobalHotkey, status: OSStatus = OSStatus(eventHotKeyExistsErr)) {
+        publishState(.conflict(rejected: rejected, retained: activeHotkey, status: status))
     }
 
     private func applyTransactionalRegistration(candidate: GlobalHotkey?) -> Bool {

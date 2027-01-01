@@ -54,6 +54,7 @@ extension Store {
         guard !targetKey.isEmpty else { return }
         clearProviderKeyDraft(forProvider: targetKey)
         clearSessionKeyDraft(forProvider: targetKey)
+        clearCustomEndpointDraft(forProvider: targetKey)
         oauthCallbackURLDrafts.removeValue(forKey: targetKey)
         if activeOAuthProviderKey == targetKey {
             cancelBrowserOAuthSignIn(forProvider: targetKey, clearNotice: true)
@@ -62,6 +63,7 @@ extension Store {
         if targetKey == "z.ai" {
             quotaStatusNotice = nil
         }
+        quotas.removeAll { ProviderCatalog.normalizeProviderKey($0.canonicalKey) == targetKey }
 
         let hadAnyKeychain = hasKeychainKey(forProvider: targetKey)
             || hasSessionKeyInKeychain(forProvider: targetKey)
@@ -89,7 +91,9 @@ extension Store {
     func testProviderConnection(
         forProvider rawProviderKey: String,
         authMode: ProviderAuthMode? = nil,
-        overrideAPIKey: String? = nil
+        overrideAPIKey: String? = nil,
+        customEndpoint: CustomProviderEndpointConfig? = nil,
+        isCustomEndpointDraft: Bool = false
     ) {
         guard !isTestingAPIKey else { return }
         let targetKey = ProviderCatalog.normalizeProviderKey(rawProviderKey)
@@ -110,26 +114,39 @@ extension Store {
         if targetKey == "z.ai" {
             quotaStatusNotice = nil
         }
-        runProviderConnectionProbe(context: context, fromSave: false, overrideAPIKey: overrideAPIKey)
+        runProviderConnectionProbe(
+            context: context,
+            fromSave: false,
+            overrideAPIKey: overrideAPIKey,
+            customEndpoint: customEndpoint,
+            isCustomEndpointDraft: isCustomEndpointDraft
+        )
     }
 
     func runProviderConnectionProbe(
         context: APIKeyTestContext,
         fromSave: Bool,
-        overrideAPIKey: String? = nil
+        overrideAPIKey: String? = nil,
+        customEndpoint: CustomProviderEndpointConfig? = nil,
+        isCustomEndpointDraft: Bool = false
     ) {
-        let isDraftProbe = overrideAPIKey != nil
+        let isDraftProbe = overrideAPIKey != nil || isCustomEndpointDraft
+        let resolvedCustomEndpoint = customEndpoint ?? customProviderEntry(for: context.targetKey)?.endpoint
+        let customName = resolvedCustomEndpoint != nil ? providerDisplayName(for: context.targetKey) : nil
         service.testProviderConnection(
             forProvider: context.targetKey,
             authMode: context.authMode,
-            overrideAPIKey: overrideAPIKey
+            overrideAPIKey: overrideAPIKey,
+            customEndpoint: resolvedCustomEndpoint,
+            customDisplayName: customName
         ) { [weak self] result in
             DispatchQueue.main.async {
                 self?.handleProviderConnectionTestResult(
                     result,
                     context: context,
                     fromSave: fromSave,
-                    isDraftProbe: isDraftProbe
+                    isDraftProbe: isDraftProbe,
+                    isCustomEndpoint: resolvedCustomEndpoint != nil
                 )
             }
         }
@@ -139,7 +156,8 @@ extension Store {
         _ result: Result<ProviderConnectionProbeResult, Error>,
         context: APIKeyTestContext,
         fromSave: Bool,
-        isDraftProbe: Bool
+        isDraftProbe: Bool,
+        isCustomEndpoint: Bool = false
     ) {
         guard context.revision == apiKeyStateRevision else { return }
         isTestingAPIKey = false
@@ -151,11 +169,20 @@ extension Store {
         switch result {
         case let .success(probe):
             if isDraftProbe {
-                notice = draftStatusNotice(for: probe, targetKey: context.targetKey)
+                notice = draftStatusNotice(
+                    for: probe,
+                    targetKey: context.targetKey,
+                    isCustomEndpoint: isCustomEndpoint
+                )
             } else {
                 applySuccessfulProbeState(probe, context: context)
                 mergeProbedQuotas(probe.quotas)
-                notice = statusNotice(for: probe, targetKey: context.targetKey, fromSave: fromSave)
+                notice = statusNotice(
+                    for: probe,
+                    targetKey: context.targetKey,
+                    fromSave: fromSave,
+                    isCustomEndpoint: isCustomEndpoint
+                )
             }
         case let .failure(error):
             if !isDraftProbe, (error as? ProviderConnectionTestError) == .missingCredential {
@@ -179,39 +206,6 @@ extension Store {
             syncWidgetSnapshot(immediateReload: true)
         }
         onUpdate?()
-    }
-
-    private func draftStatusNotice(
-        for probe: ProviderConnectionProbeResult,
-        targetKey: String
-    ) -> QuotaStatusNotice {
-        switch probe.status {
-        case .connectedWithQuota:
-            return QuotaStatusNotice(
-                kind: .success,
-                message: L("Draft verified — click Save & Test to store in Keychain")
-            )
-        case .connectedWithoutQuota:
-            if ProviderCredentialRegistry.descriptor(for: targetKey) != nil {
-                let providerName = providerDisplayName(for: targetKey)
-                return QuotaStatusNotice(
-                    kind: .warning,
-                    message: String(
-                        format: L("Draft tested — no %@ quota returned yet. Click Save & Test to store in Keychain"),
-                        providerName
-                    )
-                )
-            }
-            return QuotaStatusNotice(
-                kind: .success,
-                message: L("Draft verified — click Save & Test to store in Keychain")
-            )
-        case .credentialVerifiedNoEndpoint:
-            return QuotaStatusNotice(
-                kind: .warning,
-                message: L("Credential found — no test endpoint for this provider")
-            )
-        }
     }
 
     private func applySuccessfulProbeState(
@@ -310,10 +304,14 @@ extension Store {
     private func statusNotice(
         for probe: ProviderConnectionProbeResult,
         targetKey: String,
-        fromSave: Bool
+        fromSave: Bool,
+        isCustomEndpoint: Bool = false
     ) -> QuotaStatusNotice {
         switch probe.status {
         case .connectedWithQuota:
+            if isCustomEndpoint, let summary = Self.verifiedBalanceSummary(for: probe) {
+                return QuotaStatusNotice(kind: .success, message: summary)
+            }
             return QuotaStatusNotice(kind: .success, message: L("Connected — live quota updated"))
         case .connectedWithoutQuota:
             if ProviderCredentialRegistry.descriptor(for: targetKey) != nil {
@@ -350,6 +348,9 @@ extension Store {
         apiKeySource: APIKeySource,
         chinese: Bool = prefersChinese
     ) -> String {
+        if let directError = error as? DirectAPIBalanceError {
+            return directBalanceErrorMessage(directError, apiKeySource: apiKeySource, chinese: chinese)
+        }
         if let probeError = error as? ProviderConnectionTestError {
             switch probeError {
             case .missingCredential:
@@ -358,6 +359,8 @@ extension Store {
                 return authenticationFailedMessage(for: apiKeySource, chinese: chinese)
             case .timedOut:
                 return L("Connection test timed out", chinese: chinese)
+            case let .httpStatus(code) where code == 429:
+                return DirectAPIBalanceError.httpStatus(429).localizedUserMessage(chinese: chinese)
             case let .httpStatus(code):
                 return String(format: L("Connection test failed (HTTP %d)", chinese: chinese), code)
             case .networkError:
@@ -365,27 +368,5 @@ extension Store {
             }
         }
         return conciseQuotaErrorMessage(from: error, apiKeySource: apiKeySource, chinese: chinese)
-    }
-
-    private static func missingCredentialMessage(for source: APIKeySource, chinese: Bool) -> String {
-        switch source {
-        case .sessionKey:
-            L("No session key found for this provider", chinese: chinese)
-        case .oauthToken:
-            L("Not signed in — click Sign In to connect via Browser OAuth", chinese: chinese)
-        default:
-            L("No API key found for this provider", chinese: chinese)
-        }
-    }
-
-    private static func authenticationFailedMessage(for source: APIKeySource, chinese: Bool) -> String {
-        switch source {
-        case .sessionKey:
-            L("Session expired or invalid — paste a fresh session key", chinese: chinese)
-        case .oauthToken:
-            L("Browser OAuth session expired — sign in again", chinese: chinese)
-        default:
-            L("Authentication failed — check your API key", chinese: chinese)
-        }
     }
 }

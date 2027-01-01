@@ -88,11 +88,27 @@ struct DashboardView: View {
                                 get: { store.selectedSettingsTab },
                                 set: { store.selectedSettingsTab = $0 }
                             ),
+                            searchQuery: Binding(
+                                get: { store.settingsSearchQuery },
+                                set: { store.settingsSearchQuery = $0 }
+                            ),
+                            searchFocusRequestID: store.settingsSearchFocusRequestID,
                             isRecordingShortcut: store.isRecordingGlobalHotkey,
                             hasUnsavedProviderDrafts: store.hasUnsavedProviderOrExtensionDrafts,
                             onBack: {
                                 withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
                                     store.closeSettings()
+                                }
+                            },
+                            onSubmitSearch: {
+                                let results = SettingsSearchIndex.search(
+                                    query: store.settingsSearchQuery,
+                                    customProviders: store.quotaSettings.customProviders,
+                                    detectedQuotas: store.quotas,
+                                    hasHiddenProviders: !store.quotaSettings.hiddenProviderKeys.isEmpty
+                                )
+                                if let first = results.first {
+                                    navigateToSettingsSearchResult(first)
                                 }
                             }
                         )
@@ -138,7 +154,9 @@ struct DashboardView: View {
                                     StoreObserverView<SettingsStore, _> {
                                         QuotaSettingsView(
                                             selectedTab: store.selectedSettingsTab,
-                                            highlightedSection: highlightedSettingsAnchor
+                                            highlightedSection: highlightedSettingsAnchor,
+                                            searchQuery: store.settingsSearchQuery,
+                                            onSelectSearchResult: navigateToSettingsSearchResult
                                         )
                                         .padding(.horizontal, ZMetrics.contentPadding)
                                         .padding(.top, 10)
@@ -372,6 +390,15 @@ struct DashboardView: View {
         highlightClearTask?.cancel()
         highlightClearTask = nil
         highlightedSettingsAnchor = nil
+    }
+
+    private func navigateToSettingsSearchResult(_ result: SettingsSearchResult) {
+        if let providerKey = result.providerKey {
+            store.settingsExpandedProviderKey = providerKey
+        }
+        store.clearSettingsSearch()
+        store.selectedSettingsTab = result.tab
+        store.pendingSettingsSectionAnchor = result.anchor
     }
 
     private func handleEscapeCommand() {
@@ -997,15 +1024,16 @@ struct DashboardView: View {
     }
 
     private var resolvedExtraQuotas: [ProviderQuota] {
+        let settings = store.quotaSettings
         if let overrideQuotas {
             let shownKeys = Set(store.statusBarQuotas.map(\.accountKey))
             return overrideQuotas.filter {
                 !shownKeys.contains($0.accountKey)
-                    && !store.quotaSettings.isProviderHidden($0.accountKey)
-                    && !$0.metrics.isEmpty
+                    && !settings.isProviderHidden($0.accountKey)
+                    && !settings.visibleMetrics(for: $0).isEmpty
             }
         }
-        return store.todayCardQuotas
+        return store.todayCardQuotas.filter { !settings.visibleMetrics(for: $0).isEmpty }
     }
 
     static func quotaStaleTitle(
@@ -1051,9 +1079,69 @@ struct DashboardView: View {
             : "\(label) session expired. Sign in again to resume live quota tracking."
     }
 
+    struct ExpiredProviderRecoveryItem: Identifiable, Equatable {
+        let id: String
+        let providerKey: String
+        let providerDisplayName: String
+        let sourceDisplayName: String
+        let iconClientID: String
+        let supportsBrowserOAuth: Bool
+    }
+
     static func quotaAuthExpiredCommands(sources: [SourceHealth]) -> [String] {
         var seen: Set<String> = []
         return sources.compactMap(\.source.reauthCommand).filter { seen.insert($0).inserted }
+    }
+
+    static func quotaAuthExpiredProviderRecoveries(
+        sources: [SourceHealth],
+        chinese: Bool = prefersChinese
+    ) -> [ExpiredProviderRecoveryItem] {
+        var itemsByProvider: [String: ExpiredProviderRecoveryItem] = [:]
+        var orderedKeys: [String] = []
+
+        for health in sources {
+            guard health.source.reauthCommand == nil else { continue }
+            let rawProvider: String
+            let isWebSession: Bool
+            switch health.source {
+            case let .webSession(provider):
+                rawProvider = provider
+                isWebSession = true
+            case let .directAPI(provider):
+                rawProvider = provider
+                isWebSession = false
+            default:
+                continue
+            }
+
+            let providerKey = ProviderCatalog.normalizeProviderKey(rawProvider)
+            guard !providerKey.isEmpty else { continue }
+            let entry = ProviderCatalog.entry(for: providerKey)
+            let providerDisplayName = entry?.displayName(chinese: chinese)
+                ?? QuotaParser.displayName(forProvider: providerKey)
+            let iconClientID = entry?.iconClientID ?? providerKey
+            let supportsBrowserOAuth = isWebSession && ProviderAuthMode.supportsBrowserOAuth(for: providerKey)
+            let item = ExpiredProviderRecoveryItem(
+                id: providerKey,
+                providerKey: providerKey,
+                providerDisplayName: providerDisplayName,
+                sourceDisplayName: health.source.displayName(chinese: chinese),
+                iconClientID: iconClientID,
+                supportsBrowserOAuth: supportsBrowserOAuth
+            )
+
+            if let existing = itemsByProvider[providerKey] {
+                if !existing.supportsBrowserOAuth, item.supportsBrowserOAuth {
+                    itemsByProvider[providerKey] = item
+                }
+            } else {
+                orderedKeys.append(providerKey)
+                itemsByProvider[providerKey] = item
+            }
+        }
+
+        return orderedKeys.compactMap { itemsByProvider[$0] }
     }
 
     @ViewBuilder
@@ -1095,6 +1183,7 @@ struct DashboardView: View {
     private func authExpiredBanner(sources: [SourceHealth], title: String) -> some View {
         let warningColor = ZColor.warning(for: colorScheme)
         let commands = Self.quotaAuthExpiredCommands(sources: sources)
+        let providerRecoveries = Self.quotaAuthExpiredProviderRecoveries(sources: sources)
         return PopoverAlertBannerCard(
             iconName: "exclamationmark.triangle",
             title: title,
@@ -1108,6 +1197,15 @@ struct DashboardView: View {
                             authExpiredCommandChip(command: command)
                         }
                     }
+                    TerminalRecoveryNoticeSlot(commands: commands)
+                }
+
+                if !providerRecoveries.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(providerRecoveries) { item in
+                            authExpiredProviderRecoveryRow(item: item)
+                        }
+                    }
                 }
 
                 HStack(spacing: 6) {
@@ -1116,8 +1214,10 @@ struct DashboardView: View {
                         isRetrying: store.isQuotaRefreshing,
                         onRetry: { store.refresh(force: true) }
                     )
-                    BannerSecondaryPillButton(title: L("Providers & Keys")) {
-                        store.openSettings(tab: .providers)
+                    if providerRecoveries.isEmpty {
+                        BannerSecondaryPillButton(title: L("Providers & Keys")) {
+                            store.openSettings(tab: .providers)
+                        }
                     }
                     BannerSecondaryPillButton(title: L("Open Log")) {
                         store.openLogs()
@@ -1126,6 +1226,51 @@ struct DashboardView: View {
                 }
             }
         )
+    }
+
+    private func authExpiredProviderRecoveryRow(item: ExpiredProviderRecoveryItem) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        return HStack(alignment: .center, spacing: 6) {
+            HStack(spacing: 5) {
+                AgentIconView(clientID: item.iconClientID, size: 16)
+                Text(item.sourceDisplayName)
+                    .font(ZType.microMedium)
+                    .foregroundStyle(Color.primary.opacity(colorScheme == .dark ? 0.92 : 0.88))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(minWidth: 0, alignment: .leading)
+            Spacer(minLength: 4)
+            if item.supportsBrowserOAuth {
+                Button {
+                    store.openProviderSetup(forProvider: item.providerKey)
+                    if !store.isKeychainAccessDisabled {
+                        store.startBrowserOAuthSignIn(forProvider: item.providerKey)
+                    }
+                } label: {
+                    Text(L("Sign In Again"))
+                        .font(ZType.microSemibold)
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.accentColor.opacity(0.92), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            BannerSecondaryPillButton(
+                title: String(format: L("Open %@ Settings"), item.providerDisplayName)
+            ) {
+                store.openProviderSetup(forProvider: item.providerKey)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.045), in: shape)
+        .overlay {
+            shape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08), lineWidth: 0.5)
+        }
     }
 
     private func authExpiredCommandChip(command: String) -> some View {
@@ -1302,6 +1447,7 @@ struct DashboardView: View {
                         style: .card,
                         onRunInTerminal: onRunInTerminal
                     )
+                    TerminalRecoveryNoticeSlot(commands: [command])
                 }
 
                 if let details = error.technicalDetails, !details.isEmpty {
@@ -1455,6 +1601,7 @@ struct DashboardView: View {
                             style: .compact,
                             onRunInTerminal: onRunInTerminal
                         )
+                        TerminalRecoveryNoticeSlot(commands: [command])
                     }
 
                     if let details = error.technicalDetails, !details.isEmpty {
@@ -1554,7 +1701,8 @@ struct DashboardView: View {
         let orientation = store.quotaSettings.quotaOrientation
         let paceSchedule = store.quotaSettings.paceSchedule
         let now = Date()
-        let items: [QuotaRowMetricItem] = quota.metrics.compactMap { metric in
+        let visibleMetrics = store.quotaSettings.visibleMetrics(for: quota)
+        let items: [QuotaRowMetricItem] = visibleMetrics.compactMap { metric in
             Self.quotaRowMetricItem(
                 for: metric,
                 orientation: orientation,
@@ -1569,6 +1717,7 @@ struct DashboardView: View {
                 quota,
                 allQuotas: store.quotas,
                 hidePersonalInfo: store.quotaSettings.hidePersonalInfo,
+                hiddenMetricLabels: store.quotaSettings.hiddenMetricLabels,
                 orientation: orientation,
                 paceSchedule: paceSchedule,
                 resetTimeDisplayStyle: resetStyle,
@@ -1598,7 +1747,7 @@ struct DashboardView: View {
         } ?? false
         if window == nil, let label = metric.remainingLabel, !label.isEmpty {
             return QuotaRowMetricItem(
-                label: metric.label,
+                label: DirectAPIMetricLabel.localizedLabel(for: metric.label),
                 value: label,
                 percent: clampedPercent,
                 resetsAt: metric.resetsAt,
@@ -1615,7 +1764,7 @@ struct DashboardView: View {
            )
         {
             return QuotaRowMetricItem(
-                label: metric.label,
+                label: DirectAPIMetricLabel.localizedLabel(for: metric.label),
                 value: displayedText,
                 percent: pct,
                 resetsAt: metric.resetsAt,
@@ -1627,7 +1776,7 @@ struct DashboardView: View {
         }
         if let label = metric.remainingLabel, !label.isEmpty {
             return QuotaRowMetricItem(
-                label: metric.label,
+                label: DirectAPIMetricLabel.localizedLabel(for: metric.label),
                 value: label,
                 percent: nil,
                 resetsAt: metric.resetsAt,
@@ -2015,29 +2164,21 @@ struct DashboardView: View {
     }
 
     private func quotaHealthColor(percent: Double?, pace: QuotaPaceAssessment? = nil) -> Color {
-        if let pace, let tier = pace.tier {
-            switch tier {
-            case .runningHot:
-                return ZColor.critical(for: colorScheme)
-            case .onTrack:
-                if let ratio = pace.paceRatio, ratio > 1.0 {
-                    return ZColor.warning(for: colorScheme)
-                }
-                return ZColor.positive(for: colorScheme)
-            case .roomToSpare:
-                return ZColor.positive(for: colorScheme)
-            }
-        }
-        guard let percent else { return .secondary }
-        if percent < 15 { return ZColor.critical(for: colorScheme) }
-        if percent < 45 { return ZColor.warning(for: colorScheme) }
-        return ZColor.positive(for: colorScheme)
+        guard percent != nil || pace?.tier != nil else { return .secondary }
+        return SharedQuotaColors.healthColor(
+            remainingPercent: percent,
+            pace: pace,
+            isWeekly: false,
+            isFullColor: true,
+            colorScheme: colorScheme
+        )
     }
 
     static func otherQuotaTooltip(
         _ quota: ProviderQuota,
         allQuotas: [ProviderQuota] = [],
         hidePersonalInfo: Bool = false,
+        hiddenMetricLabels: [String: [String]] = [:],
         orientation: StatusBarQuotaOrientation = .remaining,
         paceSchedule: QuotaPaceSchedule = .default,
         resetTimeDisplayStyle: ResetTimeDisplayStyle = .clockTime,
@@ -2046,47 +2187,29 @@ struct DashboardView: View {
         calendar: Calendar = .current,
         locale: Locale? = nil
     ) -> String {
+        let visibleMetrics = QuotaDisplaySettings.visibleMetrics(
+            for: quota,
+            hiddenMetricLabels: hiddenMetricLabels
+        )
+        guard !visibleMetrics.isEmpty else { return "" }
         let resolvedAllQuotas = allQuotas.isEmpty ? [quota] : allQuotas
         var lines = [quota.headerTitle(in: resolvedAllQuotas, hidePersonalInfo: hidePersonalInfo)]
         var usedSchedule = false
-        for metric in quota.metrics {
-            var pieces: [String] = [metric.label]
-            if let pctText = QuotaOrientationFormatter.labeledPercent(
-                fromRemaining: metric.remainingPercent,
-                orientation: orientation,
-                chinese: chinese
-            ) {
-                pieces.append(pctText)
+        let tooltipContext = OtherQuotaTooltipContext(
+            orientation: orientation,
+            paceSchedule: paceSchedule,
+            resetTimeDisplayStyle: resetTimeDisplayStyle,
+            now: now,
+            chinese: chinese,
+            calendar: calendar,
+            locale: locale
+        )
+        for metric in visibleMetrics {
+            let (text, usesWorkSchedule) = otherQuotaTooltipMetricText(metric, context: tooltipContext)
+            if usesWorkSchedule {
+                usedSchedule = true
             }
-            if let label = metric.remainingLabel, !label.isEmpty {
-                pieces.append("(\(label))")
-            }
-            if let pace = QuotaPaceCalculator.evaluate(
-                   metric: metric,
-                   now: now,
-                   schedule: paceSchedule,
-                   calendar: calendar
-               ),
-               let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: chinese)
-            {
-                if pace.usesWorkSchedule {
-                    usedSchedule = true
-                }
-                pieces.append("· \(summary)")
-            }
-            if let resetText = SharedDateFormatter.resetsLabel(
-                for: metric.resetsAt,
-                style: resetTimeDisplayStyle,
-                now: now,
-                detailed: true,
-                capitalized: false,
-                calendar: calendar,
-                locale: locale,
-                chinese: chinese
-            ) {
-                pieces.append("· \(resetText)")
-            }
-            lines.append(pieces.joined(separator: " "))
+            lines.append(text)
         }
         if usedSchedule {
             let label = L("Pace schedule", chinese: chinese)
@@ -2094,6 +2217,62 @@ struct DashboardView: View {
             lines.append("\(label)\(sep)\(paceSchedule.compactSummary(chinese: chinese))")
         }
         return lines.joined(separator: "\n")
+    }
+
+    private struct OtherQuotaTooltipContext {
+        let orientation: StatusBarQuotaOrientation
+        let paceSchedule: QuotaPaceSchedule
+        let resetTimeDisplayStyle: ResetTimeDisplayStyle
+        let now: Date
+        let chinese: Bool
+        let calendar: Calendar
+        let locale: Locale?
+    }
+
+    private static func otherQuotaTooltipMetricText(
+        _ metric: QuotaMetricItem,
+        context: OtherQuotaTooltipContext
+    ) -> (text: String, usesWorkSchedule: Bool) {
+        var pieces: [String] = [
+            DirectAPIMetricLabel.localizedLabel(for: metric.label, chinese: context.chinese)
+        ]
+        if let pctText = QuotaOrientationFormatter.labeledPercent(
+            fromRemaining: metric.remainingPercent,
+            orientation: context.orientation,
+            chinese: context.chinese
+        ) {
+            pieces.append(pctText)
+        }
+        if let label = metric.remainingLabel, !label.isEmpty {
+            pieces.append("(\(label))")
+        }
+        var usesWorkSchedule = false
+        if let pace = QuotaPaceCalculator.evaluate(
+               metric: metric,
+               now: context.now,
+               schedule: context.paceSchedule,
+               calendar: context.calendar
+           ),
+           let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: context.chinese)
+        {
+            if pace.usesWorkSchedule {
+                usesWorkSchedule = true
+            }
+            pieces.append("· \(summary)")
+        }
+        if let resetText = SharedDateFormatter.resetsLabel(
+            for: metric.resetsAt,
+            style: context.resetTimeDisplayStyle,
+            now: context.now,
+            detailed: true,
+            capitalized: false,
+            calendar: context.calendar,
+            locale: context.locale,
+            chinese: context.chinese
+        ) {
+            pieces.append("· \(resetText)")
+        }
+        return (pieces.joined(separator: " "), usesWorkSchedule)
     }
 
     struct TimeFooterMetrics: Equatable {

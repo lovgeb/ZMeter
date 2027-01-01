@@ -84,17 +84,22 @@ public enum DirectAPIBalancePoller {
     }
 
     /// Resolves credentials for all supported direct API providers (mapped environment variables
-    /// first, then local fallbacks and non-interactive Keychain fallback), skips paused or
-    /// unconfigured providers, and polls them concurrently with a bounded concurrency cap.
+    /// first, then local fallbacks and non-interactive Keychain fallback) plus configured custom
+    /// providers with Keychain credentials, skips paused or unconfigured providers, and polls
+    /// them concurrently with a bounded concurrency cap.
     public static func pollAll(
         keychain: APIKeyStoring,
         environment: [String: String],
         localConfigURL: URL,
         pausedProviderKeys: Set<String> = [],
+        customProviders: [CustomProviderEntry] = [],
         maxConcurrency: Int = defaultMaxConcurrency,
         queue: DispatchQueue = DispatchQueue.global(qos: .utility),
         runner: DirectAPIHTTPTransport.ResponseRunner? = nil,
-        ghAuthTokenProvider: (() -> String?)? = nil
+        ghAuthTokenProvider: (() -> String?)? = nil,
+        backoffStore: QuotaBackoffStore? = nil,
+        ignoreBackoff: Bool = false,
+        now: Date = Date()
     ) -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
         let group = DispatchGroup()
         let resultLock = NSLock()
@@ -104,11 +109,15 @@ public enum DirectAPIBalancePoller {
             environment: environment,
             localConfigURL: localConfigURL,
             pausedProviderKeys: pausedProviderKeys,
+            customProviders: customProviders,
             maxConcurrency: maxConcurrency,
             queue: queue,
             group: group,
             runner: runner,
-            ghAuthTokenProvider: ghAuthTokenProvider
+            ghAuthTokenProvider: ghAuthTokenProvider,
+            backoffStore: backoffStore,
+            ignoreBackoff: ignoreBackoff,
+            now: now
         ) { snapshot in
             resultLock.lock()
             results = snapshot
@@ -175,16 +184,24 @@ extension DirectAPIBalancePoller {
         return try QuotaPollingSupport.executeMappedRequest(request, runner: runner)
     }
 
+    struct PollTarget: Sendable {
+        let provider: String
+        let apiKey: String
+        let customEntry: CustomProviderEntry?
+    }
+
     static func resolvePollTargets(
         keychain: APIKeyStoring,
         environment: [String: String],
         localConfigURL: URL,
         pausedProviderKeys: Set<String>,
+        customProviders: [CustomProviderEntry] = [],
         ghAuthTokenProvider: (() -> String?)? = nil
-    ) -> [(provider: String, apiKey: String)] {
+    ) -> [PollTarget] {
         let backgroundKeychain = keychain.nonInteractive
         let normalizedPaused = Set(pausedProviderKeys.map(ProviderCatalog.normalizeProviderKey))
-        var targets: [(provider: String, apiKey: String)] = []
+        var targets: [PollTarget] = []
+        var seenProviders = Set<String>()
 
         for providerKey in supportedProviderKeys {
             guard !normalizedPaused.contains(providerKey) else { continue }
@@ -196,18 +213,38 @@ extension DirectAPIBalancePoller {
                 ghAuthTokenProvider: ghAuthTokenProvider
             )
             if let key = resolved.key, !key.isEmpty {
-                targets.append((provider: providerKey, apiKey: key))
+                seenProviders.insert(providerKey)
+                targets.append(PollTarget(provider: providerKey, apiKey: key, customEntry: nil))
+            }
+        }
+
+        for rawEntry in customProviders {
+            guard let entry = rawEntry.sanitized,
+                  entry.hasConfiguredEndpoint,
+                  !normalizedPaused.contains(entry.key),
+                  !seenProviders.contains(entry.key) else { continue }
+            let resolved = ProviderCredentialRegistry.resolveCredential(
+                for: entry.key,
+                keychain: backgroundKeychain,
+                environment: environment,
+                localConfigURL: localConfigURL
+            )
+            if let key = resolved.key, !key.isEmpty {
+                seenProviders.insert(entry.key)
+                targets.append(PollTarget(provider: entry.key, apiKey: key, customEntry: entry))
             }
         }
         return targets
     }
 
-    static func validateSuccessStatus(_ statusCode: Int) throws {
+    static func validateSuccessStatus(_ statusCode: Int, retryAfter: TimeInterval? = nil) throws {
         switch statusCode {
         case 200 ... 299:
             return
         case 401, 403:
             throw DirectAPIBalanceError.authenticationFailed(statusCode: statusCode)
+        case 429:
+            throw DirectAPIBalanceError.rateLimited(retryAfter: retryAfter)
         default:
             throw DirectAPIBalanceError.httpStatus(statusCode)
         }
@@ -221,6 +258,12 @@ private extension DirectAPIBalancePoller {
             DirectAPICategorizedError(
                 category: .authExpired,
                 exitCode: Int32(code),
+                message: error.redactedDescription
+            )
+        case .rateLimited:
+            DirectAPICategorizedError(
+                category: .rateLimited,
+                exitCode: 429,
                 message: error.redactedDescription
             )
         case .timedOut:
@@ -280,94 +323,6 @@ private extension DirectAPIBalancePoller {
                 exitCode: nil,
                 message: ZMeterLogger.redact(message)
             )
-        }
-    }
-}
-
-extension DirectAPIBalancePoller {
-    static func enqueuePollAll(
-        keychain: APIKeyStoring,
-        environment: [String: String],
-        localConfigURL: URL,
-        pausedProviderKeys: Set<String> = [],
-        maxConcurrency: Int = defaultMaxConcurrency,
-        queue: DispatchQueue = DispatchQueue.global(qos: .utility),
-        group: DispatchGroup,
-        runner: DirectAPIHTTPTransport.ResponseRunner? = nil,
-        ghAuthTokenProvider: (() -> String?)? = nil,
-        completion: @escaping ([(provider: String, result: Result<[ProviderQuota], Error>)]) -> Void
-    ) {
-        let targets = resolvePollTargets(
-            keychain: keychain,
-            environment: environment,
-            localConfigURL: localConfigURL,
-            pausedProviderKeys: pausedProviderKeys,
-            ghAuthTokenProvider: ghAuthTokenProvider
-        )
-        guard !targets.isEmpty else {
-            completion([])
-            return
-        }
-
-        let workerCount = min(max(1, maxConcurrency), targets.count)
-        let collector = PollResultCollector(count: targets.count, workerCount: workerCount)
-
-        for _ in 0 ..< workerCount {
-            group.enter()
-            queue.async {
-                defer { group.leave() }
-                while let index = collector.nextTargetIndex() {
-                    let target = targets[index]
-                    let outcome: Result<[ProviderQuota], Error>
-                    do {
-                        let quota = try fetchBalance(for: target.provider, apiKey: target.apiKey, runner: runner)
-                        outcome = .success([quota])
-                    } catch {
-                        outcome = .failure(DirectAPIHTTPTransport.mapTransportError(error))
-                    }
-                    collector.set(index: index, value: (provider: target.provider, result: outcome))
-                }
-                if let snapshot = collector.completeWorker() {
-                    completion(snapshot)
-                }
-            }
-        }
-    }
-
-    private final class PollResultCollector: @unchecked Sendable {
-        private let lock = NSLock()
-        private let targetCount: Int
-        private var nextIndex = 0
-        private var remainingWorkers: Int
-        private var slots: [(provider: String, result: Result<[ProviderQuota], Error>)?]
-
-        init(count: Int, workerCount: Int) {
-            targetCount = count
-            remainingWorkers = workerCount
-            slots = Array(repeating: nil, count: count)
-        }
-
-        func nextTargetIndex() -> Int? {
-            lock.lock()
-            defer { lock.unlock() }
-            guard nextIndex < targetCount else { return nil }
-            let index = nextIndex
-            nextIndex += 1
-            return index
-        }
-
-        func set(index: Int, value: (provider: String, result: Result<[ProviderQuota], Error>)) {
-            lock.lock()
-            slots[index] = value
-            lock.unlock()
-        }
-
-        func completeWorker() -> [(provider: String, result: Result<[ProviderQuota], Error>)]? {
-            lock.lock()
-            defer { lock.unlock() }
-            remainingWorkers -= 1
-            guard remainingWorkers == 0 else { return nil }
-            return slots.compactMap { $0 }
         }
     }
 }

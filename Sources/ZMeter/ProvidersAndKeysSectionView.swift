@@ -123,6 +123,7 @@ struct ProvidersAndKeysSectionView: View {
         let isExpanded = store.settingsExpandedProviderKey == item.key
         let hasDraft = store.hasUnsavedProviderKeyDraft(forProvider: item.key)
             || store.hasUnsavedSessionOrOAuthDraft(forProvider: item.key)
+            || (item.isCustom && store.hasUnsavedCustomEndpointDraft(forProvider: item.key))
         let showCollapsedDraftDot = !isExpanded && hasDraft
         let source = store.keySource(forProvider: item.key)
         let cardShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -241,13 +242,16 @@ private extension ProvidersAndKeysSectionView {
                     Spacer(minLength: 0)
                 }
             }
-            if let notice = store.statusNotice(forProvider: key) {
+            if !item.isCustom, let notice = store.statusNotice(forProvider: key) {
                 CredentialStatusNoticeView(notice: notice)
             }
         }
     }
 
     func apiKeyEditorControls(for item: ProviderListItem, onRemove: (() -> Void)?) -> some View {
+        if item.isCustom {
+            return AnyView(customProviderAPIKeyEditorControls(for: item, onRemove: onRemove))
+        }
         let key = item.key
         let binding = inputBinding(for: key)
         let inputValue = binding.wrappedValue
@@ -257,7 +261,7 @@ private extension ProvidersAndKeysSectionView {
         let canSave = !trimmedDraft.isEmpty && !store.isTestingAPIKey && !keychainDisabled
         let placeholder = hasKeychain ? L("Saved in Keychain — enter to replace") : item.inputPlaceholder
 
-        return VStack(alignment: .leading, spacing: 6) {
+        return AnyView(VStack(alignment: .leading, spacing: 6) {
             KeychainSecretFieldView(placeholder: placeholder, text: binding, isDisabled: keychainDisabled) {
                 guard canSave else { return }
                 submitProviderKey(for: item)
@@ -272,7 +276,7 @@ private extension ProvidersAndKeysSectionView {
             if keychainDisabled {
                 keychainDisabledNotice()
             }
-        }
+        })
     }
 
     private func providerActionRow(
@@ -356,6 +360,9 @@ private extension ProvidersAndKeysSectionView {
 
     func removeProvider(_ item: ProviderListItem) {
         store.clearProviderKeyDraft(forProvider: item.key)
+        if item.isCustom {
+            store.clearCustomEndpointDraft(forProvider: item.key)
+        }
         if store.settingsExpandedProviderKey == item.key { store.settingsExpandedProviderKey = nil }
         if item.isCustom { store.removeCustomProvider(key: item.key) } else { store.removeAddedProviderKey(item.key) }
     }

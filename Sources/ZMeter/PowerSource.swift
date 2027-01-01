@@ -1,3 +1,4 @@
+import Foundation
 import IOKit.ps
 
 enum PowerSource {
@@ -21,5 +22,15 @@ enum PowerSource {
             }
         }
         return false
+    }
+
+    /// True when macOS Low Power Mode is currently enabled.
+    static func isLowPowerModeEnabled() -> Bool {
+        ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
+    /// Current macOS thermal pressure state.
+    static func thermalState() -> ProcessInfo.ThermalState {
+        ProcessInfo.processInfo.thermalState
     }
 }

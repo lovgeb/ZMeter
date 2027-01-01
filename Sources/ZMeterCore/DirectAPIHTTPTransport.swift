@@ -7,10 +7,12 @@ import Foundation
 public struct DirectAPIHTTPResponse: Equatable, Sendable {
     public let statusCode: Int
     public let body: Data
+    public let retryAfter: TimeInterval?
 
-    public init(statusCode: Int, body: Data) {
+    public init(statusCode: Int, body: Data, retryAfter: TimeInterval? = nil) {
         self.statusCode = statusCode
         self.body = body
+        self.retryAfter = retryAfter
     }
 }
 
@@ -18,6 +20,7 @@ public struct DirectAPIHTTPResponse: Equatable, Sendable {
 public enum DirectAPIBalanceError: Error, Equatable, Sendable {
     case invalidURL
     case authenticationFailed(statusCode: Int)
+    case rateLimited(retryAfter: TimeInterval?)
     case httpStatus(Int)
     case timedOut
     case disallowedRedirect
@@ -31,6 +34,11 @@ public enum DirectAPIBalanceError: Error, Equatable, Sendable {
             return "Invalid HTTPS endpoint URL"
         case let .authenticationFailed(statusCode):
             return "HTTP \(statusCode) authentication failed"
+        case let .rateLimited(retryAfter):
+            if let retryAfter, retryAfter.isFinite, retryAfter > 0 {
+                return "HTTP 429 rate limited (retry after \(Int(ceil(retryAfter)))s)"
+            }
+            return "HTTP 429 rate limited"
         case let .httpStatus(code):
             return "HTTP \(code)"
         case .timedOut:
@@ -94,14 +102,29 @@ public enum DirectAPIHTTPTransport {
         return (sharedSession, false)
     }
 
+    public static func isStrictLoopbackHost(_ host: String) -> Bool {
+        let normalized = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+        return normalized == "localhost" || normalized == "127.0.0.1"
+    }
+
     public static func isAllowedRequestURL(_ url: URL?) -> Bool {
+        isAllowedRequestURL(url, allowLoopbackHTTP: false)
+    }
+
+    public static func isAllowedRequestURL(_ url: URL?, allowLoopbackHTTP: Bool) -> Bool {
         guard let url,
-              url.scheme?.lowercased() == "https",
               url.user == nil,
               url.password == nil,
-              let host = url.host?.lowercased(), !host.isEmpty,
-              !URLSessionProviderStatusTransport.isLoopbackOrIPLiteral(host: host) else { return false }
-        return true
+              let scheme = url.scheme?.lowercased(),
+              let host = url.host?.lowercased(), !host.isEmpty else { return false }
+
+        if scheme == "https", !URLSessionProviderStatusTransport.isLoopbackOrIPLiteral(host: host) {
+            return true
+        }
+        if allowLoopbackHTTP, scheme == "http" || scheme == "https", isStrictLoopbackHost(host) {
+            return true
+        }
+        return false
     }
 
     public static func makeSessionConfiguration(timeout: TimeInterval = defaultTimeout) -> URLSessionConfiguration {
@@ -115,10 +138,11 @@ public enum DirectAPIHTTPTransport {
         _ request: URLRequest,
         maxResponseBytes: Int = defaultMaxResponseBytes,
         maxRedirects: Int = defaultMaxRedirects,
+        allowLoopbackHTTP: Bool = false,
         configuration: URLSessionConfiguration? = nil,
         session: URLSession? = nil
     ) async throws -> DirectAPIHTTPResponse {
-        guard isAllowedRequestURL(request.url) else {
+        guard isAllowedRequestURL(request.url, allowLoopbackHTTP: allowLoopbackHTTP) else {
             throw DirectAPIBalanceError.invalidURL
         }
         try Task.checkCancellation()
@@ -128,10 +152,15 @@ public enum DirectAPIHTTPTransport {
         effectiveRequest.timeoutInterval = effectiveTimeout
         let clampedMaxBytes = max(0, maxResponseBytes)
         let clampedMaxRedirects = max(0, maxRedirects)
+        let isLoopbackRequest = allowLoopbackHTTP
+            && request.url?.host.map(isStrictLoopbackHost) == true
+        let redirectPolicy: BoundedHTTPRedirectPolicy = isLoopbackRequest
+            ? .rejectAll
+            : .sameHostHTTPS(maxRedirects: clampedMaxRedirects)
 
         let delegate = BoundedHTTPStreamingDelegate(
             maxResponseBytes: clampedMaxBytes,
-            redirectPolicy: .sameHostHTTPS(maxRedirects: clampedMaxRedirects)
+            redirectPolicy: redirectPolicy
         )
 
         #if canImport(FoundationNetworking)
@@ -156,7 +185,11 @@ public enum DirectAPIHTTPTransport {
                 delegate: delegate,
                 timeout: effectiveTimeout
             )
-            return DirectAPIHTTPResponse(statusCode: response.statusCode, body: response.body)
+            return DirectAPIHTTPResponse(
+                statusCode: response.statusCode,
+                body: response.body,
+                retryAfter: response.retryAfter
+            )
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -168,9 +201,10 @@ public enum DirectAPIHTTPTransport {
         _ request: URLRequest,
         maxResponseBytes: Int = defaultMaxResponseBytes,
         maxRedirects: Int = defaultMaxRedirects,
+        allowLoopbackHTTP: Bool = false,
         configuration: URLSessionConfiguration? = nil
     ) throws -> DirectAPIHTTPResponse {
-        guard isAllowedRequestURL(request.url) else {
+        guard isAllowedRequestURL(request.url, allowLoopbackHTTP: allowLoopbackHTTP) else {
             throw DirectAPIBalanceError.invalidURL
         }
         let effectiveTimeout = request.timeoutInterval > 0 ? request.timeoutInterval : defaultTimeout
@@ -178,8 +212,14 @@ public enum DirectAPIHTTPTransport {
         effectiveRequest.timeoutInterval = effectiveTimeout
         let clampedMaxBytes = max(0, maxResponseBytes)
         let clampedMaxRedirects = max(0, maxRedirects)
+        let isLoopbackRequest = allowLoopbackHTTP
+            && request.url?.host.map(isStrictLoopbackHost) == true
+        let redirectPolicy: BoundedHTTPRedirectPolicy = isLoopbackRequest
+            ? .rejectAll
+            : .sameHostHTTPS(maxRedirects: clampedMaxRedirects)
 
         #if canImport(FoundationNetworking)
+            _ = redirectPolicy
             return try performBufferedRequest(
                 effectiveRequest,
                 timeout: effectiveTimeout,
@@ -191,7 +231,7 @@ public enum DirectAPIHTTPTransport {
                 effectiveRequest,
                 timeout: effectiveTimeout,
                 maxResponseBytes: clampedMaxBytes,
-                maxRedirects: clampedMaxRedirects,
+                redirectPolicy: redirectPolicy,
                 configuration: configuration
             )
         #endif
@@ -212,8 +252,10 @@ public enum DirectAPIHTTPTransport {
         }
         return .networkError(ZMeterLogger.redact(error.localizedDescription))
     }
+}
 
-    private static func mapProviderStatusError(_ error: ProviderStatusTransportError) -> DirectAPIBalanceError {
+private extension DirectAPIHTTPTransport {
+    static func mapProviderStatusError(_ error: ProviderStatusTransportError) -> DirectAPIBalanceError {
         switch error {
         case .invalidResponse:
             .networkError("Invalid HTTP response")
@@ -224,7 +266,7 @@ public enum DirectAPIHTTPTransport {
         }
     }
 
-    private static func mapStreamingError(_ error: BoundedHTTPStreamingError) -> DirectAPIBalanceError {
+    static func mapStreamingError(_ error: BoundedHTTPStreamingError) -> DirectAPIBalanceError {
         switch error {
         case .invalidResponse:
             .networkError("Invalid HTTP response")
@@ -240,7 +282,7 @@ public enum DirectAPIHTTPTransport {
     }
 
     #if canImport(FoundationNetworking)
-        private static func performBufferedRequest(
+        static func performBufferedRequest(
             _ request: URLRequest,
             timeout: TimeInterval,
             maxResponseBytes: Int,
@@ -263,7 +305,12 @@ public enum DirectAPIHTTPTransport {
                     if http.expectedContentLength > Int64(maxResponseBytes) || body.count > maxResponseBytes {
                         box.store(.failure(DirectAPIBalanceError.responseTooLarge(maxBytes: maxResponseBytes)))
                     } else {
-                        box.store(.success(DirectAPIHTTPResponse(statusCode: http.statusCode, body: body)))
+                        let retryAfter = parseRetryAfter(http.value(forHTTPHeaderField: "Retry-After"))
+                        box.store(.success(DirectAPIHTTPResponse(
+                            statusCode: http.statusCode,
+                            body: body,
+                            retryAfter: retryAfter
+                        )))
                     }
                 } else {
                     box.store(.failure(DirectAPIBalanceError.networkError("Invalid HTTP response")))
@@ -282,11 +329,11 @@ public enum DirectAPIHTTPTransport {
             return try outcome.get()
         }
     #else
-        private static func performStreamingRequest(
+        static func performStreamingRequest(
             _ request: URLRequest,
             timeout: TimeInterval,
             maxResponseBytes: Int,
-            maxRedirects: Int,
+            redirectPolicy: BoundedHTTPRedirectPolicy,
             configuration: URLSessionConfiguration?
         ) throws -> DirectAPIHTTPResponse {
             let config = configuration ?? makeSessionConfiguration(timeout: timeout)
@@ -296,11 +343,15 @@ public enum DirectAPIHTTPTransport {
                     request: request,
                     timeout: timeout,
                     maxResponseBytes: maxResponseBytes,
-                    redirectPolicy: .sameHostHTTPS(maxRedirects: maxRedirects),
+                    redirectPolicy: redirectPolicy,
                     configuration: config,
                     session: pooledSession
                 )
-                return DirectAPIHTTPResponse(statusCode: response.statusCode, body: response.body)
+                return DirectAPIHTTPResponse(
+                    statusCode: response.statusCode,
+                    body: response.body,
+                    retryAfter: response.retryAfter
+                )
             } catch {
                 throw mapTransportError(error)
             }

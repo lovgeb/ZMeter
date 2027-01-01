@@ -19,6 +19,18 @@ public extension QuotaDisplaySettings {
     mutating func setNetworkProxyURL(_ rawValue: String?) {
         networkProxyURL = NetworkProxyConfiguration.sanitize(rawValue)
     }
+
+    @discardableResult
+    mutating func updateCustomProviderEndpoint(
+        _ endpoint: CustomProviderEndpointConfig?,
+        forKey rawKey: String
+    ) -> CustomProviderEntry? {
+        let key = ProviderCatalog.normalizeProviderKey(rawKey)
+        guard !key.isEmpty,
+              let index = customProviders.firstIndex(where: { $0.key == key }) else { return nil }
+        customProviders[index].endpoint = endpoint?.sanitized
+        return customProviders[index]
+    }
 }
 
 extension QuotaDisplaySettings {

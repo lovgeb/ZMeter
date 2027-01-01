@@ -9,7 +9,9 @@ extension TokscaleService {
     }
 
     func pollDirectAPIBalancesAsync(
-        profiles: [AccountProfile]
+        profiles: [AccountProfile],
+        customProviders: [CustomProviderEntry] = [],
+        ignoreBackoff: Bool = false
     ) async -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
         let pausedDirectProviders = Set(
             profiles
@@ -21,13 +23,19 @@ extension TokscaleService {
             environment: environmentProvider(),
             localConfigURL: localConfigURL,
             pausedProviderKeys: pausedDirectProviders,
+            customProviders: customProviders,
             runner: resolvedAsyncDirectAPIRunner,
-            ghAuthTokenProvider: ghAuthTokenProvider
+            ghAuthTokenProvider: ghAuthTokenProvider,
+            backoffStore: backoffStore,
+            ignoreBackoff: ignoreBackoff,
+            now: now()
         )
     }
 
     func enqueueDirectAPIBalances(
         profiles: [AccountProfile],
+        customProviders: [CustomProviderEntry] = [],
+        ignoreBackoff: Bool = false,
         into group: DispatchGroup,
         on queue: DispatchQueue,
         completion: @escaping ([(provider: String, result: Result<[ProviderQuota], Error>)]) -> Void
@@ -42,22 +50,34 @@ extension TokscaleService {
             environment: environmentProvider(),
             localConfigURL: localConfigURL,
             pausedProviderKeys: pausedDirectProviders,
+            customProviders: customProviders,
             queue: queue,
             group: group,
             runner: directAPIResponseRunner,
             ghAuthTokenProvider: ghAuthTokenProvider,
+            backoffStore: backoffStore,
+            ignoreBackoff: ignoreBackoff,
+            now: now(),
             completion: completion
         )
     }
 
     func pollDirectAPIBalances(
         profiles: [AccountProfile],
+        customProviders: [CustomProviderEntry] = [],
+        ignoreBackoff: Bool = false,
         queue: DispatchQueue
     ) -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
         let group = DispatchGroup()
         let lock = NSLock()
         var results: [(provider: String, result: Result<[ProviderQuota], Error>)] = []
-        enqueueDirectAPIBalances(profiles: profiles, into: group, on: queue) { snapshot in
+        enqueueDirectAPIBalances(
+            profiles: profiles,
+            customProviders: customProviders,
+            ignoreBackoff: ignoreBackoff,
+            into: group,
+            on: queue
+        ) { snapshot in
             lock.lock()
             results = snapshot
             lock.unlock()
@@ -124,9 +144,83 @@ extension TokscaleService {
         return ProviderConnectionProbe.probe(endpoint: endpoint, apiKey: apiKey, source: source)
     }
 
+    func runCustomEndpointProbeAsync(
+        providerKey: String,
+        displayName: String?,
+        endpoint: CustomProviderEndpointConfig,
+        apiKey: String,
+        source: APIKeySource
+    ) async -> Result<ProviderConnectionProbeResult, Error> {
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else {
+            return .failure(ProviderConnectionTestError.missingCredential)
+        }
+        let resolvedDescriptor = ProviderCredentialRegistry.resolvedDescriptor(for: providerKey)
+        ZMeterLogger.registerSensitiveValue(trimmedKey, forKey: "\(resolvedDescriptor.keychainAccount).custom-probe")
+        let entry = CustomProviderEntry(
+            key: providerKey,
+            displayName: displayName ?? providerKey,
+            endpoint: endpoint
+        )
+        do {
+            let quota = try await DirectAPIBalancePoller.fetchCustomBalanceAsync(
+                for: entry,
+                endpoint: endpoint,
+                apiKey: trimmedKey,
+                runner: resolvedAsyncDirectAPIRunner
+            )
+            return .success(ProviderConnectionProbeResult(
+                providerKey: entry.key,
+                source: source,
+                status: .connectedWithQuota,
+                quotas: [quota]
+            ))
+        } catch {
+            return .failure(DirectAPIHTTPTransport.mapTransportError(error))
+        }
+    }
+
+    func runCustomEndpointProbe(
+        providerKey: String,
+        displayName: String?,
+        endpoint: CustomProviderEndpointConfig,
+        apiKey: String,
+        source: APIKeySource
+    ) -> Result<ProviderConnectionProbeResult, Error> {
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else {
+            return .failure(ProviderConnectionTestError.missingCredential)
+        }
+        let resolvedDescriptor = ProviderCredentialRegistry.resolvedDescriptor(for: providerKey)
+        ZMeterLogger.registerSensitiveValue(trimmedKey, forKey: "\(resolvedDescriptor.keychainAccount).custom-probe")
+        let entry = CustomProviderEntry(
+            key: providerKey,
+            displayName: displayName ?? providerKey,
+            endpoint: endpoint
+        )
+        do {
+            let quota = try DirectAPIBalancePoller.fetchCustomBalance(
+                for: entry,
+                endpoint: endpoint,
+                apiKey: trimmedKey,
+                runner: directAPIResponseRunner
+            )
+            return .success(ProviderConnectionProbeResult(
+                providerKey: entry.key,
+                source: source,
+                status: .connectedWithQuota,
+                quotas: [quota]
+            ))
+        } catch {
+            return .failure(DirectAPIHTTPTransport.mapTransportError(error))
+        }
+    }
+
     func runDraftProviderConnectionProbeAsync(
         providerKey: String,
-        rawOverrideKey: String
+        rawOverrideKey: String,
+        customEndpoint: CustomProviderEndpointConfig? = nil,
+        customDisplayName: String? = nil
     ) async -> Result<ProviderConnectionProbeResult, Error> {
         let overrideKey = rawOverrideKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !overrideKey.isEmpty else {
@@ -135,6 +229,16 @@ extension TokscaleService {
 
         let resolvedDescriptor = ProviderCredentialRegistry.resolvedDescriptor(for: providerKey)
         ZMeterLogger.registerSensitiveValue(overrideKey, forKey: "\(resolvedDescriptor.keychainAccount).draft-probe")
+
+        if let customEndpoint {
+            return await runCustomEndpointProbeAsync(
+                providerKey: providerKey,
+                displayName: customDisplayName,
+                endpoint: customEndpoint,
+                apiKey: overrideKey,
+                source: .none
+            )
+        }
 
         if let builtInDescriptor = ProviderCredentialRegistry.descriptor(for: providerKey) {
             var extraEnv: [String: String] = [:]
@@ -165,7 +269,9 @@ extension TokscaleService {
 
     func runDraftProviderConnectionProbe(
         providerKey: String,
-        rawOverrideKey: String
+        rawOverrideKey: String,
+        customEndpoint: CustomProviderEndpointConfig? = nil,
+        customDisplayName: String? = nil
     ) -> Result<ProviderConnectionProbeResult, Error> {
         let overrideKey = rawOverrideKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !overrideKey.isEmpty else {
@@ -174,6 +280,16 @@ extension TokscaleService {
 
         let resolvedDescriptor = ProviderCredentialRegistry.resolvedDescriptor(for: providerKey)
         ZMeterLogger.registerSensitiveValue(overrideKey, forKey: "\(resolvedDescriptor.keychainAccount).draft-probe")
+
+        if let customEndpoint {
+            return runCustomEndpointProbe(
+                providerKey: providerKey,
+                displayName: customDisplayName,
+                endpoint: customEndpoint,
+                apiKey: overrideKey,
+                source: .none
+            )
+        }
 
         if DirectAPIBalancePoller.supports(providerKey: providerKey),
            let endpoint = ProviderConnectionProbe.endpoint(for: providerKey)

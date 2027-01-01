@@ -4,6 +4,7 @@ import Foundation
 public enum StatusBarQuotaSourceMode: String, Codable, CaseIterable, Identifiable, Equatable, Hashable, Sendable {
     case pinned
     case autoLimiting
+    case frontmostApp
 
     public var id: String { rawValue }
 }

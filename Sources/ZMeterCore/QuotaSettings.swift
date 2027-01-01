@@ -215,6 +215,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var statusBarProviderKeys: [String] = []
     public var todayCardProviderKeys: [String] = []
     public var hiddenProviderKeys: [String] = []
+    public var hiddenMetricLabels: [String: [String]] = [:]
     public var hasCustomized: Bool = false
     public var appLanguage: AppLanguagePreference = .system
     public var refreshInterval: RefreshInterval = .auto
@@ -222,6 +223,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var keepAwakeCooldownMinutes: Int = QuotaDisplaySettings.defaultKeepAwakeCooldownMinutes
     public var keepAwakePreventDisplaySleep: Bool = false
     public var globalHotkey: GlobalHotkey? = .defaultToggle
+    public var cycleProviderHotkey: GlobalHotkey?
     public var providerStatusChecksEnabled: Bool = true
     public var paceSchedule: QuotaPaceSchedule = .default
     public var localAPIEnabled: Bool = false
@@ -236,6 +238,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var hidePersonalInfo: Bool = false
     public var disableKeychainAccess: Bool = false
     public var networkProxyURL: String?
+    public var highContrastStatusColors: Bool = false
+    public var statusColorOverrides: StatusColorOverrides = .empty
 
     public static let `default` = QuotaDisplaySettings()
 
@@ -251,6 +255,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         statusBarProviderKeys: [String] = [],
         todayCardProviderKeys: [String] = [],
         hiddenProviderKeys: [String] = [],
+        hiddenMetricLabels: [String: [String]] = [:],
         hasCustomized: Bool = false,
         appLanguage: AppLanguagePreference = .system,
         refreshInterval: RefreshInterval = .auto,
@@ -258,6 +263,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         keepAwakeCooldownMinutes: Int = QuotaDisplaySettings.defaultKeepAwakeCooldownMinutes,
         keepAwakePreventDisplaySleep: Bool = false,
         globalHotkey: GlobalHotkey? = .defaultToggle,
+        cycleProviderHotkey: GlobalHotkey? = nil,
         providerStatusChecksEnabled: Bool = true,
         paceSchedule: QuotaPaceSchedule = .default,
         localAPIEnabled: Bool = false,
@@ -271,7 +277,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         localRuntimeSettings: LocalRuntimeSettings = .default,
         hidePersonalInfo: Bool = false,
         disableKeychainAccess: Bool = false,
-        networkProxyURL: String? = nil
+        networkProxyURL: String? = nil,
+        highContrastStatusColors: Bool = false,
+        statusColorOverrides: StatusColorOverrides = .empty
     ) {
         self.statusBarSourceMode = statusBarSourceMode
         self.statusBarLayoutMode = statusBarLayoutMode
@@ -284,6 +292,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         let cleanedHidden = Self.sanitizeKeys(hiddenProviderKeys, limit: nil)
         let hiddenSet = Set(cleanedHidden)
         self.hiddenProviderKeys = cleanedHidden
+        self.hiddenMetricLabels = Self.sanitizeHiddenMetricLabels(hiddenMetricLabels)
         self.statusBarProviderKeys = Self.sanitizeKeys(
             statusBarProviderKeys.filter { !hiddenSet.contains(QuotaParser.accountKey(for: $0)) },
             limit: Self.maxStatusBarProviders
@@ -299,6 +308,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.keepAwakeCooldownMinutes = Self.sanitizeKeepAwakeCooldown(keepAwakeCooldownMinutes)
         self.keepAwakePreventDisplaySleep = keepAwakePreventDisplaySleep
         self.globalHotkey = globalHotkey?.sanitized
+        self.cycleProviderHotkey = cycleProviderHotkey?.sanitized
         self.providerStatusChecksEnabled = providerStatusChecksEnabled
         self.paceSchedule = paceSchedule.sanitized
         self.localAPIEnabled = localAPIEnabled
@@ -313,9 +323,11 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.hidePersonalInfo = hidePersonalInfo
         self.disableKeychainAccess = disableKeychainAccess
         self.networkProxyURL = NetworkProxyConfiguration.sanitize(networkProxyURL)
+        self.highContrastStatusColors = highContrastStatusColors
+        self.statusColorOverrides = statusColorOverrides.sanitized
     }
 
-    private enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, CodingKey {
         case statusBarSourceMode
         case statusBarLayoutMode
         case statusBarStyle
@@ -327,6 +339,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case statusBarProviderKeys
         case todayCardProviderKeys
         case hiddenProviderKeys
+        case hiddenMetricLabels
         case hasCustomized
         case appLanguage
         case refreshInterval
@@ -334,6 +347,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case keepAwakeCooldownMinutes
         case keepAwakePreventDisplaySleep
         case globalHotkey
+        case cycleProviderHotkey
         case providerStatusChecksEnabled
         case paceSchedule
         case localAPIEnabled
@@ -348,6 +362,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case hidePersonalInfo
         case disableKeychainAccess
         case networkProxyURL
+        case highContrastStatusColors
+        case statusColorOverrides
     }
 
     public init(from decoder: Decoder) throws {
@@ -376,6 +392,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         let cleanedHidden = Self.sanitizeKeys(rawHidden, limit: nil)
         let hiddenSet = Set(cleanedHidden)
         hiddenProviderKeys = cleanedHidden
+        let rawHiddenMetrics = try container
+            .decodeIfPresent([String: [String]].self, forKey: .hiddenMetricLabels) ?? [:]
+        hiddenMetricLabels = Self.sanitizeHiddenMetricLabels(rawHiddenMetrics)
         let rawBar = try container.decodeIfPresent([String].self, forKey: .statusBarProviderKeys) ?? []
         let rawToday = try container.decodeIfPresent([String].self, forKey: .todayCardProviderKeys) ?? []
         statusBarProviderKeys = Self.sanitizeKeys(
@@ -405,11 +424,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             Bool.self,
             forKey: .keepAwakePreventDisplaySleep
         ) ?? false
-        if container.contains(.globalHotkey) {
-            globalHotkey = try container.decodeIfPresent(GlobalHotkey.self, forKey: .globalHotkey)?.sanitized
-        } else {
-            globalHotkey = .defaultToggle
-        }
+        let decodedHotkeys = try Self.decodeHotkeys(from: container)
+        globalHotkey = decodedHotkeys.toggle
+        cycleProviderHotkey = decodedHotkeys.cycle
         providerStatusChecksEnabled = try container.decodeIfPresent(
             Bool.self,
             forKey: .providerStatusChecksEnabled
@@ -440,24 +457,14 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         agentMonthlySpendCapsUSD = try SpendBudgetSanitizer.sanitizeAgentCapsUSD(
             container.decodeIfPresent([String: Double].self, forKey: .agentMonthlySpendCapsUSD) ?? [:]
         )
-        preferredCurrency = (try? container.decodeIfPresent(
-            PreferredCurrency.self,
-            forKey: .preferredCurrency
-        )) ?? .auto
-        try decodeTailPreferences(from: container)
-    }
-
-    private mutating func decodeTailPreferences(from container: KeyedDecodingContainer<CodingKeys>) throws {
-        localRuntimeSettings = (try? container.decodeIfPresent(
-            LocalRuntimeSettings.self,
-            forKey: .localRuntimeSettings
-        ))?.sanitized ?? .default
-        hidePersonalInfo = try container.decodeIfPresent(Bool.self, forKey: .hidePersonalInfo) ?? false
-        disableKeychainAccess = try container.decodeIfPresent(Bool.self, forKey: .disableKeychainAccess) ?? false
-        networkProxyURL = try NetworkProxyConfiguration.sanitize(container.decodeIfPresent(
-            String.self,
-            forKey: .networkProxyURL
-        ))
+        let auxiliary = Self.decodeAuxiliarySettings(from: container)
+        preferredCurrency = auxiliary.preferredCurrency
+        localRuntimeSettings = auxiliary.localRuntimeSettings
+        hidePersonalInfo = auxiliary.hidePersonalInfo
+        disableKeychainAccess = auxiliary.disableKeychainAccess
+        networkProxyURL = auxiliary.networkProxyURL
+        highContrastStatusColors = auxiliary.highContrastStatusColors
+        statusColorOverrides = auxiliary.statusColorOverrides
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -487,6 +494,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             forKey: .todayCardProviderKeys
         )
         try container.encode(cleanedHidden, forKey: .hiddenProviderKeys)
+        try encodeHiddenMetricsAndRuntime(to: &container)
         try container.encode(hasCustomized, forKey: .hasCustomized)
         try container.encode(appLanguage, forKey: .appLanguage)
         try container.encode(refreshInterval, forKey: .refreshInterval)
@@ -496,7 +504,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             forKey: .keepAwakeCooldownMinutes
         )
         try container.encode(keepAwakePreventDisplaySleep, forKey: .keepAwakePreventDisplaySleep)
-        try container.encode(globalHotkey?.sanitized, forKey: .globalHotkey)
+        try encodeHotkeys(to: &container)
         try container.encode(providerStatusChecksEnabled, forKey: .providerStatusChecksEnabled)
         try container.encode(paceSchedule.sanitized, forKey: .paceSchedule)
         try container.encode(localAPIEnabled, forKey: .localAPIEnabled)
@@ -505,28 +513,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         try container.encode(Self.sanitizeCustomProviders(customProviders), forKey: .customProviders)
         try encodeSpendCaps(to: &container)
         try container.encode(preferredCurrency, forKey: .preferredCurrency)
-        let sanitizedLocalRuntimes = localRuntimeSettings.sanitized
-        if sanitizedLocalRuntimes != .default {
-            try container.encode(sanitizedLocalRuntimes, forKey: .localRuntimeSettings)
-        }
-        try container.encode(hidePersonalInfo, forKey: .hidePersonalInfo)
-        try container.encode(disableKeychainAccess, forKey: .disableKeychainAccess)
-    }
-
-    private func encodeSpendCaps(to container: inout KeyedEncodingContainer<CodingKeys>) throws {
-        try container.encodeIfPresent(
-            SpendBudgetSanitizer.sanitizeCapUSD(dailySpendCapUSD),
-            forKey: .dailySpendCapUSD
-        )
-        try container.encodeIfPresent(
-            SpendBudgetSanitizer.sanitizeCapUSD(monthlySpendCapUSD),
-            forKey: .monthlySpendCapUSD
-        )
-        let sanitizedAgentCaps = SpendBudgetSanitizer.sanitizeAgentCapsUSD(agentMonthlySpendCapsUSD)
-        if !sanitizedAgentCaps.isEmpty {
-            try container.encode(sanitizedAgentCaps, forKey: .agentMonthlySpendCapsUSD)
-        }
-        try container.encodeIfPresent(NetworkProxyConfiguration.sanitize(networkProxyURL), forKey: .networkProxyURL)
+        try encodePrivacyAndStatusColors(to: &container)
     }
 
     public var defaultProviderStyle: StatusBarProviderStyle {
@@ -595,6 +582,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         statusBarProviderKeys.removeAll { $0 == key }
         todayCardProviderKeys.removeAll { $0 == key }
         hiddenProviderKeys.removeAll { $0 == key }
+        hiddenMetricLabels.removeValue(forKey: key)
         providerStyles.removeValue(forKey: key)
         if removedFromStatusBar, statusBarProviderKeys.isEmpty, todayCardProviderKeys.isEmpty {
             hasCustomized = false
@@ -656,7 +644,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         return uniqueWindow
     }
 
-    private static func rankWindowQuotas(
+    static func rankWindowQuotas(
         _ quotas: [ProviderQuota],
         context: QuotaDefaultContext
     ) -> [ProviderQuota] {
@@ -927,6 +915,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             statusBarProviderKeys: statusBarProviderKeys,
             todayCardProviderKeys: todayCardProviderKeys,
             hiddenProviderKeys: hiddenProviderKeys,
+            hiddenMetricLabels: hiddenMetricLabels,
             hasCustomized: hasCustomized,
             appLanguage: appLanguage,
             refreshInterval: refreshInterval,
@@ -934,6 +923,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             keepAwakeCooldownMinutes: keepAwakeCooldownMinutes,
             keepAwakePreventDisplaySleep: keepAwakePreventDisplaySleep,
             globalHotkey: globalHotkey?.sanitized,
+            cycleProviderHotkey: cycleProviderHotkey?.sanitized,
             providerStatusChecksEnabled: providerStatusChecksEnabled,
             paceSchedule: paceSchedule.sanitized,
             localAPIEnabled: localAPIEnabled,
@@ -947,7 +937,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             localRuntimeSettings: localRuntimeSettings.sanitized,
             hidePersonalInfo: hidePersonalInfo,
             disableKeychainAccess: disableKeychainAccess,
-            networkProxyURL: networkProxyURL
+            networkProxyURL: networkProxyURL,
+            highContrastStatusColors: highContrastStatusColors,
+            statusColorOverrides: statusColorOverrides.sanitized
         )
     }
 }

@@ -159,4 +159,77 @@ final class LimitingQuotaIntegrationTests: XCTestCase {
         )
         XCTAssertTrue(zhTooltip.contains("当前受限：Claude · 本周 剩 12%"))
     }
+
+    func testFrontmostAppBundleIdentifierMapping() {
+        XCTAssertEqual(Store.frontmostProviderKey(forBundleIdentifier: "com.anthropic.claudefordesktop"), "claude")
+        XCTAssertEqual(Store.frontmostProviderKey(forBundleIdentifier: "com.openai.codex"), "codex")
+        XCTAssertEqual(Store.frontmostProviderKey(forBundleIdentifier: "COM.OPENAI.CODEX"), "codex")
+        XCTAssertEqual(Store.frontmostProviderKey(forBundleIdentifier: "com.todesktop.230313mzl4w4u92"), "cursor")
+        XCTAssertEqual(Store.frontmostProviderKey(forBundleIdentifier: "com.google.antigravity"), "google-one")
+        XCTAssertEqual(Store.frontmostProviderKey(forBundleIdentifier: "ai.opencode.desktop"), "opencode-go")
+        XCTAssertNil(Store.frontmostProviderKey(forBundleIdentifier: "com.apple.Safari"))
+        XCTAssertNil(Store.frontmostProviderKey(forBundleIdentifier: "com.zmeter.app"))
+        XCTAssertNil(Store.frontmostProviderKey(forBundleIdentifier: ""))
+        XCTAssertNil(Store.frontmostProviderKey(forBundleIdentifier: nil))
+    }
+
+    private func makeSimpleWindowQuota(
+        provider: String,
+        sessionRemaining: Double,
+        weeklyRemaining: Double
+    ) -> ProviderQuota {
+        ProviderQuota(
+            provider: provider,
+            plan: "Pro",
+            sessionRemainingPercent: sessionRemaining,
+            sessionResetsAt: anchorNow.addingTimeInterval(2 * 3600),
+            sessionWindowDuration: sessionDuration,
+            weeklyRemainingPercent: weeklyRemaining,
+            weeklyResetsAt: anchorNow.addingTimeInterval(4 * 86400),
+            weeklyWindowDuration: weeklyDuration,
+            metrics: []
+        )
+    }
+
+    func testFrontmostAppSwitchingFallbackAndCombinedStatusItemLayout() {
+        let claude = makeClaudeWeeklyLimiting()
+        let codex = makeSimpleWindowQuota(provider: "Codex", sessionRemaining: 64, weeklyRemaining: 80)
+        let antigravity = makeSimpleWindowQuota(provider: "Antigravity", sessionRemaining: 90, weeklyRemaining: 55)
+
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = Store(defaults: defaults, now: { [anchorNow] in anchorNow })
+        let delegate = AppDelegate(store: store, now: { [anchorNow] in anchorNow })
+        store.quotas = [claude, codex, antigravity]
+        store.quotaSettings = QuotaDisplaySettings(
+            statusBarSourceMode: .pinned,
+            statusBarLayoutMode: .separateItems,
+            statusBarProviderKeys: ["claude", "codex"],
+            hasCustomized: true
+        )
+
+        XCTAssertTrue(delegate.usesSeparateStatusItems)
+
+        store.setStatusBarSourceMode(.frontmostApp)
+        XCTAssertFalse(delegate.usesSeparateStatusItems)
+        XCTAssertEqual(store.statusBarQuotas.map(\.canonicalKey), ["claude", "codex"])
+
+        store.handleFrontmostApplicationChanged(bundleIdentifier: "com.openai.codex")
+        XCTAssertEqual(store.statusBarQuotas.map(\.canonicalKey), ["codex"])
+        XCTAssertFalse(delegate.usesSeparateStatusItems)
+
+        store.handleFrontmostApplicationChanged(bundleIdentifier: "com.google.antigravity")
+        XCTAssertEqual(store.statusBarQuotas.map(\.canonicalKey), ["google-one"])
+
+        store.handleFrontmostApplicationChanged(bundleIdentifier: "com.apple.Safari")
+        XCTAssertEqual(store.statusBarQuotas.map(\.canonicalKey), ["claude", "codex"])
+
+        store.hideQuotaProvider("codex")
+        store.handleFrontmostApplicationChanged(bundleIdentifier: "com.openai.codex")
+        XCTAssertEqual(store.statusBarQuotas.map(\.canonicalKey), ["claude"])
+
+        XCTAssertEqual(StatusBarQuotaSourceMode.frontmostApp.shortTitle(chinese: false), "Frontmost App")
+        XCTAssertEqual(StatusBarQuotaSourceMode.frontmostApp.shortTitle(chinese: true), "当前应用")
+    }
 }

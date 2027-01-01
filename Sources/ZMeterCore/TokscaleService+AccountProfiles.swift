@@ -24,15 +24,19 @@ public extension TokscaleService {
 
     func fetchQuota(
         profiles: [AccountProfile] = [],
+        customProviders: [CustomProviderEntry] = [],
+        ignoreBackoff: Bool = false,
         completion: @escaping (Result<QuotaFetchResult, Error>) -> Void
     ) {
-        fetchQuota(profiles: profiles) { result, _ in
+        fetchQuota(profiles: profiles, customProviders: customProviders, ignoreBackoff: ignoreBackoff) { result, _ in
             completion(result)
         }
     }
 
     func fetchQuota(
         profiles: [AccountProfile] = [],
+        customProviders: [CustomProviderEntry] = [],
+        ignoreBackoff: Bool = false,
         completion: @escaping (Result<QuotaFetchResult, Error>, APIKeyState) -> Void
     ) {
         quotaQueue.async { [self] in
@@ -50,7 +54,9 @@ public extension TokscaleService {
             Task(priority: .utility) { [self] in
                 let fetched = await runConcurrentQuotaSourcesAsync(
                     profiles: profiles,
+                    customProviders: customProviders,
                     extraEnv: extraEnv,
+                    ignoreBackoff: ignoreBackoff,
                     queue: quotaWorkerQueue
                 )
 
@@ -60,7 +66,8 @@ public extension TokscaleService {
                     agyResult: fetched.agy,
                     extensionResults: fetched.extensions,
                     directAPIResults: fetched.directAPI,
-                    webSessionResults: fetched.webSession
+                    webSessionResults: fetched.webSession,
+                    at: now()
                 )
                 completion(assembled, keyState)
             }
@@ -112,6 +119,8 @@ public extension TokscaleService {
         forProvider rawProviderKey: String,
         authMode: ProviderAuthMode? = nil,
         overrideAPIKey: String? = nil,
+        customEndpoint: CustomProviderEndpointConfig? = nil,
+        customDisplayName: String? = nil,
         completion: @escaping (Result<ProviderConnectionProbeResult, Error>) -> Void
     ) {
         quotaQueue.async { [self] in
@@ -124,7 +133,9 @@ public extension TokscaleService {
                 Task(priority: .utility) { [self] in
                     await completion(runDraftProviderConnectionProbeAsync(
                         providerKey: targetKey,
-                        rawOverrideKey: overrideAPIKey
+                        rawOverrideKey: overrideAPIKey,
+                        customEndpoint: customEndpoint,
+                        customDisplayName: customDisplayName
                     ))
                 }
                 return
@@ -148,6 +159,8 @@ public extension TokscaleService {
                 targetKey: targetKey,
                 resolved: resolved,
                 apiKey: apiKey,
+                customEndpoint: customEndpoint,
+                customDisplayName: customDisplayName,
                 completion: completion
             )
         }
@@ -159,8 +172,21 @@ private extension TokscaleService {
         targetKey: String,
         resolved: ProviderCredentialRegistry.ResolvedProviderEnvironment,
         apiKey: String,
+        customEndpoint: CustomProviderEndpointConfig? = nil,
+        customDisplayName: String? = nil,
         completion: @escaping (Result<ProviderConnectionProbeResult, Error>) -> Void
     ) {
+        if let customEndpoint {
+            let entry = CustomProviderEntry(key: targetKey, displayName: customDisplayName ?? targetKey)
+            dispatchCustomEndpointProbe(
+                entry: entry,
+                endpoint: customEndpoint,
+                apiKey: apiKey,
+                source: resolved.source,
+                completion: completion
+            )
+            return
+        }
         if resolved.source.isWebSessionBacked {
             Task(priority: .utility) { [self] in
                 await completion(runWebSessionProbeAsync(providerKey: targetKey, source: resolved.source))
@@ -171,11 +197,7 @@ private extension TokscaleService {
            let endpoint = ProviderConnectionProbe.endpoint(for: targetKey)
         {
             Task(priority: .utility) { [self] in
-                await completion(runHTTPProviderProbeAsync(
-                    endpoint: endpoint,
-                    apiKey: apiKey,
-                    source: resolved.source
-                ))
+                await completion(runHTTPProviderProbeAsync(endpoint: endpoint, apiKey: apiKey, source: resolved.source))
             }
             return
         }
@@ -193,11 +215,7 @@ private extension TokscaleService {
         }
         if let endpoint = ProviderConnectionProbe.endpoint(for: targetKey) {
             Task(priority: .utility) { [self] in
-                await completion(runHTTPProviderProbeAsync(
-                    endpoint: endpoint,
-                    apiKey: apiKey,
-                    source: resolved.source
-                ))
+                await completion(runHTTPProviderProbeAsync(endpoint: endpoint, apiKey: apiKey, source: resolved.source))
             }
             return
         }
@@ -206,6 +224,24 @@ private extension TokscaleService {
             source: resolved.source,
             status: .credentialVerifiedNoEndpoint
         )))
+    }
+
+    func dispatchCustomEndpointProbe(
+        entry: CustomProviderEntry,
+        endpoint: CustomProviderEndpointConfig,
+        apiKey: String,
+        source: APIKeySource,
+        completion: @escaping (Result<ProviderConnectionProbeResult, Error>) -> Void
+    ) {
+        Task(priority: .utility) { [self] in
+            await completion(runCustomEndpointProbeAsync(
+                providerKey: entry.key,
+                displayName: entry.displayName,
+                endpoint: endpoint,
+                apiKey: apiKey,
+                source: source
+            ))
+        }
     }
 
     func webSessionSource(for authMode: ProviderAuthMode?) -> APIKeySource? {

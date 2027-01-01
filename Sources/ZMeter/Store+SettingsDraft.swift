@@ -7,6 +7,7 @@ extension Store {
         !settingsAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || hasUnsavedProviderOrExtensionDrafts
             || hasUnsavedWebSessionDrafts
+            || hasUnsavedCustomEndpointDrafts
             || stagedPortablePreferencesImport != nil
     }
 }

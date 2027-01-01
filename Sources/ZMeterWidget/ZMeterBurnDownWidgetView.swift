@@ -101,15 +101,32 @@ struct ZMeterBurnDownWidgetView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
+    private func headerHealthColor(for quota: ProviderQuota, window: QuotaHistoryWindow) -> Color {
+        let isWeekly = window == .weekly
+        let schedule = snapshot.displaySettings.paceSchedule
+        let remaining = isWeekly ? quota.weeklyRemainingPercent : quota.sessionRemainingPercent
+        let pace = isWeekly
+            ? QuotaPaceCalculator.evaluateWeekly(for: quota, now: now, schedule: schedule)
+            : QuotaPaceCalculator.evaluateSession(for: quota, now: now, schedule: schedule)
+        return SharedQuotaColors.healthColor(
+            remainingPercent: remaining,
+            pace: pace,
+            isWeekly: isWeekly,
+            isFullColor: renderingMode.isFullColor,
+            colorScheme: colorScheme
+        )
+    }
+
     private func burnDownHeader(
         quota: ProviderQuota,
         window: QuotaHistoryWindow,
         orientation: StatusBarQuotaOrientation
     ) -> some View {
         let isFullColor = renderingMode.isFullColor
-        let positiveColor = isFullColor ? SharedQuotaColors.positive(for: colorScheme) : .primary
-        let remaining = window == .session ? quota.sessionRemainingPercent : quota.weeklyRemainingPercent
-        let windowTag = window == .session ? L("5h") : "7d"
+        let isWeekly = window == .weekly
+        let remaining = isWeekly ? quota.weeklyRemainingPercent : quota.sessionRemainingPercent
+        let statusColor = headerHealthColor(for: quota, window: window)
+        let windowTag = isWeekly ? "7d" : L("5h")
         let statusLabel: String = remaining.flatMap {
             QuotaOrientationFormatter.labeledPercent(fromRemaining: $0, orientation: orientation)
         } ?? "—"
@@ -139,7 +156,7 @@ struct ZMeterBurnDownWidgetView: View {
 
             Text(statusLabel)
                 .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
-                .foregroundStyle(positiveColor)
+                .foregroundStyle(statusColor)
                 .zmeterWidgetAccentable()
                 .lineLimit(1)
 
@@ -201,7 +218,19 @@ private struct ZMeterBurnDownChartPlot: View {
 
     private func plotCanvas(geometry: QuotaBurndownGeometry) -> some View {
         let isFullColor = renderingMode.isFullColor
-        let accentColor: Color = isFullColor ? SharedQuotaColors.positive(for: colorScheme) : .primary
+        let isWeekly = window == .weekly
+        let remaining = (isWeekly ? quota.weeklyRemainingPercent : quota.sessionRemainingPercent)
+            ?? series?.samples.last?.remainingPercent
+        let pace = isWeekly
+            ? QuotaPaceCalculator.evaluateWeekly(for: quota, now: now, schedule: paceSchedule)
+            : QuotaPaceCalculator.evaluateSession(for: quota, now: now, schedule: paceSchedule)
+        let accentColor = SharedQuotaColors.healthColor(
+            remainingPercent: remaining,
+            pace: pace,
+            isWeekly: isWeekly,
+            isFullColor: isFullColor,
+            colorScheme: colorScheme
+        )
         let gridOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.08 : 0.07) : 0.16
         let guideColor = Color.secondary.opacity(isFullColor ? 0.45 : 0.55)
 

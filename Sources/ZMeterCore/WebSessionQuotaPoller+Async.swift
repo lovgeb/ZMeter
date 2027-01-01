@@ -69,7 +69,10 @@ public extension WebSessionQuotaPoller {
         pausedProviderKeys: Set<String> = [],
         maxConcurrency: Int = defaultMaxConcurrency,
         runner: DirectAPIHTTPTransport.AsyncResponseRunner? = nil,
-        cursorStateDBURL: URL? = nil
+        cursorStateDBURL: URL? = nil,
+        backoffStore: QuotaBackoffStore? = nil,
+        ignoreBackoff: Bool = false,
+        now: Date = Date()
     ) async -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
         let targets = resolvePollTargets(
             keychain: keychain,
@@ -88,30 +91,27 @@ public extension WebSessionQuotaPoller {
             var nextIndex = 0
 
             func enqueueNext() {
-                guard nextIndex < targets.count, !Task.isCancelled else { return }
-                let index = nextIndex
-                let target = targets[index]
-                nextIndex += 1
-                group.addTask {
-                    let outcome: Result<[ProviderQuota], Error>
-                    do {
-                        try Task.checkCancellation()
-                        let activeCredential = try await refreshOAuthCredentialIfNeededAsync(
-                            for: target.provider,
-                            credential: target.credential,
-                            keychain: keychain,
-                            runner: runner
-                        )
-                        let quota = try await fetchQuotaAsync(
-                            for: target.provider,
-                            credential: activeCredential,
-                            runner: runner
-                        )
-                        outcome = .success([quota])
-                    } catch {
-                        outcome = .failure(DirectAPIHTTPTransport.mapTransportError(error))
+                while nextIndex < targets.count, !Task.isCancelled {
+                    let index = nextIndex
+                    let target = targets[index]
+                    nextIndex += 1
+                    let source = QuotaSource.webSession(provider: target.provider)
+                    if !ignoreBackoff, let remaining = backoffStore?.remainingBackoff(for: source, at: now) {
+                        let skippedError = DirectAPIBalanceError.rateLimited(retryAfter: remaining)
+                        slots[index] = (provider: target.provider, result: .failure(skippedError))
+                        continue
                     }
-                    return (index, target.provider, outcome)
+                    group.addTask {
+                        let outcome = await pollSingleTargetAsync(
+                            target: target,
+                            keychain: keychain,
+                            runner: runner,
+                            backoffStore: backoffStore,
+                            now: now
+                        )
+                        return (index, target.provider, outcome)
+                    }
+                    return
                 }
             }
 
@@ -126,6 +126,35 @@ public extension WebSessionQuotaPoller {
         }
 
         return slots.compactMap { $0 }
+    }
+
+    private static func pollSingleTargetAsync(
+        target: (provider: String, credential: WebSessionCredential),
+        keychain: APIKeyStoring,
+        runner: DirectAPIHTTPTransport.AsyncResponseRunner?,
+        backoffStore: QuotaBackoffStore?,
+        now: Date
+    ) async -> Result<[ProviderQuota], Error> {
+        let source = QuotaSource.webSession(provider: target.provider)
+        do {
+            try Task.checkCancellation()
+            let activeCredential = try await refreshOAuthCredentialIfNeededAsync(
+                for: target.provider,
+                credential: target.credential,
+                keychain: keychain,
+                now: now,
+                runner: runner
+            )
+            let quota = try await fetchQuotaAsync(for: target.provider, credential: activeCredential, runner: runner)
+            backoffStore?.recordSuccess(for: source)
+            return .success([quota])
+        } catch {
+            let mapped = DirectAPIHTTPTransport.mapTransportError(error)
+            if case let .rateLimited(retryAfter) = mapped {
+                backoffStore?.recordRateLimit(for: source, retryAfter: retryAfter, at: now)
+            }
+            return .failure(mapped)
+        }
     }
 }
 

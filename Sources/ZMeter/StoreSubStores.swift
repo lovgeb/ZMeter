@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 import ZMeterCore
@@ -43,11 +44,13 @@ final class UsageStore: ObservableObject {
     }
 
     @Published var localPricingResolver: LocalPricingResolver
+    @Published var customPricingFileNotice: Store.CustomPricingFileNotice?
     @Published var exchangeRates: ExchangeRateTable
     @Published var isRefreshingExchangeRates = false
     @Published var exportNotice: Store.ExportNotice?
     @Published var isExporting = false
 
+    var customPricingFileRevealer: ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }
     var onSnapshotDidSet: (() -> Void)?
     private var isSyncingError = false
 
@@ -94,6 +97,7 @@ final class QuotaStore: ObservableObject {
     @Published var limitingQuotaSelection: LimitingQuotaSelection?
     @Published var isQuotaRefreshing = false
     @Published var quotaStatusNotice: Store.QuotaStatusNotice?
+    @Published var providerOrderUndoSnapshot: ProviderOrderUndoSnapshot?
 
     var onQuotasDidSet: (() -> Void)?
     var onQuotaHealthDidSet: (() -> Void)?
@@ -161,6 +165,7 @@ final class SettingsStore: ObservableObject {
     @Published var prerequisites: PrerequisiteStatus?
     @Published var isCheckingPrerequisites = false
     @Published var setupNotice: String?
+    @Published var terminalLaunchNotice: Store.TerminalLaunchNotice?
     @Published var isOnboardingDismissed: Bool
     @Published var apiKeySource: APIKeySource = .none
     @Published var hasKeychainAPIKey = false
@@ -179,6 +184,8 @@ final class SettingsStore: ObservableObject {
     @Published var oauthCallbackURLDrafts: [String: String] = [:]
     @Published var activeOAuthProviderKey: String?
     @Published var activeOAuthPort: Int?
+    @Published var activeOAuthAuthorizeURL: URL?
+    @Published var activeOAuthBrowserLaunchFailed = false
     @Published var isExchangingOAuthToken = false
     @Published var providerStatusNotices: [String: Store.QuotaStatusNotice] = [:]
     @Published var testingKeyTargetID: String?
@@ -190,10 +197,13 @@ final class SettingsStore: ObservableObject {
     @Published var stagedPortablePreferencesImport: PortablePreferencesImportPreview?
     @Published var launchAtLoginState: LaunchAtLoginState
     @Published var globalHotkeyState: GlobalHotkeyRegistrationState = .disabled
+    @Published var cycleProviderHotkeyState: GlobalHotkeyRegistrationState = .disabled
     @Published var isRecordingGlobalHotkey = false
     @Published var isShowingSettings = false
     @Published var selectedSettingsTab: SettingsTab = .general
     @Published var pendingSettingsSectionAnchor: SettingsSectionAnchor?
+    @Published var settingsSearchQuery = ""
+    @Published var settingsSearchFocusRequestID = 0
     @Published var settingsAPIKeyInput = "" {
         didSet {
             guard !isSyncingSettingsAPIKeyDraft else { return }
@@ -220,8 +230,16 @@ final class SettingsStore: ObservableObject {
     }
 
     @Published var settingsExtensionSecretDrafts: [String: String] = [:]
+    @Published var settingsCustomEndpointDrafts: [String: CustomProviderEndpointDraft] = [:]
     @Published var settingsExpandedProviderKey: String?
     @Published var localAPIServerStatus: LocalAPIServerStatus = .stopped
+
+    var terminalScriptRunner: @Sendable (String) -> Store.TerminalCommandOutput = { script in
+        Store.defaultRunAppleScript(script)
+    }
+
+    var automationSettingsOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    var pasteboardCopier: ((String) -> Void)?
 
     private var isSyncingSettingsAPIKeyDraft = false
 

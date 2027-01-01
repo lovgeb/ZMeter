@@ -420,6 +420,16 @@ final class Store: ObservableObject {
         set { settingsStore.activeOAuthPort = newValue }
     }
 
+    var activeOAuthAuthorizeURL: URL? {
+        get { settingsStore.activeOAuthAuthorizeURL }
+        set { settingsStore.activeOAuthAuthorizeURL = newValue }
+    }
+
+    var activeOAuthBrowserLaunchFailed: Bool {
+        get { settingsStore.activeOAuthBrowserLaunchFailed }
+        set { settingsStore.activeOAuthBrowserLaunchFailed = newValue }
+    }
+
     var isExchangingOAuthToken: Bool {
         get { settingsStore.isExchangingOAuthToken }
         set { settingsStore.isExchangingOAuthToken = newValue }
@@ -429,8 +439,8 @@ final class Store: ObservableObject {
     var oauthLoopbackListener: OAuthLoopbackListener?
     var browserURLOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     var customPricingFileOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
-    var customPricingFilePreparer: @Sendable (URL, URL) -> Bool = { fileURL, directoryURL in
-        Store.defaultPrepareCustomPricingFile(fileURL: fileURL, directoryURL: directoryURL)
+    var customPricingFilePreparer: @Sendable (URL, URL) throws -> Bool = { fileURL, directoryURL in
+        try Store.prepareCustomPricingFileThrowing(fileURL: fileURL, directoryURL: directoryURL)
     }
 
     let customPricingLoader: @Sendable (URL, URL, Bool) -> LocalPricingResolver
@@ -485,6 +495,11 @@ final class Store: ObservableObject {
         set { settingsStore.globalHotkeyState = newValue }
     }
 
+    var cycleProviderHotkeyState: GlobalHotkeyRegistrationState {
+        get { settingsStore.cycleProviderHotkeyState }
+        set { settingsStore.cycleProviderHotkeyState = newValue }
+    }
+
     var isRecordingGlobalHotkey: Bool {
         get { settingsStore.isRecordingGlobalHotkey }
         set { settingsStore.isRecordingGlobalHotkey = newValue }
@@ -503,6 +518,16 @@ final class Store: ObservableObject {
     var pendingSettingsSectionAnchor: SettingsSectionAnchor? {
         get { settingsStore.pendingSettingsSectionAnchor }
         set { settingsStore.pendingSettingsSectionAnchor = newValue }
+    }
+
+    var settingsSearchQuery: String {
+        get { settingsStore.settingsSearchQuery }
+        set { settingsStore.settingsSearchQuery = newValue }
+    }
+
+    var settingsSearchFocusRequestID: Int {
+        get { settingsStore.settingsSearchFocusRequestID }
+        set { settingsStore.settingsSearchFocusRequestID = newValue }
     }
 
     var settingsAPIKeyInput: String {
@@ -629,6 +654,7 @@ final class Store: ObservableObject {
             settings: quotaSettings,
             context: resolvedContext,
             previousLimitingSelection: previousLimiting,
+            frontmostProviderKey: frontmostProviderKey,
             now: _statusBarNow
         )
         let nextLimiting = quotaSettings.statusBarSourceMode == .autoLimiting ? resolvedMode.limitingSelection : nil
@@ -689,7 +715,7 @@ final class Store: ObservableObject {
     }
 
     func statusBarQuotas(using context: QuotaDefaultContext) -> [ProviderQuota] {
-        if quotaSettings.statusBarSourceMode == .autoLimiting {
+        if quotaSettings.statusBarSourceMode != .pinned {
             return statusBarState.content.mode.displayedQuotas
         }
         return quotaSettings.resolvedStatusBarQuotas(from: quotas, context: context)
@@ -701,7 +727,7 @@ final class Store: ObservableObject {
 
     /// Providers carrying 5h/weekly remaining quota gauges in the menu bar.
     var statusBarQuotas: [ProviderQuota] {
-        if quotaSettings.statusBarSourceMode == .autoLimiting {
+        if quotaSettings.statusBarSourceMode != .pinned {
             return statusBarState.content.mode.displayedQuotas
         }
         return quotaSettings.resolvedStatusBarQuotas(from: quotas, context: quotaDefaultContext)
@@ -744,6 +770,8 @@ final class Store: ObservableObject {
     var onOpenSettings: ((SettingsTab?) -> Void)?
     var onGlobalHotkeyCommit: ((GlobalHotkey?) -> Bool)?
     var onGlobalHotkeyChange: ((GlobalHotkey?) -> Void)?
+    var onCycleProviderHotkeyCommit: ((GlobalHotkey?) -> Bool)?
+    var onCycleProviderHotkeyChange: ((GlobalHotkey?) -> Void)?
     var onGlobalHotkeyCaptureChange: ((Bool) -> Void)?
     var onDismissPopover: (() -> Void)?
 
@@ -772,6 +800,7 @@ final class Store: ObservableObject {
 
     func closeSettings() {
         pendingSettingsSectionAnchor = nil
+        settingsSearchQuery = ""
         isShowingSettings = false
     }
 
@@ -858,8 +887,15 @@ final class Store: ObservableObject {
     private var pendingInventoryUpdate = false
     var hasPendingFlush: Bool { flushWorkItem != nil }
     var canUndoPortablePreferencesImport: Bool { lastImportUndoSnapshot != nil }
+    var frontmostProviderKey: String?
     private var wakeObserver: NSObjectProtocol?
     private var dayObserver: NSObjectProtocol?
+    private var powerStateObserver: NSObjectProtocol?
+    private var thermalStateObserver: NSObjectProtocol?
+    private let isLowPowerModeEnabled: () -> Bool
+    private let thermalStateProvider: () -> ProcessInfo.ThermalState
+    private let onBatteryProvider: () -> Bool
+    private var frontmostAppObserver: NSObjectProtocol?
     var currentHourByClient: [String: HourlyJSON.Entry] = [:]
     /// Hourly activity and per-client breakdown cache window derived from the active refresh interval.
     var hourlyTTL: TimeInterval {
@@ -902,11 +938,17 @@ final class Store: ObservableObject {
         customPricingFileURL: URL? = nil,
         customPricingDirectoryURL: URL? = nil,
         customPricingLoader: (@Sendable (URL, URL, Bool) -> LocalPricingResolver)? = nil,
-        sessionIndexScanner: SessionIndexScanner = .shared
+        sessionIndexScanner: SessionIndexScanner = .shared,
+        onBatteryProvider: @escaping () -> Bool = PowerSource.onBattery,
+        isLowPowerModeEnabled: @escaping () -> Bool = PowerSource.isLowPowerModeEnabled,
+        thermalStateProvider: @escaping () -> ProcessInfo.ThermalState = PowerSource.thermalState
     ) {
         self.service = service
         self.providerStatusService = providerStatusService
         self.defaults = defaults
+        self.onBatteryProvider = onBatteryProvider
+        self.isLowPowerModeEnabled = isLowPowerModeEnabled
+        self.thermalStateProvider = thermalStateProvider
         let resolvedPricingDir = customPricingDirectoryURL ?? LocalPricingResolver.defaultDirectoryURL
         let resolvedPricingFile = customPricingFileURL
             ?? resolvedPricingDir.appending(component: LocalPricingResolver.fileName, directoryHint: .notDirectory)
@@ -934,25 +976,30 @@ final class Store: ObservableObject {
             manager: powerAssertionManager ?? SystemPowerAssertionManager(),
             now: now
         )
-        usageStore = Self.makeUsageStore(
-            defaults: defaults,
-            exchangeRateStore: self.exchangeRateStore
-        )
-        quotaStore = QuotaStore(
-            quotaSettings: loadedSettings,
-            dismissedProviderIncidents: DismissedProviderIncidentPersistence.load(from: defaults),
-            quotaHistory: QuotaHistorySnapshot()
-        )
+        usageStore = Self.makeUsageStore(defaults: defaults, exchangeRateStore: self.exchangeRateStore)
+        quotaStore = Self.makeQuotaStore(settings: loadedSettings, defaults: defaults)
         liveActivityStore = LiveActivityStore()
         subscriptionStore = SubscriptionStore(subscriptions: SubscriptionPersistence.load(from: defaults))
         sessionExplorerStore = SessionExplorerStore()
-        settingsStore = SettingsStore(
-            isOnboardingDismissed: defaults.bool(forKey: Self.onboardingDismissedDefaultsKey),
+        settingsStore = Self.makeSettingsStore(defaults: defaults)
+        bindSubStoreSideEffects()
+        startInitialHydration()
+    }
+
+    private static func makeQuotaStore(settings: QuotaDisplaySettings, defaults: UserDefaults) -> QuotaStore {
+        QuotaStore(
+            quotaSettings: settings,
+            dismissedProviderIncidents: DismissedProviderIncidentPersistence.load(from: defaults),
+            quotaHistory: QuotaHistorySnapshot()
+        )
+    }
+
+    private static func makeSettingsStore(defaults: UserDefaults) -> SettingsStore {
+        SettingsStore(
+            isOnboardingDismissed: defaults.bool(forKey: onboardingDismissedDefaultsKey),
             accountProfiles: AccountProfilePersistence.load(from: defaults),
             launchAtLoginState: .disabled
         )
-        bindSubStoreSideEffects()
-        startInitialHydration()
     }
 
     private static func makeUsageStore(
@@ -1048,7 +1095,7 @@ final class Store: ObservableObject {
 
     private func handleQuotaSettingsDidSet(oldValue: QuotaDisplaySettings) {
         let modeChanged = oldValue.statusBarSourceMode != quotaSettings.statusBarSourceMode
-        if modeChanged || quotaSettings.statusBarSourceMode == .pinned {
+        if modeChanged || quotaSettings.statusBarSourceMode != .autoLimiting {
             limitingQuotaSelection = nil
         }
         if quotaSettings.readoutMode.showsResetCountdown || quotaSettings.statusBarSourceMode == .autoLimiting {
@@ -1094,11 +1141,21 @@ final class Store: ObservableObject {
         if let dayObserver {
             NotificationCenter.default.removeObserver(dayObserver)
         }
+        if let powerStateObserver {
+            NotificationCenter.default.removeObserver(powerStateObserver)
+        }
+        if let thermalStateObserver {
+            NotificationCenter.default.removeObserver(thermalStateObserver)
+        }
+        if let frontmostAppObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(frontmostAppObserver)
+        }
     }
 
     // MARK: - Energy-aware scheduling
 
     private(set) var refreshTimer: Timer?
+    private(set) var scheduledRefreshInterval: TimeInterval?
     private var readoutCountdownTimer: Timer?
     private(set) var scheduledCountdownDelay: TimeInterval?
 
@@ -1129,7 +1186,13 @@ final class Store: ObservableObject {
         installLifecycleObservers()
         scheduleNextRefresh()
         updateReadoutCountdownTimer()
-        refresh(force: true)
+        performRefresh(
+            forceGraph: true,
+            forceQuota: true,
+            forceInstalledAgents: true,
+            immediateWidgetReload: true,
+            ignoreBackoff: false
+        )
     }
 
     func updateReadoutCountdownTimer() {
@@ -1170,7 +1233,7 @@ final class Store: ObservableObject {
         }.min()
     }
 
-    private func scheduleReadoutCountdownTimer(at currentNow: Date) {
+    func scheduleReadoutCountdownTimer(at currentNow: Date) {
         readoutCountdownScheduleCount += 1
         readoutCountdownTimer?.invalidate()
         readoutCountdownTimer = nil
@@ -1209,7 +1272,13 @@ final class Store: ObservableObject {
         guard allowsAutomaticRefresh else { return }
         lastActiveSeen = now()
         scheduleNextRefresh()
-        refresh(force: true)
+        performRefresh(
+            forceGraph: true,
+            forceQuota: true,
+            forceInstalledAgents: true,
+            immediateWidgetReload: true,
+            ignoreBackoff: false
+        )
     }
 
     func handleCalendarDayChanged() {
@@ -1217,7 +1286,18 @@ final class Store: ObservableObject {
         guard allowsAutomaticRefresh else { return }
         lastActiveSeen = now()
         scheduleNextRefresh()
-        refresh(force: true)
+        performRefresh(
+            forceGraph: true,
+            forceQuota: true,
+            forceInstalledAgents: true,
+            immediateWidgetReload: true,
+            ignoreBackoff: false
+        )
+    }
+
+    func handlePowerOrThermalStateChanged() {
+        guard allowsAutomaticRefresh else { return }
+        scheduleNextRefresh()
     }
 
     func installLifecycleObservers() {
@@ -1243,40 +1323,114 @@ final class Store: ObservableObject {
                 }
             }
         }
+        installPowerAndThermalObservers()
+        installFrontmostAppObserver()
+    }
+
+    private func installPowerAndThermalObservers() {
+        if powerStateObserver == nil {
+            powerStateObserver = NotificationCenter.default.addObserver(
+                forName: .NSProcessInfoPowerStateDidChange,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.handlePowerOrThermalStateChanged()
+                }
+            }
+        }
+        if thermalStateObserver == nil {
+            thermalStateObserver = NotificationCenter.default.addObserver(
+                forName: ProcessInfo.thermalStateDidChangeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.handlePowerOrThermalStateChanged()
+                }
+            }
+        }
+    }
+
+    private func installFrontmostAppObserver() {
+        guard frontmostAppObserver == nil else { return }
+        handleFrontmostApplicationChanged(
+            bundleIdentifier: NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        )
+        frontmostAppObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let bundleIdentifier = app?.bundleIdentifier
+            Task { @MainActor [weak self] in
+                self?.handleFrontmostApplicationChanged(bundleIdentifier: bundleIdentifier)
+            }
+        }
+    }
+
+    nonisolated static let constrainedAutoRefreshInterval: TimeInterval = 1800
+
+    nonisolated static func isPowerOrThermallyConstrained(
+        isLowPowerModeEnabled: Bool,
+        thermalState: ProcessInfo.ThermalState
+    ) -> Bool {
+        isLowPowerModeEnabled || thermalState == .serious || thermalState == .critical
     }
 
     nonisolated static func nextRefreshInterval(
         for interval: RefreshInterval,
         onBattery: Bool,
-        isIdle: Bool
+        isIdle: Bool,
+        isLowPowerModeEnabled: Bool = false,
+        thermalState: ProcessInfo.ThermalState = .nominal
     ) -> TimeInterval? {
         switch interval {
         case .manual:
-            nil
+            return nil
         case .oneMinute:
-            60
+            return 60
         case .fiveMinutes:
-            300
+            return 300
         case .fifteenMinutes:
-            900
+            return 900
         case .thirtyMinutes:
-            1800
+            return 1800
         case .auto:
-            (onBattery ? 180 : 60) * (isIdle ? 3 : 1)
+            if isPowerOrThermallyConstrained(
+                isLowPowerModeEnabled: isLowPowerModeEnabled,
+                thermalState: thermalState
+            ) {
+                return constrainedAutoRefreshInterval
+            }
+            return (onBattery ? 180 : 60) * (isIdle ? 3 : 1)
         }
+    }
+
+    var isAutoRefreshConstrained: Bool {
+        quotaSettings.refreshInterval == .auto
+            && Self.isPowerOrThermallyConstrained(
+                isLowPowerModeEnabled: isLowPowerModeEnabled(),
+                thermalState: thermalStateProvider()
+            )
     }
 
     private func scheduleNextRefresh() {
         refreshTimer?.invalidate()
         refreshTimer = nil
+        scheduledRefreshInterval = nil
         let isIdle = now().timeIntervalSince(lastActiveSeen) > 600
         guard let interval = Self.nextRefreshInterval(
             for: quotaSettings.refreshInterval,
-            onBattery: PowerSource.onBattery(),
-            isIdle: isIdle
+            onBattery: onBatteryProvider(),
+            isIdle: isIdle,
+            isLowPowerModeEnabled: isLowPowerModeEnabled(),
+            thermalState: thermalStateProvider()
         ) else {
             return
         }
+        scheduledRefreshInterval = interval
         let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -1319,7 +1473,8 @@ final class Store: ObservableObject {
             forceGraph: force,
             forceQuota: force,
             forceInstalledAgents: force,
-            immediateWidgetReload: force
+            immediateWidgetReload: force,
+            ignoreBackoff: force
         )
     }
 
@@ -1335,7 +1490,8 @@ final class Store: ObservableObject {
             forceGraph: true,
             forceQuota: shouldForceQuota,
             forceInstalledAgents: false,
-            immediateWidgetReload: true
+            immediateWidgetReload: true,
+            ignoreBackoff: shouldForceQuota
         )
     }
 
@@ -1343,7 +1499,8 @@ final class Store: ObservableObject {
         forceGraph: Bool,
         forceQuota: Bool,
         forceInstalledAgents: Bool,
-        immediateWidgetReload: Bool = false
+        immediateWidgetReload: Bool = false,
+        ignoreBackoff: Bool = false
     ) {
         if inflight { return }
         if !forceGraph, let lastRefresh, now().timeIntervalSince(lastRefresh) < 15 { return }
@@ -1381,11 +1538,20 @@ final class Store: ObservableObject {
                 }
             }
         }
-        maybeFetchQuota(force: forceQuota, immediateWidgetReload: immediateWidgetReload)
+        maybeFetchQuota(
+            force: forceQuota,
+            immediateWidgetReload: immediateWidgetReload,
+            ignoreBackoff: ignoreBackoff
+        )
         maybeFetchProviderStatuses(force: forceQuota)
         maybeRefreshExchangeRates(force: false)
-        fetchWorkingAgents(forceFullScan: forceGraph)
-        refreshInstalledAgentsIfNeeded(force: forceInstalledAgents)
+        let constrainedAuto = isAutoRefreshConstrained
+        if forceGraph || !constrainedAuto {
+            fetchWorkingAgents(forceFullScan: forceGraph)
+        }
+        if forceInstalledAgents || !constrainedAuto {
+            refreshInstalledAgentsIfNeeded(force: forceInstalledAgents)
+        }
     }
 
     func refreshInstalledAgentsIfNeeded(force: Bool = false) {
@@ -1846,7 +2012,8 @@ final class Store: ObservableObject {
     @discardableResult
     func saveAndTestAPIKey(
         _ rawKey: String,
-        forProvider providerKey: String = "z.ai"
+        forProvider providerKey: String = "z.ai",
+        customEndpoint: CustomProviderEndpointConfig? = nil
     ) async -> Bool {
         let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
@@ -1872,7 +2039,12 @@ final class Store: ObservableObject {
                 continuation.resume(returning: (saved, state))
             }
         }
-        let handled = handleSaveAPIKeyResult(saved: saved, state: state, context: context)
+        let handled = handleSaveAPIKeyResult(
+            saved: saved,
+            state: state,
+            context: context,
+            customEndpoint: customEndpoint
+        )
         if handled,
            providerKeyDraft(forProvider: targetKey).trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
         {
@@ -1884,7 +2056,8 @@ final class Store: ObservableObject {
     private func handleSaveAPIKeyResult(
         saved: Bool,
         state: APIKeyState,
-        context: APIKeyTestContext
+        context: APIKeyTestContext,
+        customEndpoint: CustomProviderEndpointConfig? = nil
     ) -> Bool {
         guard context.revision == apiKeyStateRevision else { return false }
         guard saved else {
@@ -1907,7 +2080,7 @@ final class Store: ObservableObject {
             applyAPIKeyState(state)
         }
         quotaNoticeGeneration &+= 1
-        runProviderConnectionProbe(context: context, fromSave: true)
+        runProviderConnectionProbe(context: context, fromSave: true, customEndpoint: customEndpoint)
         return true
     }
 
@@ -2017,7 +2190,10 @@ final class Store: ObservableObject {
         quotaNoticeGeneration &+= 1
         let generation = quotaFetchGeneration
         isQuotaRefreshing = true
-        service.fetchQuota(profiles: accountProfiles) { [weak self] result, fetchedKeyState in
+        service.fetchQuota(
+            profiles: accountProfiles,
+            customProviders: quotaSettings.customProviders
+        ) { [weak self] result, fetchedKeyState in
             DispatchQueue.main.async {
                 guard let self,
                       revision == self.apiKeyStateRevision,
@@ -2159,6 +2335,11 @@ final class Store: ObservableObject {
         if let profileError = error as? AccountProfileQuotaError {
             return profileError.localizedDescription(chinese: chinese)
         }
+        if let directError = error as? DirectAPIBalanceError {
+            if case .rateLimited = directError {
+                return L("Quota request rate limited", chinese: chinese)
+            }
+        }
         if let tokError = error as? TokscaleError {
             switch tokError {
             case .binaryNotFound:
@@ -2179,7 +2360,7 @@ final class Store: ObservableObject {
                 )
             }
         }
-        return L("Quota check failed", chinese: chinese)
+        return Self.fallbackQuotaErrorMessage(from: error, chinese: chinese)
     }
 
     func dismissQuotaWarning() {
@@ -2372,9 +2553,9 @@ final class Store: ObservableObject {
     }
 
     func moveStatusBarProvider(_ canonicalKey: String, offset: Int) {
-        var next = quotaSettings
-        next.moveStatusBarProvider(canonicalKey, offset: offset, detected: quotas, context: quotaDefaultContext)
-        applyQuotaSettings(next)
+        performProviderOrderMutation(undoMessage: L("Provider order updated")) { next in
+            next.moveStatusBarProvider(canonicalKey, offset: offset, detected: quotas, context: quotaDefaultContext)
+        }
     }
 
     func toggleTodayCardProvider(_ canonicalKey: String) {
@@ -2470,6 +2651,16 @@ final class Store: ObservableObject {
             sanitized = nil
         }
 
+        if let sanitized, sanitized == quotaSettings.cycleProviderHotkey {
+            onGlobalHotkeyCaptureChange?(false)
+            globalHotkeyState = .conflict(
+                rejected: sanitized,
+                retained: quotaSettings.globalHotkey,
+                status: GlobalHotkeyManager.conflictStatus
+            )
+            return false
+        }
+
         if let onGlobalHotkeyCommit {
             guard onGlobalHotkeyCommit(sanitized) else {
                 return false
@@ -2535,6 +2726,8 @@ final class Store: ObservableObject {
                 || previous.dailySpendCapUSD != sanitized.dailySpendCapUSD
                 || previous.monthlySpendCapUSD != sanitized.monthlySpendCapUSD
                 || previous.preferredCurrency != sanitized.preferredCurrency
+                || previous.highContrastStatusColors != sanitized.highContrastStatusColors
+                || previous.statusColorOverrides != sanitized.statusColorOverrides
                 || languageChanged
             if widgetDisplayChanged {
                 syncWidgetSnapshot(immediateReload: true, context: context)
@@ -3299,7 +3492,11 @@ final class Store: ObservableObject {
         syncKeepAwake()
     }
 
-    func maybeFetchQuota(force: Bool, immediateWidgetReload: Bool = false) {
+    func maybeFetchQuota(
+        force: Bool,
+        immediateWidgetReload: Bool = false,
+        ignoreBackoff: Bool = false
+    ) {
         if isQuotaRefreshing || isTestingAPIKey { return }
         if !force, let lastQuotaFetch, now().timeIntervalSince(lastQuotaFetch) < quotaTTL { return }
         quotaFetchGeneration &+= 1
@@ -3307,7 +3504,11 @@ final class Store: ObservableObject {
         let noticeGeneration = quotaNoticeGeneration
         isQuotaRefreshing = true
         let keyRevision = apiKeyStateRevision
-        service.fetchQuota(profiles: accountProfiles) { [weak self] result, keyState in
+        service.fetchQuota(
+            profiles: accountProfiles,
+            customProviders: quotaSettings.customProviders,
+            ignoreBackoff: ignoreBackoff
+        ) { [weak self] result, keyState in
             DispatchQueue.main.async {
                 guard let self, self.quotaFetchGeneration == generation else { return }
                 self.isQuotaRefreshing = false
@@ -3518,6 +3719,11 @@ final class Store: ObservableObject {
             _ = onGlobalHotkeyCommit(quotaSettings.globalHotkey)
         } else {
             onGlobalHotkeyChange?(quotaSettings.globalHotkey)
+        }
+        if let onCycleProviderHotkeyCommit {
+            _ = onCycleProviderHotkeyCommit(quotaSettings.cycleProviderHotkey)
+        } else {
+            onCycleProviderHotkeyChange?(quotaSettings.cycleProviderHotkey)
         }
         persistSnapshotCache()
         syncWidgetSnapshot()
@@ -3840,18 +4046,6 @@ final class Store: ObservableObject {
     }
 
     private func runInTerminal(_ command: String) {
-        let escaped = command
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        let script = """
-        tell application "Terminal"
-            do script "\(escaped)"
-            activate
-        end tell
-        """
-        let process = Process()
-        process.executableURL = URL(filePath: "/usr/bin/osascript")
-        process.arguments = ["-e", script]
-        try? process.run()
+        executeRunInTerminal(command)
     }
 }

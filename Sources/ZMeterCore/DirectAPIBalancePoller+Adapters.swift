@@ -13,7 +13,7 @@ public extension DirectAPIBalancePoller {
             throw DirectAPIBalanceError.invalidURL
         }
         let response = try await executeHTTPAsync(url: url, apiKey: apiKey, timeout: timeout, runner: runner)
-        try validateSuccessStatus(response.statusCode)
+        try validateSuccessStatus(response.statusCode, retryAfter: response.retryAfter)
         return try parseDeepSeekBalance(data: response.body)
     }
 
@@ -26,7 +26,7 @@ public extension DirectAPIBalancePoller {
             throw DirectAPIBalanceError.invalidURL
         }
         let response = try executeHTTP(url: url, apiKey: apiKey, timeout: timeout, runner: runner)
-        try validateSuccessStatus(response.statusCode)
+        try validateSuccessStatus(response.statusCode, retryAfter: response.retryAfter)
         return try parseDeepSeekBalance(data: response.body)
     }
 
@@ -43,7 +43,7 @@ public extension DirectAPIBalancePoller {
         if infos.isEmpty {
             if decoded.isAvailable == false {
                 metrics = [QuotaMetricItem(
-                    label: "Balance",
+                    label: DirectAPIMetricLabel.balance.rawValue,
                     remainingPercent: 0,
                     remainingLabel: formatCurrency(0, currency: "USD"),
                     resetsAt: nil
@@ -98,6 +98,8 @@ public extension DirectAPIBalancePoller {
             return try parseOpenRouterCredits(data: creditsResponse.body)
         case 401:
             throw DirectAPIBalanceError.authenticationFailed(statusCode: 401)
+        case 429:
+            throw DirectAPIBalanceError.rateLimited(retryAfter: creditsResponse.retryAfter)
         case 400, 403, 404:
             let keyResponse = try await executeHTTPAsync(
                 url: authKeyURL,
@@ -105,7 +107,7 @@ public extension DirectAPIBalancePoller {
                 timeout: timeout,
                 runner: runner
             )
-            try validateSuccessStatus(keyResponse.statusCode)
+            try validateSuccessStatus(keyResponse.statusCode, retryAfter: keyResponse.retryAfter)
             return try parseOpenRouterAuthKey(data: keyResponse.body)
         default:
             throw DirectAPIBalanceError.httpStatus(creditsResponse.statusCode)
@@ -127,9 +129,11 @@ public extension DirectAPIBalancePoller {
             return try parseOpenRouterCredits(data: creditsResponse.body)
         case 401:
             throw DirectAPIBalanceError.authenticationFailed(statusCode: 401)
+        case 429:
+            throw DirectAPIBalanceError.rateLimited(retryAfter: creditsResponse.retryAfter)
         case 400, 403, 404:
             let keyResponse = try executeHTTP(url: authKeyURL, apiKey: apiKey, timeout: timeout, runner: runner)
-            try validateSuccessStatus(keyResponse.statusCode)
+            try validateSuccessStatus(keyResponse.statusCode, retryAfter: keyResponse.retryAfter)
             return try parseOpenRouterAuthKey(data: keyResponse.body)
         default:
             throw DirectAPIBalanceError.httpStatus(creditsResponse.statusCode)
@@ -153,7 +157,7 @@ public extension DirectAPIBalancePoller {
             ? SafeNumerics.clampedPercent((remaining / totalCredits) * 100.0)
             : nil
         let metric = QuotaMetricItem(
-            label: "Balance",
+            label: DirectAPIMetricLabel.balance.rawValue,
             remainingPercent: remainingPercent,
             remainingLabel: formatCurrency(remaining, currency: "USD"),
             resetsAt: nil
@@ -199,7 +203,7 @@ private extension DirectAPIBalancePoller {
         let code = info.normalizedCurrency
         let total = info.resolvedTotal
         var metrics = [QuotaMetricItem(
-            label: "Balance",
+            label: DirectAPIMetricLabel.balance.rawValue,
             remainingPercent: nil,
             remainingLabel: formatCurrency(total, currency: code),
             resetsAt: nil
@@ -208,20 +212,20 @@ private extension DirectAPIBalancePoller {
         let granted = info.grantedBalance?.value ?? 0
         if paid > 0, granted > 0 {
             metrics.append(QuotaMetricItem(
-                label: "Paid",
+                label: DirectAPIMetricLabel.paid.rawValue,
                 remainingPercent: nil,
                 remainingLabel: formatCurrency(paid, currency: code),
                 resetsAt: nil
             ))
             metrics.append(QuotaMetricItem(
-                label: "Granted",
+                label: DirectAPIMetricLabel.granted.rawValue,
                 remainingPercent: nil,
                 remainingLabel: formatCurrency(granted, currency: code),
                 resetsAt: nil
             ))
         } else if granted > 0, paid <= 0 {
             metrics.append(QuotaMetricItem(
-                label: "Granted",
+                label: DirectAPIMetricLabel.granted.rawValue,
                 remainingPercent: nil,
                 remainingLabel: formatCurrency(granted, currency: code),
                 resetsAt: nil
@@ -241,7 +245,7 @@ private extension DirectAPIBalancePoller {
                 nil
             }
             return QuotaMetricItem(
-                label: "Balance",
+                label: DirectAPIMetricLabel.balance.rawValue,
                 remainingPercent: pct,
                 remainingLabel: formatCurrency(remaining, currency: "USD"),
                 resetsAt: nil
@@ -253,7 +257,7 @@ private extension DirectAPIBalancePoller {
             let remaining = max(0, limit - usage)
             let pct = SafeNumerics.clampedPercent((remaining / limit) * 100.0)
             return QuotaMetricItem(
-                label: "Balance",
+                label: DirectAPIMetricLabel.balance.rawValue,
                 remainingPercent: pct,
                 remainingLabel: formatCurrency(remaining, currency: "USD"),
                 resetsAt: nil
@@ -261,7 +265,7 @@ private extension DirectAPIBalancePoller {
         }
         if let usage = payload.usage?.value, usage.isFinite {
             return QuotaMetricItem(
-                label: "Used",
+                label: DirectAPIMetricLabel.used.rawValue,
                 remainingPercent: nil,
                 remainingLabel: formatCurrency(max(0, usage), currency: "USD"),
                 resetsAt: nil
