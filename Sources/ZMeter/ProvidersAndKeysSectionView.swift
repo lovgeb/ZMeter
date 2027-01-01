@@ -25,12 +25,19 @@ struct ProvidersAndKeysSectionView: View {
             HStack(spacing: 6) {
                 if store.quotaSettings.providerStatusChecksEnabled {
                     ProviderStatusCheckNowButton(
-                        isDisabled: store.polledProviderStatusKeys.isEmpty
-                    ) {
-                        store.maybeFetchProviderStatuses(force: true)
-                    }
+                        isDisabled: store.polledProviderStatusKeys.isEmpty,
+                        isChecking: store.providerStatusInflight
+                    ) { store.maybeFetchProviderStatuses(force: true) }
                 }
                 addProviderButton
+            }
+        } headerDetail: {
+            if store.quotaSettings.providerStatusChecksEnabled {
+                ProviderStatusHeaderFeedbackView(
+                    lastChecked: store.lastProviderStatusFetch,
+                    failedCount: store.providerStatusLastFailedKeys.count,
+                    now: store.now()
+                )
             }
         } content: {
             if isAddDropdownOpen {
@@ -73,14 +80,10 @@ struct ProvidersAndKeysSectionView: View {
             }
             .foregroundStyle(isAddDropdownOpen ? Color.secondary : Color.primary)
         }
-        .buttonStyle(
-            HoverPillButtonStyle(
-                horizontalPadding: 7,
-                verticalPadding: 2.5,
-                cornerRadius: 999,
-                baseOpacity: isAddDropdownOpen ? 0.08 : 0.10
-            )
-        )
+        .buttonStyle(HoverPillButtonStyle(
+            horizontalPadding: 7, verticalPadding: 2.5, cornerRadius: 999,
+            baseOpacity: isAddDropdownOpen ? 0.08 : 0.10
+        ))
         .help(L("Search and add providers or custom agents"))
     }
 
@@ -123,6 +126,7 @@ struct ProvidersAndKeysSectionView: View {
         let isExpanded = store.settingsExpandedProviderKey == item.key
         let hasDraft = store.hasUnsavedProviderKeyDraft(forProvider: item.key)
             || store.hasUnsavedSessionOrOAuthDraft(forProvider: item.key)
+            || store.hasUnsavedProviderEnvVarDraft(forProvider: item.key)
             || (item.isCustom && store.hasUnsavedCustomEndpointDraft(forProvider: item.key))
         let showCollapsedDraftDot = !isExpanded && hasDraft
         let source = store.keySource(forProvider: item.key)
@@ -172,7 +176,7 @@ struct ProvidersAndKeysSectionView: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
             if ProviderStatusEndpoint.supportsStatusPolling(for: item.key) {
-                ProviderHealthDotView(
+                ProviderRowStatusIndicatorView(
                     providerName: item.displayName,
                     status: store.providerStatus(forProvider: item.key),
                     checksEnabled: store.quotaSettings.providerStatusChecksEnabled,
@@ -196,13 +200,22 @@ struct ProvidersAndKeysSectionView: View {
                     .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
             }
             Spacer(minLength: 4)
-            KeySourceBadgeView(source: source)
+            ProviderCapabilityBadgeView(
+                capability: store.runtimeCapability(forProvider: item.key),
+                source: source
+            )
             Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                 .font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(.secondary)
         }
         .animation(ZMotion.micro(reduceMotion: reduceMotion), value: showCollapsedDraftDot)
         .contentShape(Rectangle())
+    }
+}
+
+extension ProvidersAndKeysSectionView {
+    func submitProviderKeyFromCapabilityControls(for item: ProviderListItem) {
+        submitProviderKey(for: item)
     }
 }
 
@@ -234,11 +247,9 @@ private extension ProvidersAndKeysSectionView {
             }
             if let statusURL = store.statusPageURL(forProvider: key) {
                 HStack(spacing: 6) {
-                    ProviderStatusLinkButton(
-                        providerName: item.displayName,
-                        url: statusURL,
-                        action: { store.openProviderStatusPage(forProvider: key) }
-                    )
+                    ProviderStatusLinkButton(providerName: item.displayName, url: statusURL) {
+                        store.openProviderStatusPage(forProvider: key)
+                    }
                     Spacer(minLength: 0)
                 }
             }
@@ -258,13 +269,28 @@ private extension ProvidersAndKeysSectionView {
         let trimmedDraft = inputValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasKeychain = store.hasKeychainKey(forProvider: key)
         let keychainDisabled = store.isKeychainAccessDisabled
-        let canSave = !trimmedDraft.isEmpty && !store.isTestingAPIKey && !keychainDisabled
+        let capability = store.runtimeCapability(forProvider: key)
+        let supportsCustomEnv = capability.supportsCustomEnvVarConfiguration
+        let envVarValid = !supportsCustomEnv || isEnvVarDraftValid(for: key)
+        let hasEnvVarDraft = supportsCustomEnv && store.hasUnsavedProviderEnvVarDraft(forProvider: key)
+        let canSave = ((!trimmedDraft.isEmpty && !keychainDisabled) || hasEnvVarDraft)
+            && envVarValid && !store.isTestingAPIKey
         let placeholder = hasKeychain ? L("Saved in Keychain — enter to replace") : item.inputPlaceholder
 
         return AnyView(VStack(alignment: .leading, spacing: 6) {
+            if supportsCustomEnv {
+                providerEnvVarField(for: key, isDisabled: store.isTestingAPIKey) {
+                    guard canSave else { return }
+                    submitUnmappedProviderKeyOrEnvVar(for: item)
+                }
+            }
             KeychainSecretFieldView(placeholder: placeholder, text: binding, isDisabled: keychainDisabled) {
                 guard canSave else { return }
-                submitProviderKey(for: item)
+                if supportsCustomEnv {
+                    submitUnmappedProviderKeyOrEnvVar(for: item)
+                } else {
+                    submitProviderKey(for: item)
+                }
             }
             providerActionRow(
                 for: item,
@@ -273,53 +299,13 @@ private extension ProvidersAndKeysSectionView {
                 hasKeychain: hasKeychain,
                 onRemove: onRemove
             )
+            if supportsCustomEnv {
+                referenceOnlyGuidance(for: item, hasKeychain: hasKeychain)
+            }
             if keychainDisabled {
                 keychainDisabledNotice()
             }
         })
-    }
-
-    private func providerActionRow(
-        for item: ProviderListItem,
-        inputValue: String,
-        trimmedDraft: String,
-        hasKeychain: Bool,
-        onRemove: (() -> Void)?
-    ) -> some View {
-        let key = item.key
-        let hasDraft = !inputValue.isEmpty
-        let hasNonEmptyDraft = !trimmedDraft.isEmpty
-        let supportsProbe = ProviderConnectionProbe.supportsConnectionProbe(for: key)
-        let source = store.keySource(forProvider: key)
-        let keychainDisabled = store.isKeychainAccessDisabled
-        let hasAPIKeyCredential = hasKeychain || source == .environment || source == .localConfig
-        let canTest = supportsProbe && (hasNonEmptyDraft || hasAPIKeyCredential) && !store.isTestingAPIKey
-
-        return KeychainActionRowView(
-            saveTitle: supportsProbe ? L("Save & Test") : L("Save"),
-            isTesting: store.isTestingKeyTarget("provider:\(key)"),
-            canSave: hasNonEmptyDraft && !store.isTestingAPIKey && !keychainDisabled,
-            hasDraft: hasDraft,
-            canDiscard: hasDraft && !store.isTestingAPIKey,
-            hasSavedKey: hasKeychain,
-            canRemoveSavedKey: hasKeychain && !store.isTestingAPIKey && !keychainDisabled,
-            onSave: { submitProviderKey(for: item) },
-            onDiscard: { store.clearProviderKeyDraft(forProvider: key) },
-            onRemoveSavedKey: { store.clearSavedAPIKey(forProvider: key) },
-            testTitle: hasNonEmptyDraft ? L("Test draft") : L("Test"),
-            canTest: canTest,
-            isTestingConnection: store.isTestingKeyTarget("provider-test:\(key)"),
-            onTest: supportsProbe
-                ? {
-                    store.testProviderConnection(
-                        forProvider: key,
-                        authMode: .apiKey,
-                        overrideAPIKey: hasNonEmptyDraft ? trimmedDraft : nil
-                    )
-                }
-                : nil,
-            onRemove: onRemove
-        )
     }
 
     func toggleAddDropdown() {
@@ -360,6 +346,7 @@ private extension ProvidersAndKeysSectionView {
 
     func removeProvider(_ item: ProviderListItem) {
         store.clearProviderKeyDraft(forProvider: item.key)
+        store.clearProviderEnvVarDraft(forProvider: item.key)
         if item.isCustom {
             store.clearCustomEndpointDraft(forProvider: item.key)
         }

@@ -47,6 +47,7 @@ final class UsageStore: ObservableObject {
     @Published var customPricingFileNotice: Store.CustomPricingFileNotice?
     @Published var exchangeRates: ExchangeRateTable
     @Published var isRefreshingExchangeRates = false
+    @Published var exchangeRateRefreshError: ExchangeRateRefreshFailure?
     @Published var exportNotice: Store.ExportNotice?
     @Published var isExporting = false
 
@@ -85,7 +86,12 @@ final class QuotaStore: ObservableObject {
     }
 
     @Published var providerStatusFailureCounts: [String: Int] = [:]
+    @Published var providerStatusInflight = false
+    @Published var lastProviderStatusFetch: Date?
+    @Published var providerStatusLastFailedKeys: Set<String> = []
     @Published var dismissedProviderIncidents: [String: DismissedProviderIncident]
+    @Published var dismissedSpendBudgetAlerts: Set<String>
+    @Published var spendBudgetNotificationsEnabled: Bool
     @Published var quotaHistory: QuotaHistorySnapshot {
         didSet { onQuotaHistoryDidSet?() }
     }
@@ -109,10 +115,14 @@ final class QuotaStore: ObservableObject {
     init(
         quotaSettings: QuotaDisplaySettings,
         dismissedProviderIncidents: [String: DismissedProviderIncident] = [:],
+        dismissedSpendBudgetAlerts: Set<String> = [],
+        spendBudgetNotificationsEnabled: Bool = true,
         quotaHistory: QuotaHistorySnapshot
     ) {
         self.quotaSettings = quotaSettings
         self.dismissedProviderIncidents = dismissedProviderIncidents
+        self.dismissedSpendBudgetAlerts = dismissedSpendBudgetAlerts
+        self.spendBudgetNotificationsEnabled = spendBudgetNotificationsEnabled
         self.quotaHistory = quotaHistory
     }
 }
@@ -231,6 +241,7 @@ final class SettingsStore: ObservableObject {
 
     @Published var settingsExtensionSecretDrafts: [String: String] = [:]
     @Published var settingsCustomEndpointDrafts: [String: CustomProviderEndpointDraft] = [:]
+    @Published var settingsProviderEnvVarDrafts: [String: String] = [:]
     @Published var settingsExpandedProviderKey: String?
     @Published var localAPIServerStatus: LocalAPIServerStatus = .stopped
 

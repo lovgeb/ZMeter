@@ -5,13 +5,24 @@ import ZMeterShared
 /// Pure localized formatters for the prompt-cache efficiency strip, hover tooltip,
 /// and subscription API value savings sub-line.
 enum CacheEfficiencyFormatter {
+    static func normalizedScopeLabel(_ scopeLabel: String?) -> String? {
+        guard let trimmed = scopeLabel?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+
     static func hitRateLabel(
         _ summary: PromptCacheSummary,
+        scopeLabel: String? = nil,
         chinese: Bool = prefersChinese
     ) -> String? {
         guard summary.shouldDisplay, let hitRate = summary.hitRate else { return nil }
         let percent = SharedPercentFormatter.roundedPercent(hitRate * 100.0)
-        return "\(percent) \(L("cache hit", chinese: chinese))"
+        let base = "\(percent) \(L("cache hit", chinese: chinese))"
+        if let scope = normalizedScopeLabel(scopeLabel) {
+            return "\(scope) · \(base)"
+        }
+        return base
     }
 
     static func savingsLabel(
@@ -81,11 +92,12 @@ enum CacheEfficiencyFormatter {
 
     static func tooltip(
         _ summary: PromptCacheSummary,
+        scopeLabel: String? = nil,
         currencyContext: CurrencyDisplayContext = .usdFallback,
         chinese: Bool = prefersChinese
     ) -> String {
         var lines: [String] = []
-        if let hitLabel = hitRateLabel(summary, chinese: chinese) {
+        if let hitLabel = hitRateLabel(summary, scopeLabel: scopeLabel, chinese: chinese) {
             if let savings = savingsLabel(
                 summary,
                 currencyContext: currencyContext,
@@ -109,51 +121,86 @@ enum CacheEfficiencyFormatter {
     }
 }
 
-/// Compact single-row recessed strip inside `UsageFlowCardView` showing
-/// input cache hit rate and estimated prompt-cache USD savings.
+/// Compact recessed strip inside `UsageFlowCardView` showing input cache hit rate,
+/// estimated prompt-cache USD savings, optional agent scope, and inline partial-coverage note.
 struct CacheEfficiencyStripView: View {
     let summary: PromptCacheSummary
+    var scopeLabel: String?
     var currencyContext: CurrencyDisplayContext = .usdFallback
+    var chinese: Bool = prefersChinese
 
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        if let hitLabel = CacheEfficiencyFormatter.hitRateLabel(summary, chinese: prefersChinese) {
+        if let hitLabel = CacheEfficiencyFormatter.hitRateLabel(summary, chinese: chinese) {
+            let normalizedScope = CacheEfficiencyFormatter.normalizedScopeLabel(scopeLabel)
             let savingsText = CacheEfficiencyFormatter.savingsLabel(
                 summary,
                 currencyContext: currencyContext,
-                chinese: prefersChinese
+                chinese: chinese
             )
-            let trailingFallback = CacheEfficiencyFormatter.tokenDetailLabel(summary, chinese: prefersChinese)
+            let trailingFallback = CacheEfficiencyFormatter.tokenDetailLabel(summary, chinese: chinese)
+            let partialNote = CacheEfficiencyFormatter.partialCoverageNote(summary, chinese: chinese)
             let tooltipText = CacheEfficiencyFormatter.tooltip(
                 summary,
+                scopeLabel: normalizedScope,
                 currencyContext: currencyContext,
-                chinese: prefersChinese
+                chinese: chinese
             )
 
             MetricWell(horizontalPadding: 9, verticalPadding: 5, cornerRadius: 8) {
-                HStack(alignment: .center, spacing: 6) {
-                    Circle()
-                        .fill(ModelColor.cacheRead)
-                        .frame(width: 6, height: 6)
-                    Text(hitLabel)
-                        .font(ZType.captionSemibold.monospacedDigit())
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                    Spacer(minLength: 6)
-                    if let savingsText {
-                        Text(savingsText)
-                            .font(ZType.captionSemibold.monospacedDigit())
-                            .foregroundStyle(ZColor.positive(for: colorScheme))
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .center, spacing: 6) {
+                        Circle()
+                            .fill(ModelColor.cacheRead)
+                            .frame(width: 6, height: 6)
+                        if let normalizedScope {
+                            HStack(alignment: .center, spacing: 4) {
+                                Text(normalizedScope)
+                                    .font(ZType.captionSemibold)
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Text("·")
+                                    .font(ZType.captionSemibold)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize()
+                                Text(hitLabel)
+                                    .font(ZType.captionSemibold.monospacedDigit())
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                        } else {
+                            Text(hitLabel)
+                                .font(ZType.captionSemibold.monospacedDigit())
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        Spacer(minLength: 6)
+                        if let savingsText {
+                            Text(savingsText)
+                                .font(ZType.captionSemibold.monospacedDigit())
+                                .foregroundStyle(ZColor.positive(for: colorScheme))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.82)
+                        } else {
+                            Text(trailingFallback)
+                                .font(ZType.micro.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.82)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if let partialNote {
+                        Text(partialNote)
+                            .font(ZType.micro)
+                            .foregroundStyle(Color.secondary.opacity(0.85))
                             .lineLimit(1)
-                            .minimumScaleFactor(0.82)
-                    } else {
-                        Text(trailingFallback)
-                            .font(ZType.micro.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.82)
+                            .minimumScaleFactor(0.85)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

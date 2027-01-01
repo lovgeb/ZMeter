@@ -98,6 +98,7 @@ public struct PortablePreferencesImportPreview: Equatable, Sendable {
             current.refreshInterval != incoming.refreshInterval,
             current.addedProviderKeys != incoming.addedProviderKeys,
             current.customProviders != incoming.customProviders,
+            current.customProviderEnvVars != incoming.customProviderEnvVars,
             current.dailySpendCapUSD != incoming.dailySpendCapUSD,
             current.monthlySpendCapUSD != incoming.monthlySpendCapUSD,
             current.agentMonthlySpendCapsUSD != incoming.agentMonthlySpendCapsUSD,

@@ -10,6 +10,13 @@ extension QuotaDisplaySettings {
         if sanitizedLocalRuntimes != .default {
             try container.encode(sanitizedLocalRuntimes, forKey: .localRuntimeSettings)
         }
+        let sanitizedCustomEnvVars = Self.sanitizeCustomProviderEnvVars(
+            customProviderEnvVars,
+            customProviders: customProviders
+        )
+        if !sanitizedCustomEnvVars.isEmpty {
+            try container.encode(sanitizedCustomEnvVars, forKey: .customProviderEnvVars)
+        }
     }
 }
 

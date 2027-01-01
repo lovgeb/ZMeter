@@ -93,15 +93,7 @@ public enum SpendBudgetSanitizer {
     }
 
     public static func parseCapUSD(_ raw: String) -> Double? {
-        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        if trimmed.hasPrefix("$") {
-            trimmed.removeFirst()
-            trimmed = trimmed.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        guard !trimmed.isEmpty, !trimmed.hasPrefix("-"), !trimmed.hasPrefix("+"),
-              let parsed = SubscriptionFmt.parseAmount(trimmed), parsed > 0 else { return nil }
-        return sanitizeCapUSD(parsed)
+        parseCap(raw, currencyContext: .usdFallback)
     }
 }
 

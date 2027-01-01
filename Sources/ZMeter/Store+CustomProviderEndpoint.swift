@@ -71,10 +71,17 @@ extension Store {
     func saveCustomProviderConfiguration(
         forProvider rawProviderKey: String,
         rawAPIKey: String,
-        draft: CustomProviderEndpointDraft
+        draft: CustomProviderEndpointDraft,
+        rawEnvVar: String? = nil
     ) async -> Bool {
         let key = ProviderCatalog.normalizeProviderKey(rawProviderKey)
         guard !key.isEmpty else { return false }
+
+        if let rawEnvVar {
+            guard case .success = persistProviderEnvVar(rawEnvVar, forProvider: key) else {
+                return false
+            }
+        }
 
         let trimmedKey = rawAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let endpointConfig = draft.toEndpointConfig()
@@ -115,9 +122,28 @@ extension Store {
         }
 
         quotas.removeAll { ProviderCatalog.normalizeProviderKey($0.canonicalKey) == key }
-        providerStatusNotices[key] = QuotaStatusNotice(kind: .success, message: L("Endpoint settings saved"))
+        providerStatusNotices[key] = customProviderSaveNoticeWithoutEndpoint(forProvider: key)
         onUpdate?()
         return true
+    }
+
+    private func customProviderSaveNoticeWithoutEndpoint(forProvider key: String) -> QuotaStatusNotice {
+        let hasSavedKey = hasKeychainKey(forProvider: key)
+        if let envVar = quotaSettings.customEnvironmentVariable(forProvider: key) {
+            return QuotaStatusNotice(
+                kind: .success,
+                message: hasSavedKey
+                    ? String(format: L("Saved in Keychain and wired to %@."), envVar)
+                    : String(format: L("Runtime env var set to %@."), envVar)
+            )
+        }
+        if hasSavedKey {
+            return QuotaStatusNotice(
+                kind: .info,
+                message: L("Saved in Keychain (not wired to runtime. Add an env var to inject into tokscale).")
+            )
+        }
+        return QuotaStatusNotice(kind: .success, message: L("Endpoint settings saved"))
     }
 
     func draftStatusNotice(

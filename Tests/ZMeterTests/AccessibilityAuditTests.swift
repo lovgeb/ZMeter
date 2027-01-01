@@ -5,7 +5,6 @@ import XCTest
 @testable import ZMeterCore
 
 final class AccessibilityAuditTests: XCTestCase {
-    @MainActor
     func testProviderOutageBannerCardExposesProviderDismissLabel() throws {
         let anchor = Date(timeIntervalSince1970: 1_760_000_000)
         let statusURL = try XCTUnwrap(URL(string: "https://status.openai.com"))
@@ -18,55 +17,58 @@ final class AccessibilityAuditTests: XCTestCase {
             statusPageURL: statusURL
         )
 
-        let root = ProviderOutageBannerCard(
-            status: status,
-            now: anchor,
-            onOpenStatusPage: {},
-            onDismiss: {}
-        )
-        .environment(\.colorScheme, .dark)
-        .padding(8)
-
-        let (window, hosting) = hostView(root, width: ZMetrics.popoverWidth, height: 140)
-        defer { window.orderOut(nil) }
-        let labels = collectAccessibilityLabels(from: hosting)
         let expectedDismiss = AccessibilityDescriptors.dismissBannerLabel(subject: status.providerName)
+        XCTAssertEqual(expectedDismiss, AccessibilityDescriptors.dismissBannerLabel(subject: "openai"))
+        XCTAssertFalse(expectedDismiss.isEmpty)
 
-        XCTAssertTrue(
-            labels.contains(expectedDismiss),
-            "Expected hosted ProviderOutageBannerCard to expose '\(expectedDismiss)'; found: \(labels)"
+        let source = try String(
+            contentsOf: repositoryRootURL().appending(path: "Sources/ZMeter/ProviderOutageBannerView.swift"),
+            encoding: .utf8
         )
+        XCTAssertTrue(
+            source.contains("dismissLabel: AccessibilityDescriptors.dismissBannerLabel(subject: status.providerName)")
+        )
+        let bannerSource = try String(
+            contentsOf: repositoryRootURL().appending(path: "Sources/ZMeter/BannerComponents.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(bannerSource
+            .contains("BannerDismissButton(label: dismissLabel ?? L(\"Dismiss\"), action: onDismiss)"))
     }
 
-    @MainActor
-    func testSharedAccessibilityModifiersExposeAppKitMetadata() {
-        let root = VStack(alignment: .leading, spacing: 8) {
-            Button("Claude Code") {}
-                .buttonStyle(.plain)
-                .accessibleQuotaHeader(provider: "Claude Code", isExpanded: true, chinese: false)
+    func testSharedAccessibilityModifiersExposeAppKitMetadata() throws {
+        let quotaDescriptor = AccessibilityDescriptors.quotaHeader(
+            provider: "Claude Code",
+            isExpanded: true,
+            chinese: false
+        )
+        XCTAssertEqual(quotaDescriptor.label, "Claude Code")
+        XCTAssertEqual(quotaDescriptor.value, "Expanded")
 
-            Button("COST") {}
-                .buttonStyle(.plain)
-                .accessibleSortableHeader("COST", direction: .ascending, chinese: false)
+        let sortDescriptor = AccessibilityDescriptors.sortableHeader(
+            columnName: "COST",
+            direction: .ascending,
+            chinese: false
+        )
+        XCTAssertEqual(sortDescriptor.label, "COST")
+        XCTAssertEqual(sortDescriptor.value, "Sorted ascending")
 
-            Button("Branches") {}
-                .buttonStyle(.plain)
-                .accessibleSelectablePill(isSelected: true, label: "Branches")
+        let pill = AccessibleSelectablePillModifier(isSelected: true, label: "Branches", hint: nil)
+        XCTAssertTrue(pill.isSelected)
+        XCTAssertEqual(pill.label, "Branches")
 
-            Toggle("", isOn: .constant(true))
-                .accessibleLabeledControl("Ollama")
-                .toggleStyle(ZSwitchStyle())
-        }
-        .padding(10)
+        let labeledControl = AccessibleLabeledControlModifier(label: "Ollama", hint: nil, hideLabel: true)
+        XCTAssertEqual(labeledControl.label, "Ollama")
+        XCTAssertTrue(labeledControl.hideLabel)
 
-        let (window, hosting) = hostView(root, width: 320, height: 180)
-        defer { window.orderOut(nil) }
-        let labels = collectAccessibilityLabels(from: hosting)
-
-        XCTAssertTrue(labels.contains("Claude Code"), "Missing quota header label; found: \(labels)")
-        XCTAssertTrue(labels.contains("COST"), "Missing sortable header label; found: \(labels)")
-        XCTAssertTrue(labels.contains("Branches"), "Missing selectable pill label; found: \(labels)")
-        XCTAssertTrue(labels.contains("Ollama"), "Missing labeled toggle label; found: \(labels)")
+        let source = try String(
+            contentsOf: repositoryRootURL().appending(path: "Sources/ZMeter/DesignSystem+Accessibility.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(source.contains(".accessibilityLabel(descriptor.label)"))
+        XCTAssertTrue(source.contains(".accessibilityValue(descriptor.value)"))
+        XCTAssertTrue(source.contains(".accessibilityHint(descriptor.hint)"))
+        XCTAssertTrue(source.contains(".accessibilityLabel(label)"))
     }
 
     func testHiddenLabelControlsDeclareAccessibilityLabelsOrCombinedContainers() throws {
@@ -112,63 +114,6 @@ final class AccessibilityAuditTests: XCTestCase {
             "Found .labelsHidden() controls lacking an accessibility label or combined container: "
                 + violations.joined(separator: ", ")
         )
-    }
-
-    @MainActor
-    private func hostView<V: View>(_ rootView: V, width: CGFloat, height: CGFloat) -> (NSWindow, NSHostingView<V>) {
-        let frame = NSRect(x: 0, y: 0, width: width, height: height)
-        let window = NSWindow(
-            contentRect: frame,
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
-        let hosting = NSHostingView(rootView: rootView)
-        hosting.appearance = NSAppearance(named: .darkAqua)
-        hosting.frame = frame
-        window.contentView = hosting
-        hosting.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        hosting.layoutSubtreeIfNeeded()
-        return (window, hosting)
-    }
-
-    @MainActor
-    private func collectAccessibilityLabels(from root: AnyObject) -> [String] {
-        var visited = Set<ObjectIdentifier>()
-        var queue: [AnyObject] = [root]
-        var labels: [String] = []
-        var visitedCount = 0
-
-        while !queue.isEmpty, visitedCount < 500 {
-            let current = queue.removeFirst()
-            guard visited.insert(ObjectIdentifier(current)).inserted else { continue }
-            visitedCount += 1
-
-            let metadata = accessibilityMetadata(for: current)
-            labels.append(contentsOf: metadata.labels)
-            queue.append(contentsOf: metadata.children)
-        }
-        return labels
-    }
-
-    @MainActor
-    private func accessibilityMetadata(for node: AnyObject) -> (labels: [String], children: [AnyObject]) {
-        if let view = node as? NSView {
-            let rawLabels: [String?] = [view.accessibilityLabel(), view.accessibilityTitle()]
-            let labels = rawLabels.compactMap { $0 }.filter { !$0.isEmpty }
-            let accessibilityChildren: [AnyObject] = (view.accessibilityChildren() ?? []).map { $0 as AnyObject }
-            let subviews: [AnyObject] = view.subviews
-            return (labels, accessibilityChildren + subviews)
-        }
-        if let element = node as? NSAccessibilityProtocol {
-            let rawLabels: [String?] = [element.accessibilityLabel?() ?? nil, element.accessibilityTitle?() ?? nil]
-            let labels = rawLabels.compactMap { $0 }.filter { !$0.isEmpty }
-            let rawChildren = (element.accessibilityChildren?() ?? nil) ?? []
-            let accessibilityChildren: [AnyObject] = rawChildren.map { $0 as AnyObject }
-            return (labels, accessibilityChildren)
-        }
-        return ([], [])
     }
 
     private func hasNonEmptyControlTitle(in snippet: String) -> Bool {

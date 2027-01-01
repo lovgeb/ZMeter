@@ -32,9 +32,11 @@ extension AppDelegate {
 
     var usesSeparateStatusItems: Bool {
         let content = store.statusBarState.content
-        return content.layoutMode == .separateItems
-            && store.quotaSettings.statusBarSourceMode == .pinned
-            && !content.mode.items.isEmpty
+        return content.layoutMode.resolve(
+            shownCount: content.mode.items.count,
+            sourceMode: store.quotaSettings.statusBarSourceMode,
+            readoutMode: content.readoutMode
+        ).effectiveMode == .separateItems
     }
 
     /// Reconciles per-provider `NSStatusItem` instances and primary item visibility
@@ -61,9 +63,13 @@ extension AppDelegate {
             }
         }
 
-        for item in items {
+        for (index, item) in items.enumerated() {
             let key = item.quota.accountKey
-            let sliced = content.sliced(for: item, showMonogram: showMonogram)
+            let sliced = content.sliced(
+                for: item,
+                showMonogram: showMonogram,
+                includeGlobalReadout: index == 0
+            )
             if let controller = providerStatusItems[key] {
                 controller.state.update(content: sliced)
             } else {

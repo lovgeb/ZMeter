@@ -46,5 +46,15 @@ let diagnosticsZhMap: [String: String] = [
     // Terminal launch & Automation permission recovery
     "Automation permission denied. Command copied to clipboard.": "自动化权限被拒绝，命令已复制到剪贴板。",
     "Could not open Terminal. Command copied to clipboard.": "无法打开终端，命令已复制到剪贴板。",
-    "Open Automation Settings": "打开自动化设置"
+    "Open Automation Settings": "打开自动化设置",
+
+    // Provider status polling inline feedback
+    "Checking": "检查中",
+    "Checking provider statuses…": "正在检查服务商状态…",
+    "Check failed": "检查失败",
+    "Checked %@": "%@检查",
+    "1 check failed": "1 项检查失败",
+    "%d checks failed": "%d 项检查失败",
+    "Last checked: %@": "上次检查：%@",
+    "%d failed": "%d 项失败"
 ]

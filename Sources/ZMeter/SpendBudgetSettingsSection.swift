@@ -2,7 +2,8 @@ import SwiftUI
 import ZMeterCore
 
 /// `SPEND BUDGET` settings card rendered inside the General settings tab.
-/// Configures global daily and monthly USD spend caps plus per-agent monthly caps.
+/// Configures global daily and monthly spend caps plus per-agent monthly caps
+/// in the active display currency, stored internally as USD.
 struct SpendBudgetSettingsSection: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var quotaStore: QuotaStore
@@ -10,6 +11,8 @@ struct SpendBudgetSettingsSection: View {
     @EnvironmentObject var usageStore: UsageStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var isHighlighted: Bool = false
 
     @State private var dailyCapInput = ""
     @State private var monthlyCapInput = ""
@@ -41,16 +44,18 @@ struct SpendBudgetSettingsSection: View {
     var body: some View {
         let currencyContext = store.currencyDisplayContext
         let isNonUSD = currencyContext.currency != .usd
-        let headerBadge = isNonUSD ? "USD · ≈ \(currencyContext.currency.isoCode)" : "USD"
+        let headerBadge = isNonUSD
+            ? "\(currencyContext.currency.isoCode) · \(L("Stored in USD"))"
+            : "USD"
         let footerCaption: String = if isNonUSD {
             prefersChinese
-                ? "以美元存储，按每日汇率换算为 \(currencyContext.currency.isoCode) 显示。"
-                : "Stored in USD. Displayed in \(currencyContext.currency.isoCode) using daily FX rates."
+                ? "按 \(currencyContext.currency.isoCode) 输入，使用每日汇率换算为美元存储。"
+                : "Entered in \(currencyContext.currency.isoCode). Converted to USD using daily FX rates."
         } else {
             L("Evaluated in USD against local API cost estimates.")
         }
 
-        SettingsGroupCard(L("SPEND BUDGET")) {
+        SettingsGroupCard(L("SPEND BUDGET"), isHighlighted: isHighlighted) {
             Text(headerBadge)
                 .font(ZType.microMedium.monospacedDigit())
                 .foregroundStyle(.secondary)
@@ -78,6 +83,8 @@ struct SpendBudgetSettingsSection: View {
             )
             CardHairline()
             perAgentCapsSection()
+            CardHairline()
+            budgetNotificationsRow()
 
             if let validationError {
                 Text(validationError)
@@ -98,6 +105,13 @@ struct SpendBudgetSettingsSection: View {
         .onChange(of: store.quotaSettings.monthlySpendCapUSD) { _ in
             syncInputsFromSettings()
         }
+        .onChange(of: store.activeDisplayCurrency) { _ in
+            validationError = nil
+            syncInputsFromSettings()
+        }
+        .onChange(of: store.exchangeRates) { _ in
+            syncInputsFromSettings()
+        }
     }
 }
 
@@ -111,9 +125,12 @@ private extension SpendBudgetSettingsSection {
     ) -> some View {
         let currencyContext = store.currencyDisplayContext
         let equivalentText: String? = if currencyContext.currency != .usd,
-                                         let parsed = SpendBudgetSanitizer.parseCapUSD(text.wrappedValue)
+                                         let parsedUSD = SpendBudgetSanitizer.parseCap(
+                                             text.wrappedValue,
+                                             currencyContext: currencyContext
+                                         )
         {
-            "≈ \(SpendBudgetFormatter.cap(parsed, currencyContext: currencyContext))"
+            "≈ \(SpendBudgetFormatter.capUSD(parsedUSD)) USD"
         } else {
             nil
         }
@@ -131,7 +148,8 @@ private extension SpendBudgetSettingsSection {
             }
             Spacer(minLength: 6)
             HStack(spacing: 6) {
-                SettingsMonospacedTextField(
+                currencyCapTextField(
+                    symbol: currencyContext.currency.displaySymbol,
                     placeholder: L("No limit"),
                     text: text,
                     accessibilityLabel: title,
@@ -158,7 +176,9 @@ private extension SpendBudgetSettingsSection {
     }
 
     private func perAgentCapsSection() -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let currencyContext = store.currencyDisplayContext
+        let placeholder = Self.agentCapPlaceholder(currencyContext: currencyContext)
+        return VStack(alignment: .leading, spacing: 6) {
             Text(L("Per-agent monthly caps"))
                 .font(ZType.rowTitle)
                 .foregroundStyle(.primary)
@@ -183,8 +203,9 @@ private extension SpendBudgetSettingsSection {
                 .frame(maxWidth: 130, alignment: .leading)
 
                 Spacer(minLength: 4)
-                SettingsMonospacedTextField(
-                    placeholder: "$50",
+                currencyCapTextField(
+                    symbol: currencyContext.currency.displaySymbol,
+                    placeholder: placeholder,
                     text: $agentCapInput,
                     accessibilityLabel: AccessibilityDescriptors.agentCapFieldLabel(
                         for: AgentStyle.displayName(for: selectedAgentKey)
@@ -194,14 +215,13 @@ private extension SpendBudgetSettingsSection {
                 applyPillButton(action: applyAgentCap)
             }
 
-            if store.currencyDisplayContext.currency != .usd,
-               let parsedAgentCap = SpendBudgetSanitizer.parseCapUSD(agentCapInput)
+            if currencyContext.currency != .usd,
+               let parsedAgentCapUSD = SpendBudgetSanitizer.parseCap(
+                   agentCapInput,
+                   currencyContext: currencyContext
+               )
             {
-                let localCap = SpendBudgetFormatter.cap(
-                    parsedAgentCap,
-                    currencyContext: store.currencyDisplayContext
-                )
-                Text("≈ \(localCap)/mo")
+                Text("≈ \(SpendBudgetFormatter.capUSD(parsedAgentCapUSD)) USD/mo")
                     .font(ZType.micro.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -209,13 +229,71 @@ private extension SpendBudgetSettingsSection {
         }
     }
 
+    private func budgetNotificationsRow() -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(L("Budget notifications"))
+                .font(ZType.rowTitle)
+                .foregroundStyle(.primary)
+            Spacer(minLength: 6)
+            Toggle(
+                "",
+                isOn: Binding(
+                    get: { store.spendBudgetNotificationsEnabled },
+                    set: { store.setSpendBudgetNotificationsEnabled($0) }
+                )
+            )
+            .labelsHidden()
+            .toggleStyle(ZSwitchStyle())
+            .fixedSize()
+        }
+        .hoverRowHighlight()
+        .accessibilityElement(children: .combine)
+    }
+
+    private func currencyCapTextField(
+        symbol: String,
+        placeholder: String,
+        text: Binding<String>,
+        accessibilityLabel: String? = nil,
+        onSubmit: @escaping () -> Void
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        return HStack(spacing: 3) {
+            Text(symbol)
+                .font(ZType.micro.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            TextField(placeholder, text: text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11.5, weight: .regular, design: .monospaced).monospacedDigit())
+                .multilineTextAlignment(.trailing)
+                .accessibilityLabel(accessibilityLabel ?? placeholder)
+                .onSubmit(onSubmit)
+        }
+        .frame(width: 82)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4)
+        .background(
+            colorScheme == .dark
+                ? Color.black.opacity(0.32)
+                : Color.primary.opacity(0.05),
+            in: shape
+        )
+        .overlay {
+            shape.strokeBorder(
+                Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10),
+                lineWidth: 0.5
+            )
+        }
+    }
+
     private func agentCapRow(agentKey: String, capUSD: Double) -> some View {
         let currencyContext = store.currencyDisplayContext
-        let baseCap = "\(SpendBudgetFormatter.capUSD(capUSD))/mo"
+        let localCap = "\(SpendBudgetFormatter.cap(capUSD, currencyContext: currencyContext))/mo"
         let capLabel: String = if currencyContext.currency != .usd {
-            "\(baseCap) (≈ \(SpendBudgetFormatter.cap(capUSD, currencyContext: currencyContext)))"
+            "\(localCap) (≈ \(SpendBudgetFormatter.capUSD(capUSD)))"
         } else {
-            baseCap
+            localCap
         }
 
         return HStack(alignment: .center, spacing: 8) {
@@ -232,6 +310,7 @@ private extension SpendBudgetSettingsSection {
             Text(capLabel)
                 .font(ZType.microMedium.monospacedDigit())
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
             Button {
                 withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
                     validationError = nil
@@ -270,14 +349,26 @@ private extension SpendBudgetSettingsSection {
     }
 
     private func syncInputsFromSettings() {
-        dailyCapInput = Self.formatEditableCap(store.quotaSettings.dailySpendCapUSD)
-        monthlyCapInput = Self.formatEditableCap(store.quotaSettings.monthlySpendCapUSD)
+        let currencyContext = store.currencyDisplayContext
+        dailyCapInput = Self.formatEditableCap(
+            store.quotaSettings.dailySpendCapUSD,
+            currencyContext: currencyContext
+        )
+        monthlyCapInput = Self.formatEditableCap(
+            store.quotaSettings.monthlySpendCapUSD,
+            currencyContext: currencyContext
+        )
     }
 
     private func applyCap(input: Binding<String>, setCap: (Double?) -> Void) {
         var inputText = input.wrappedValue
         var error = validationError
-        Self.applyCap(input: &inputText, validationError: &error, setCap: setCap)
+        Self.applyCap(
+            input: &inputText,
+            validationError: &error,
+            currencyContext: store.currencyDisplayContext,
+            setCap: setCap
+        )
         input.wrappedValue = inputText
         validationError = error
     }
@@ -291,55 +382,16 @@ private extension SpendBudgetSettingsSection {
     }
 
     private func applyAgentCap() {
+        let currencyContext = store.currencyDisplayContext
         let trimmed = agentCapInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let parsed = SpendBudgetSanitizer.parseCapUSD(trimmed) else {
-            validationError = L("Enter a positive USD amount (e.g. 100) or leave blank to clear.")
+        guard let parsedUSD = SpendBudgetSanitizer.parseCap(trimmed, currencyContext: currencyContext) else {
+            validationError = Self.validationMessage(for: currencyContext.currency)
             return
         }
         validationError = nil
         withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-            store.setAgentMonthlySpendCapUSD(parsed, forAgent: selectedAgentKey)
+            store.setAgentMonthlySpendCapUSD(parsedUSD, forAgent: selectedAgentKey)
         }
         agentCapInput = ""
-    }
-}
-
-extension SpendBudgetSettingsSection {
-    static func formatEditableCap(_ value: Double?) -> String {
-        guard let value = SpendBudgetSanitizer.sanitizeCapUSD(value) else { return "" }
-        let whole = value.rounded()
-        if abs(value - whole) < 0.005 {
-            return String(format: "%.0f", whole)
-        }
-        return String(format: "%.2f", value)
-    }
-
-    static func applyCap(
-        input: inout String,
-        validationError: inout String?,
-        setCap: (Double?) -> Void
-    ) {
-        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            clearCap(input: &input, validationError: &validationError, setCap: setCap)
-            return
-        }
-        guard let parsed = SpendBudgetSanitizer.parseCapUSD(trimmed) else {
-            validationError = L("Enter a positive USD amount (e.g. 100) or leave blank to clear.")
-            return
-        }
-        validationError = nil
-        setCap(parsed)
-        input = formatEditableCap(parsed)
-    }
-
-    static func clearCap(
-        input: inout String,
-        validationError: inout String?,
-        setCap: (Double?) -> Void
-    ) {
-        validationError = nil
-        setCap(nil)
-        input = ""
     }
 }

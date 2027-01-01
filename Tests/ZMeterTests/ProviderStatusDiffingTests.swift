@@ -148,49 +148,45 @@ final class ProviderStatusDiffingTests: XCTestCase {
 
         let clock = DiffingTestClock(anchorDate)
         let statusService = ProviderStatusService(transport: transport, requestTimeout: 10) { clock.now() }
-        let defaults = try XCTUnwrap(testDefaults)
         let isolatedService = TokscaleService(
             tokscaleCandidatePaths: [], ompCandidatePaths: [], agyCandidatePaths: [],
             environmentProvider: { [:] }, shellWhichProvider: { _ in nil }
         )
-        let store = Store(
+        let store = try Store(
             service: isolatedService, providerStatusService: statusService,
-            defaults: defaults, now: { clock.now() }
+            defaults: XCTUnwrap(testDefaults), now: { clock.now() }
         )
         store.quotas = [makeQuota()]
         let drained = expectation(description: "drain init API key refresh")
-        isolatedService.loadAPIKeyState { _ in
-            DispatchQueue.main.async { drained.fulfill() }
-        }
+        isolatedService.loadAPIKeyState { _ in DispatchQueue.main.async { drained.fulfill() } }
         await fulfillment(of: [drained], timeout: 2.0)
 
-        var changeCount = 0
-        let cancellable = store.quotaStore.objectWillChange.sink { _ in changeCount += 1 }
+        var statusChangeCount = 0
+        let cancellable = store.quotaStore.$providerStatuses.dropFirst().sink { _ in statusChangeCount += 1 }
         defer { cancellable.cancel() }
         var onUpdateCount = 0
         store.onUpdate = { onUpdateCount += 1 }
 
         store.maybeFetchProviderStatuses(force: true)
         await store.providerStatusTask?.value
-        XCTAssertEqual(changeCount, 1)
-        XCTAssertEqual(onUpdateCount, 1)
+        XCTAssertEqual(statusChangeCount, 1)
+        XCTAssertEqual(onUpdateCount, 2)
 
-        // HTTP 304 and semantically identical HTTP 200 emit zero invalidations and zero onUpdate.
-        for offset in [300.0, 600.0] {
+        for (index, offset) in [300.0, 600.0].enumerated() {
             clock.advance(by: 300)
             store.maybeFetchProviderStatuses(force: true)
             await store.providerStatusTask?.value
-            XCTAssertEqual(changeCount, 1)
-            XCTAssertEqual(onUpdateCount, 1)
+            XCTAssertEqual(statusChangeCount, 1)
+            XCTAssertEqual(store.providerStatuses["claude"]?.checkedAt, anchorDate)
+            XCTAssertEqual(onUpdateCount, 2 + (index + 1) * 2)
             XCTAssertEqual(store.lastProviderStatusFetch, anchorDate.addingTimeInterval(offset))
         }
 
-        // Semantic transition to degraded mutates providerStatuses and invokes onUpdate once.
         clock.advance(by: 300)
         store.maybeFetchProviderStatuses(force: true)
         await store.providerStatusTask?.value
-        XCTAssertEqual(changeCount, 2)
-        XCTAssertEqual(onUpdateCount, 2)
+        XCTAssertEqual(statusChangeCount, 2)
+        XCTAssertEqual(onUpdateCount, 8)
         XCTAssertEqual(store.providerStatuses["claude"]?.severity, .degraded)
         XCTAssertEqual(store.statusBarState.content.providerStatuses["claude"]?.severity, .degraded)
     }
@@ -271,12 +267,14 @@ final class ProviderStatusDiffingTests: XCTestCase {
         XCTAssertEqual(store.providerStatuses["codex"]?.severity, .operational)
         XCTAssertEqual(store.lastProviderStatusFetch, anchorDate.addingTimeInterval(300))
 
-        // Poll 3: Claude returns invalid JSON and Codex hits network error -> zero statuses.
+        // Poll 3: Claude returns invalid JSON and Codex hits network error -> zero statuses,
+        // preserves cached outage while recording failed keys and advancing full-poll timestamp.
         clock.advance(by: 300)
         store.maybeFetchProviderStatuses(force: true)
         await store.providerStatusTask?.value
         XCTAssertEqual(store.providerStatuses["claude"]?.severity, .partialOutage)
-        XCTAssertEqual(store.lastProviderStatusFetch, anchorDate.addingTimeInterval(300))
+        XCTAssertEqual(store.providerStatusLastFailedKeys, ["claude", "codex"])
+        XCTAssertEqual(store.lastProviderStatusFetch, anchorDate.addingTimeInterval(600))
     }
 
     @MainActor

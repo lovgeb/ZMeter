@@ -176,4 +176,62 @@ final class SettingsWindowAnchorTests: XCTestCase {
             "Providers tab should display quota health failures and unavailable CLI diagnostics"
         )
     }
+
+    @MainActor
+    func testAdvancedTabCollapsibleCardsCompactByDefaultAndExpandOnActiveState() {
+        _ = NSApplication.shared
+        let store = makeIsolatedStore()
+
+        XCTAssertEqual(LocalExtensionsSectionView.collapsedSummaryTitle(count: 0, chinese: false), "0 extensions")
+        XCTAssertEqual(LocalExtensionsSectionView.collapsedSummaryTitle(count: 1, chinese: false), "1 extension")
+        XCTAssertEqual(LocalExtensionsSectionView.collapsedSummaryTitle(count: 2, chinese: false), "2 extensions")
+        XCTAssertEqual(LocalExtensionsSectionView.collapsedSummaryTitle(count: 0, chinese: true), "0 个扩展")
+
+        XCTAssertEqual(
+            CustomPricingSectionView.collapsedSummaryTitle(for: .missing, chinese: false),
+            "Default pricing"
+        )
+        XCTAssertEqual(
+            CustomPricingSectionView.collapsedSummaryTitle(for: .missing, chinese: true),
+            "默认定价"
+        )
+        XCTAssertEqual(
+            CustomPricingSectionView.collapsedSummaryTitle(for: .loaded(count: 2, skippedCount: 0), chinese: false),
+            "2 overrides"
+        )
+        XCTAssertEqual(
+            CustomPricingSectionView.collapsedSummaryTitle(for: .invalid("bad json"), chinese: false),
+            "Fallback"
+        )
+
+        func measureAdvancedHeight() -> CGFloat {
+            let host = NSHostingView(
+                rootView: QuotaSettingsView(selectedTab: .advanced)
+                    .environmentObjects(from: store)
+                    .frame(width: ZMetrics.popoverWidth)
+            )
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize.height
+        }
+
+        let collapsedAdvancedHeight = measureAdvancedHeight()
+        XCTAssertGreaterThan(collapsedAdvancedHeight, 0)
+
+        store.quotaSettings.localAPIEnabled = true
+        let activeLocalAPIHeight = measureAdvancedHeight()
+        XCTAssertGreaterThan(
+            activeLocalAPIHeight,
+            collapsedAdvancedHeight,
+            "Enabling Local API should auto-expand its card in Advanced"
+        )
+
+        store.quotaSettings.localAPIEnabled = false
+        store.setExtensionSecretDraft("draft-secret", extensionID: "acme", secretID: "token")
+        let draftExtensionHeight = measureAdvancedHeight()
+        XCTAssertGreaterThan(
+            draftExtensionHeight,
+            collapsedAdvancedHeight,
+            "Unsaved extension secret draft should auto-expand Local Extensions in Advanced"
+        )
+    }
 }

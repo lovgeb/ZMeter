@@ -82,8 +82,10 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertEqual(store.selectedSettingsTab, .menuBar)
         store.openSettings(tab: .providers)
         XCTAssertEqual(store.selectedSettingsTab, .providers)
+        store.openSettings(tab: .advanced)
+        XCTAssertEqual(store.selectedSettingsTab, .advanced)
 
-        XCTAssertEqual(receivedTabs, [nil, .general, .menuBar, .providers])
+        XCTAssertEqual(receivedTabs, [nil, .general, .menuBar, .providers, .advanced])
     }
 
     @MainActor
@@ -262,13 +264,15 @@ final class SettingsWindowUXAndTeardownTests: XCTestCase {
     }
 
     func testSettingsTabsAndShortcuts() {
-        XCTAssertEqual(SettingsTab.allCases, [.general, .menuBar, .providers])
+        XCTAssertEqual(SettingsTab.allCases, [.general, .menuBar, .providers, .advanced])
         let keys = SettingsTab.allCases.map(\.shortcutKey)
-        XCTAssertEqual(keys, ["1", "2", "3"])
+        XCTAssertEqual(keys, ["1", "2", "3", "4"])
 
         let newKeys = [
             "Menu Bar",
             "Providers",
+            "Advanced",
+            "Default pricing",
             "Add Provider",
             "DETECTED LOCALLY",
             "ADDED & CUSTOM",
@@ -371,14 +375,14 @@ final class SettingsWindowUXAndTeardownTests: XCTestCase {
         XCTAssertEqual(BottomDockBarView.settingsTooltip(chinese: true), "设置 (⌘,)")
         XCTAssertEqual(SettingsNavigationHeader.backTooltip(chinese: false), "Back (Esc)")
         XCTAssertEqual(SettingsNavigationHeader.backTooltip(chinese: true), "返回 (Esc)")
-        XCTAssertEqual(SettingsTab.allCases.map(\.shortcutDigit), ["1", "2", "3"])
+        XCTAssertEqual(SettingsTab.allCases.map(\.shortcutDigit), ["1", "2", "3", "4"])
         XCTAssertEqual(
             SettingsTab.allCases.map { $0.tooltip(chinese: false) },
-            ["General (⌘1)", "Menu Bar (⌘2)", "Providers (⌘3)"]
+            ["General (⌘1)", "Menu Bar (⌘2)", "Providers (⌘3)", "Advanced (⌘4)"]
         )
         XCTAssertEqual(
             SettingsTab.allCases.map { $0.tooltip(chinese: true) },
-            ["通用 (⌘1)", "状态栏 (⌘2)", "服务商 (⌘3)"]
+            ["通用 (⌘1)", "状态栏 (⌘2)", "服务商 (⌘3)", "高级 (⌘4)"]
         )
     }
 

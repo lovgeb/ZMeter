@@ -97,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
             self?.presentInteractivePopover()
         }
         installMainMenu()
+        configureSpendBudgetNotifications()
         setupGlobalHotkey()
         setupStatusItem()
         setupPopover()
@@ -260,7 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         handleRefreshDeepLink(silent: true)
     }
 
-    private func presentInteractivePopover() {
+    func presentInteractivePopover() {
         activateApp()
         if !popover.isShown, let button = activeStatusBarButton() {
             showPopover(relativeTo: button)

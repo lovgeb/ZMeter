@@ -139,7 +139,7 @@ final class AccessibilityDescriptorsTests: XCTestCase {
         XCTAssertTrue(barZH.value.contains("未归属 5%"))
     }
 
-    func testProjectRowsDescriptorsInBothLanguages() {
+    func testProjectRowDescriptorsInBothLanguages() {
         let expandableEN = AccessibilityDescriptors.projectRow(
             title: "ZMeter",
             metrics: "12.4K · $1.20 · 62%",
@@ -219,7 +219,7 @@ final class AccessibilityDescriptorsTests: XCTestCase {
         XCTAssertEqual(unselectedZH.hint, "选择以查看会话")
     }
 
-    func testInspectorDescriptorsInBothLanguages() {
+    func testInspectorAndDistributionDescriptorsInBothLanguages() {
         let metric = AccessibilityDescriptors.inspectorMetricCard(title: "Total Cost", value: "$1.25")
         XCTAssertEqual(metric, AccessibilityDescriptor(label: "Total Cost", value: "$1.25"))
 

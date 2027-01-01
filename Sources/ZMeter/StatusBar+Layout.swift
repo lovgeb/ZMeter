@@ -36,8 +36,25 @@ extension StatusBarContent {
         return activeIncidents
     }
 
+    /// Returns the effective readout mode for an individual item in `.separateItems` layout.
+    /// Global readouts (`.tokens`, `.spend`) attach only when `includeGlobalReadout` is `true`;
+    /// per-provider readouts remain visible on every item.
+    static func separateItemReadoutMode(
+        for readoutMode: StatusBarReadoutMode,
+        includeGlobalReadout: Bool
+    ) -> StatusBarReadoutMode {
+        if !includeGlobalReadout, readoutMode.isGlobalReadout {
+            return .iconOnly
+        }
+        return readoutMode
+    }
+
     /// Produces a single-provider `StatusBarContent` for an independent per-provider `NSStatusItem`.
-    func sliced(for item: StatusBarQuotaItem, showMonogram: Bool = false) -> StatusBarContent {
+    func sliced(
+        for item: StatusBarQuotaItem,
+        showMonogram: Bool = false,
+        includeGlobalReadout: Bool = true
+    ) -> StatusBarContent {
         let singleMode = StatusBarQuotaMode(
             items: [item],
             placeholderStyle: mode.placeholderStyle,
@@ -52,6 +69,10 @@ extension StatusBarContent {
         } else {
             [:]
         }
+        let effectiveReadoutMode = Self.separateItemReadoutMode(
+            for: readoutMode,
+            includeGlobalReadout: includeGlobalReadout
+        )
         return StatusBarContent(
             mode: singleMode,
             layoutMode: .mergedHorizontal,
@@ -59,7 +80,7 @@ extension StatusBarContent {
             formattedTodayTokens: formattedTodayTokens,
             formattedSpendReadout: formattedSpendReadout,
             spendAccessibilitySummary: spendAccessibilitySummary,
-            readoutMode: readoutMode,
+            readoutMode: effectiveReadoutMode,
             quotaOrientation: quotaOrientation,
             resetTimeDisplayStyle: resetTimeDisplayStyle,
             paceSchedule: paceSchedule,
@@ -212,23 +233,22 @@ extension StatusBarView {
         locale: Locale? = nil,
         chinese: Bool = prefersChinese
     ) -> [String]? {
-        guard layoutMode == .mergedStacked, mode.items.count == 2 else { return nil }
-        switch readoutMode {
-        case .iconOnly, .tokens, .spend:
-            return nil
-        case .percent, .resetCountdown, .percentAndReset:
-            return mode.items.map { item in
-                quotaItemReadout(
-                    for: item,
-                    readoutMode: readoutMode,
-                    quotaOrientation: quotaOrientation,
-                    resetTimeDisplayStyle: resetTimeDisplayStyle,
-                    now: now,
-                    calendar: calendar,
-                    locale: locale,
-                    chinese: chinese
-                )
-            }
+        guard layoutMode.resolve(
+            shownCount: mode.items.count,
+            sourceMode: .pinned,
+            readoutMode: readoutMode
+        ).effectiveMode == .mergedStacked else { return nil }
+        return mode.items.map { item in
+            quotaItemReadout(
+                for: item,
+                readoutMode: readoutMode,
+                quotaOrientation: quotaOrientation,
+                resetTimeDisplayStyle: resetTimeDisplayStyle,
+                now: now,
+                calendar: calendar,
+                locale: locale,
+                chinese: chinese
+            )
         }
     }
 

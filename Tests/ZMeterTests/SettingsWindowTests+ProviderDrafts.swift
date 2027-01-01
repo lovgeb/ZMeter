@@ -198,6 +198,50 @@ final class SettingsWindowProviderDraftTests: XCTestCase {
             XCTAssertLessThanOrEqual(hosting.fittingSize.width, ZMetrics.popoverWidth + 1)
         }
     }
+
+    @MainActor
+    func testExtensionSecretDraftRoutesWarningDotToAdvancedTabInsteadOfProviders() {
+        let store = makeIsolatedStore()
+        XCTAssertFalse(store.hasUnsavedProviderKeyDrafts)
+        XCTAssertFalse(store.hasUnsavedExtensionSecretDrafts)
+
+        store.setExtensionSecretDraft("ext-token-draft", extensionID: "acme", secretID: "api_key")
+        XCTAssertFalse(store.hasUnsavedProviderKeyDrafts)
+        XCTAssertTrue(store.hasUnsavedExtensionSecretDrafts)
+        XCTAssertTrue(store.hasUnsavedProviderOrExtensionDrafts)
+
+        XCTAssertFalse(
+            SettingsNavigationHeader.showsUnsavedDot(
+                for: .providers,
+                hasUnsavedProviderDrafts: store.hasUnsavedProviderKeyDrafts,
+                hasUnsavedAdvancedDrafts: store.hasUnsavedExtensionSecretDrafts
+            )
+        )
+        XCTAssertTrue(
+            SettingsNavigationHeader.showsUnsavedDot(
+                for: .advanced,
+                hasUnsavedProviderDrafts: store.hasUnsavedProviderKeyDrafts,
+                hasUnsavedAdvancedDrafts: store.hasUnsavedExtensionSecretDrafts
+            )
+        )
+
+        store.setProviderKeyDraft("sk-kimi-draft", forProvider: "kimi")
+        XCTAssertTrue(store.hasUnsavedProviderKeyDrafts)
+        XCTAssertTrue(
+            SettingsNavigationHeader.showsUnsavedDot(
+                for: .providers,
+                hasUnsavedProviderDrafts: store.hasUnsavedProviderKeyDrafts,
+                hasUnsavedAdvancedDrafts: store.hasUnsavedExtensionSecretDrafts
+            )
+        )
+        XCTAssertTrue(
+            SettingsNavigationHeader.showsUnsavedDot(
+                for: .advanced,
+                hasUnsavedProviderDrafts: store.hasUnsavedProviderKeyDrafts,
+                hasUnsavedAdvancedDrafts: store.hasUnsavedExtensionSecretDrafts
+            )
+        )
+    }
 }
 
 private final class SettingsDraftFakeKeychain: APIKeyStoring {

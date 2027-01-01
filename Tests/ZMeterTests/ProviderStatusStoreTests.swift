@@ -24,22 +24,21 @@ final class ProviderStatusStoreTests: XCTestCase {
         super.tearDown()
     }
 
-    func makeStore(providerStatusService: ProviderStatusService = ProviderStatusService()) throws -> Store {
-        let defaults = try XCTUnwrap(testDefaults)
-        return Store(providerStatusService: providerStatusService, defaults: defaults, now: { self.anchorDate })
+    func makeStore(
+        providerStatusService: ProviderStatusService = ProviderStatusService(),
+        now: (@Sendable () -> Date)? = nil
+    ) throws -> Store {
+        let fixedNow = anchorDate
+        return try Store(
+            providerStatusService: providerStatusService, defaults: XCTUnwrap(testDefaults), now: now ?? { fixedNow }
+        )
     }
 
     func makeQuota(provider: String, session: Double = 80, weekly: Double = 60) -> ProviderQuota {
         ProviderQuota(
-            provider: provider,
-            plan: "Pro",
-            sessionRemainingPercent: session,
-            sessionResetsAt: nil,
-            weeklyRemainingPercent: weekly,
-            weeklyResetsAt: nil,
-            metrics: [
-                QuotaMetricItem(label: "5h", remainingPercent: session, remainingLabel: nil, resetsAt: nil)
-            ]
+            provider: provider, plan: "Pro", sessionRemainingPercent: session,
+            sessionResetsAt: nil, weeklyRemainingPercent: weekly, weeklyResetsAt: nil,
+            metrics: [QuotaMetricItem(label: "5h", remainingPercent: session, remainingLabel: nil, resetsAt: nil)]
         )
     }
 
