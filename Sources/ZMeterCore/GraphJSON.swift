@@ -1525,6 +1525,34 @@ public extension PeriodSnapshot {
         )
     }
 
+    func cacheSummary(forAgent agentID: String) -> PromptCacheSummary {
+        guard let segment = agentSegment(for: agentID) else {
+            return PromptCacheSummary(
+                cacheRead: 0,
+                cacheWrite: 0,
+                freshInput: 0,
+                hitRate: nil,
+                estimatedSavingsUSD: 0,
+                savingsPercent: nil,
+                pricedCacheTokens: 0,
+                hasPartialCoverage: false,
+                unpricedAgentCount: 0
+            )
+        }
+        let unpricedCount = (segment.tokens > 0 && segment.pricedTokens == 0) ? 1 : 0
+        return PromptCacheSummary(
+            cacheRead: segment.cacheRead,
+            cacheWrite: segment.cacheWrite,
+            freshInput: segment.input,
+            hitRate: segment.cacheHitRate,
+            estimatedSavingsUSD: segment.estimatedCacheSavingsUSD,
+            savingsPercent: segment.cacheSavingsPercent,
+            pricedCacheTokens: segment.pricedCacheTokens,
+            hasPartialCoverage: segment.hasPartialCacheSavingsCoverage || segment.hasPartialCostCoverage,
+            unpricedAgentCount: unpricedCount
+        )
+    }
+
     var dailyAverageTokens: Int {
         guard activeDays > 0 else { return 0 }
         return bucket.tokens / activeDays
