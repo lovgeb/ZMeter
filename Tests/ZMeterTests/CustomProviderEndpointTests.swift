@@ -286,7 +286,7 @@ extension CustomProviderEndpointTests {
         XCTAssertEqual(requests.count, 1)
         XCTAssertEqual(requests[0].value(forHTTPHeaderField: "X-API-Key"), activeSecret)
         XCTAssertNil(requests[0].value(forHTTPHeaderField: "Authorization"))
-        XCTAssertFalse(ZMeterLogger.redactSecrets("Error with \(activeSecret)").contains(activeSecret))
+        XCTAssertFalse(ZMeterLogger.redact("Error with \(activeSecret)").contains(activeSecret))
     }
 
     func testPollAllAsyncHandlesUnauthorizedCustomEndpointError() async {
@@ -307,7 +307,7 @@ extension CustomProviderEndpointTests {
             environment: [:],
             localConfigURL: URL(filePath: "/tmp/nonexistent-zcode.json"),
             customProviders: [entry],
-            asyncRunner: { _ in
+            runner: { _ in
                 DirectAPIHTTPResponse(statusCode: 401, body: Data(#"{"error":"unauthorized"}"#.utf8))
             }
         )
@@ -339,11 +339,11 @@ extension CustomProviderEndpointTests {
             limitPath: "data.limit_usd"
         )
         let probe = try await service.runDraftProviderConnectionProbeAsync(
-            forProvider: "my-gateway",
-            draftAPIKey: "sk-draft-test-0001",
+            providerKey: "my-gateway",
+            rawOverrideKey: "sk-draft-test-0001",
             customEndpoint: endpoint,
             customDisplayName: "My Gateway"
-        )
+        ).get()
         XCTAssertEqual(probe.status, .connectedWithQuota)
         XCTAssertEqual(probe.quotas.first?.provider, "My Gateway")
         XCTAssertEqual(

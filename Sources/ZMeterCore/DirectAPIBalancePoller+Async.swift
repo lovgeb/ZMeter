@@ -91,7 +91,7 @@ public extension DirectAPIBalancePoller {
     }
 
     private static func pollTargetAsync(
-        _ target: ResolvedPollTarget,
+        _ target: PollTarget,
         runner: DirectAPIHTTPTransport.AsyncResponseRunner?
     ) async -> Result<[ProviderQuota], Error> {
         do {
