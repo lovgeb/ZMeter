@@ -1842,16 +1842,16 @@ struct QuotaSettingsView: View {
         orientation: StatusBarQuotaOrientation,
         chinese: Bool = prefersChinese
     ) -> String {
-        quota.metrics.prefix(3).compactMap { metric in
+        quota.metrics.compactMap { metric in
+            if let label = metric.remainingLabel, !label.isEmpty {
+                return "\(metric.label) \(label)"
+            }
             if let labeled = QuotaOrientationFormatter.labeledPercent(
                 fromRemaining: metric.remainingPercent,
                 orientation: orientation,
                 chinese: chinese
             ) {
                 return "\(metric.label) \(labeled)"
-            }
-            if let label = metric.remainingLabel, !label.isEmpty {
-                return "\(metric.label) \(label)"
             }
             return nil
         }.joined(separator: " · ")

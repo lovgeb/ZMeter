@@ -120,23 +120,15 @@ extension WebSessionQuotaPoller {
         }
         let fiveHour = parseClaudeWindow(json["five_hour"] as? [String: Any])
         let sevenDay = parseClaudeWindow(json["seven_day"] as? [String: Any])
-        var metrics: [QuotaMetricItem] = []
-        if let fiveHour {
-            metrics.append(QuotaMetricItem(
-                label: "5h",
-                remainingPercent: fiveHour.remaining,
-                remainingLabel: nil,
-                resetsAt: fiveHour.resetsAt
-            ))
-        }
-        if let sevenDay {
-            metrics.append(QuotaMetricItem(
-                label: "7d",
-                remainingPercent: sevenDay.remaining,
-                remainingLabel: nil,
-                resetsAt: sevenDay.resetsAt
-            ))
-        }
+            ?? parseClaudeWindow(json["seven_day_oauth_apps"] as? [String: Any])
+        let modelQuotas = parseClaudeModelQuotas(json)
+        let spendOverage = parseClaudeExtraUsage(json["extra_usage"] as? [String: Any])
+        let metrics = buildClaudeMetrics(
+            fiveHour: fiveHour,
+            sevenDay: sevenDay,
+            modelQuotas: modelQuotas,
+            spendOverage: spendOverage
+        )
         guard !metrics.isEmpty else {
             throw DirectAPIBalanceError.malformedResponse("Claude usage response missing quota windows")
         }
@@ -146,11 +138,13 @@ extension WebSessionQuotaPoller {
             plan: "Web",
             sessionRemainingPercent: fiveHour?.remaining,
             sessionResetsAt: fiveHour?.resetsAt,
-            sessionWindowDuration: fiveHour != nil ? 5 * 3600 : nil,
+            sessionWindowDuration: fiveHour != nil ? QuotaWindowDuration.session : nil,
             weeklyRemainingPercent: sevenDay?.remaining,
             weeklyResetsAt: sevenDay?.resetsAt,
-            weeklyWindowDuration: sevenDay != nil ? 7 * 86400 : nil,
-            metrics: metrics
+            weeklyWindowDuration: sevenDay != nil ? QuotaWindowDuration.weekly : nil,
+            metrics: metrics,
+            spendOverage: spendOverage,
+            modelQuotas: modelQuotas.isEmpty ? nil : modelQuotas
         )
     }
 
@@ -212,25 +206,25 @@ extension WebSessionQuotaPoller {
         }
         let plan = (json["plan_type"] as? String)?.capitalized ?? "Web"
         let rateLimit = json["rate_limit"] as? [String: Any]
-        let primary = parseCodexWindow(rateLimit?["primary_window"] as? [String: Any], now: now)
-        let secondary = parseCodexWindow(rateLimit?["secondary_window"] as? [String: Any], now: now)
-        var metrics: [QuotaMetricItem] = []
-        if let primary {
-            metrics.append(QuotaMetricItem(
-                label: "5h",
-                remainingPercent: primary.remaining,
-                remainingLabel: nil,
-                resetsAt: primary.resetsAt
-            ))
-        }
-        if let secondary {
-            metrics.append(QuotaMetricItem(
-                label: "7d",
-                remainingPercent: secondary.remaining,
-                remainingLabel: nil,
-                resetsAt: secondary.resetsAt
-            ))
-        }
+        let primary = parseCodexWindow(
+            rateLimit?["primary_window"] as? [String: Any],
+            defaultDuration: QuotaWindowDuration.session,
+            now: now
+        )
+        let secondary = parseCodexWindow(
+            rateLimit?["secondary_window"] as? [String: Any],
+            defaultDuration: QuotaWindowDuration.weekly,
+            now: now
+        )
+        let modelQuotas = parseCodexAdditionalRateLimits(json, now: now)
+            + parseCodexCodeReviewLimits(json["code_review_rate_limit"] as? [String: Any], now: now)
+        let creditBalance = parseCodexCredits(json["credits"] as? [String: Any])
+        let metrics = buildCodexMetrics(
+            primary: primary,
+            secondary: secondary,
+            modelQuotas: modelQuotas,
+            creditBalance: creditBalance
+        )
         guard !metrics.isEmpty else {
             throw DirectAPIBalanceError.malformedResponse("Codex usage response missing quota windows")
         }
@@ -240,15 +234,14 @@ extension WebSessionQuotaPoller {
             plan: plan,
             sessionRemainingPercent: primary?.remaining,
             sessionResetsAt: primary?.resetsAt,
+            sessionWindowDuration: primary?.windowDuration,
             weeklyRemainingPercent: secondary?.remaining,
             weeklyResetsAt: secondary?.resetsAt,
-            metrics: metrics
+            weeklyWindowDuration: secondary?.windowDuration,
+            metrics: metrics,
+            creditBalance: creditBalance,
+            modelQuotas: modelQuotas.isEmpty ? nil : modelQuotas
         )
-    }
-
-    private struct ParsedWindow {
-        let remaining: Double
-        let resetsAt: Date?
     }
 
     private static func resolveClaudeOrganizationIDAsync(
@@ -291,29 +284,5 @@ extension WebSessionQuotaPoller {
         }
         storeCachedClaudeOrg(orgID, for: cookieHeader)
         return orgID
-    }
-
-    private static func parseClaudeWindow(_ dict: [String: Any]?) -> ParsedWindow? {
-        guard let dict, let rawUtil = (dict["utilization"] as? NSNumber)?.doubleValue, rawUtil.isFinite else {
-            return nil
-        }
-        let remaining = max(0, min(100, 100 - rawUtil))
-        let resetsAt = QuotaParser.parseDate(dict["resets_at"] as? String)
-        return ParsedWindow(remaining: remaining, resetsAt: resetsAt)
-    }
-
-    private static func parseCodexWindow(_ dict: [String: Any]?, now: Date) -> ParsedWindow? {
-        guard let dict, let usedPercent = (dict["used_percent"] as? NSNumber)?.doubleValue, usedPercent.isFinite else {
-            return nil
-        }
-        let remaining = max(0, min(100, 100 - usedPercent))
-        let resetsAt: Date? = if let epoch = (dict["reset_at"] as? NSNumber)?.doubleValue, epoch > 0 {
-            Date(timeIntervalSince1970: epoch)
-        } else if let after = (dict["reset_after_seconds"] as? NSNumber)?.doubleValue, after > 0 {
-            now.addingTimeInterval(after)
-        } else {
-            nil
-        }
-        return ParsedWindow(remaining: remaining, resetsAt: resetsAt)
     }
 }

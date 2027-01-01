@@ -23,13 +23,15 @@ struct ZMeterWidgetEntryView: View {
                         ZMeterLargeWidgetView(
                             snapshot: snapshot,
                             now: entry.date,
-                            selectedProviderKey: entry.selectedProviderKey
+                            selectedProviderKey: entry.selectedProviderKey,
+                            showExtendedQuotaDetails: entry.showExtendedQuotaDetails
                         )
                     case .systemMedium:
                         ZMeterMediumWidgetView(
                             snapshot: snapshot,
                             now: entry.date,
-                            selectedProviderKey: entry.selectedProviderKey
+                            selectedProviderKey: entry.selectedProviderKey,
+                            showExtendedQuotaDetails: entry.showExtendedQuotaDetails
                         )
                     default:
                         ZMeterSmallWidgetView(
@@ -52,6 +54,7 @@ struct ZMeterMediumWidgetView: View {
     let snapshot: WidgetSnapshot
     let now: Date
     var selectedProviderKey: String?
+    var showExtendedQuotaDetails: Bool = false
 
     var body: some View {
         let isStale = snapshot.isStale(now: now)
@@ -77,7 +80,8 @@ struct ZMeterMediumWidgetView: View {
                     resetTimeDisplayStyle: snapshot.displaySettings.resetTimeDisplayStyle,
                     paceSchedule: snapshot.displaySettings.paceSchedule,
                     now: now,
-                    layout: .medium
+                    layout: .medium,
+                    showExtendedQuotaDetails: showExtendedQuotaDetails
                 )
             } else {
                 let isCompactList = items.count >= 3
