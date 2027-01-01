@@ -2616,12 +2616,16 @@ final class Store: ObservableObject {
         let previousMode = statusBarState.content.mode
         let languageChanged = previous.appLanguage != sanitized.appLanguage
         let keychainAccessChanged = previous.disableKeychainAccess != sanitized.disableKeychainAccess
+        let networkProxyChanged = previous.networkProxyURL != sanitized.networkProxyURL
         if languageChanged {
             AppLanguage.setUserPreference(sanitized.appLanguage)
             SharedDateFormatter.invalidateFormatterCache()
         }
         if keychainAccessChanged {
             KeychainAccessPolicy.setUserPreferenceDisabled(sanitized.disableKeychainAccess)
+        }
+        if networkProxyChanged {
+            NetworkProxyConfiguration.setActiveProxyURL(sanitized.networkProxyURL)
         }
         withPrecomputedQuotaDefaultContext { context in
             quotaSettings = sanitized
@@ -3616,6 +3620,7 @@ final class Store: ObservableObject {
         let keychainAccessChanged = reloadedSettings.disableKeychainAccess != quotaSettings.disableKeychainAccess
         AppLanguage.setUserPreference(reloadedSettings.appLanguage)
         KeychainAccessPolicy.setUserPreferenceDisabled(reloadedSettings.disableKeychainAccess)
+        NetworkProxyConfiguration.setActiveProxyURL(reloadedSettings.networkProxyURL)
         if languageChanged {
             SharedDateFormatter.invalidateFormatterCache()
         }

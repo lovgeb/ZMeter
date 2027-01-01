@@ -27,6 +27,9 @@ final class LocalRuntimeTransportTests: XCTestCase {
     }
 
     func testHardenedSessionConfigurationDisablesCookiesCacheAndCredentials() {
+        NetworkProxyConfiguration.setActiveProxyURL("http://127.0.0.1:7890")
+        defer { NetworkProxyConfiguration.setActiveProxyURL(nil) }
+
         let config = LocalRuntimeCollector.makeHardenedSessionConfiguration(timeout: 1.5)
         XCTAssertNil(config.httpCookieStorage)
         XCTAssertFalse(config.httpShouldSetCookies)
@@ -34,6 +37,10 @@ final class LocalRuntimeTransportTests: XCTestCase {
         XCTAssertNil(config.urlCredentialStorage)
         XCTAssertEqual(config.timeoutIntervalForRequest, 1.5)
         XCTAssertEqual(config.timeoutIntervalForResource, 1.5)
+        #if !canImport(FoundationNetworking)
+            XCTAssertNotNil(config.connectionProxyDictionary)
+            XCTAssertTrue(config.connectionProxyDictionary?.isEmpty == true)
+        #endif
     }
 
     func testFetchLoopbackHTTPBlocksRedirectsToMetadataOrExternalHosts() async throws {

@@ -3,7 +3,8 @@ import Foundation
 /// Versioned, portable JSON representation of ZMeter user preferences.
 /// Intentionally excludes Keychain API keys, Launch at Login registration,
 /// machine-local CLI binary paths (`tokscalePath`, `ompPath`, `agyPath`),
-/// and machine-local Local API listener settings (`localAPIEnabled`, `localAPIPort`).
+/// machine-local Local API listener settings (`localAPIEnabled`, `localAPIPort`),
+/// and machine-local network proxy settings (`networkProxyURL`).
 public struct PortablePreferencesBundle: Codable, Equatable, Sendable {
     public static let currentSchemaVersion = 1
     public static let allowedTopLevelKeys: Set<String> = [
@@ -200,13 +201,15 @@ public enum PortablePreferencesStore {
     }
 
     /// Reads portable preferences from `defaults` without touching Keychain,
-    /// Launch at Login, machine-local CLI binary path entries, or Local API listener settings.
+    /// Launch at Login, machine-local CLI binary path entries, Local API listener settings,
+    /// or machine-local network proxy settings.
     public static func exportBundle(
         from defaults: UserDefaults = ZMeterDefaults.shared
     ) -> PortablePreferencesBundle {
         var settings = QuotaDisplayPersistence.load(from: defaults)
         settings.setLocalAPIEnabled(false)
         settings.setLocalAPIPort(QuotaDisplaySettings.defaultLocalAPIPort)
+        settings.setNetworkProxyURL(nil)
         let subscriptions = SubscriptionPersistence.load(from: defaults)
         return PortablePreferencesBundle(
             schemaVersion: PortablePreferencesBundle.currentSchemaVersion,
@@ -244,7 +247,7 @@ public enum PortablePreferencesStore {
     }
 
     /// Encodes and writes a validated bundle atomically across both `UserDefaults` keys,
-    /// preserving machine-local Local API settings already stored in `defaults`.
+    /// preserving machine-local Local API and network proxy settings already stored in `defaults`.
     @discardableResult
     public static func applyBundle(
         _ bundle: PortablePreferencesBundle,
@@ -254,6 +257,7 @@ public enum PortablePreferencesStore {
         let existingSettings = QuotaDisplayPersistence.load(from: defaults)
         mergedSettings.setLocalAPIEnabled(existingSettings.localAPIEnabled)
         mergedSettings.setLocalAPIPort(existingSettings.localAPIPort)
+        mergedSettings.setNetworkProxyURL(existingSettings.networkProxyURL)
         let applied = PortablePreferencesBundle(
             schemaVersion: bundle.schemaVersion,
             quotaSettings: mergedSettings,

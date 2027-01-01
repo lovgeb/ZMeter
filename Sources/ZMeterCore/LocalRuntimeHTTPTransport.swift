@@ -13,7 +13,8 @@ public extension LocalRuntimeCollector {
     static func makeHardenedSessionConfiguration(timeout: TimeInterval) -> URLSessionConfiguration {
         BoundedHTTPTransport.makeHardenedSessionConfiguration(
             timeout: timeout,
-            waitsForConnectivity: false
+            waitsForConnectivity: false,
+            proxyPolicy: .directLoopback
         )
     }
 
