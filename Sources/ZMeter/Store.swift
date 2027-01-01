@@ -2506,9 +2506,9 @@ final class Store: ObservableObject {
     }
 
     func moveStatusBarProvider(_ canonicalKey: String, offset: Int) {
-        var next = quotaSettings
-        next.moveStatusBarProvider(canonicalKey, offset: offset, detected: quotas, context: quotaDefaultContext)
-        applyQuotaSettings(next)
+        performProviderOrderMutation(undoMessage: L("Provider order updated")) { next in
+            next.moveStatusBarProvider(canonicalKey, offset: offset, detected: quotas, context: quotaDefaultContext)
+        }
     }
 
     func toggleTodayCardProvider(_ canonicalKey: String) {

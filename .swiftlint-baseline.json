@@ -7,7 +7,7 @@
         "file": "Sources/ZMeter/AppDelegate.swift",
         "line": 7
       },
-      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 1210 lines",
+      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 1229 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -52,7 +52,7 @@
         "file": "Sources/ZMeter/AppDelegate.swift",
         "line": 1021
       },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 73 lines",
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 74 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
@@ -65,9 +65,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/AppDelegate.swift",
-        "line": 1359
+        "line": 1379
       },
-      "reason": "File should contain 1000 lines or less: currently contains 1359",
+      "reason": "File should contain 1000 lines or less: currently contains 1379",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
@@ -562,7 +562,7 @@
         "file": "Sources/ZMeter/DashboardView.swift",
         "line": 6
       },
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 2301 lines",
+      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 2341 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -605,7 +605,7 @@
       "location": {
         "character": 9,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2219
+        "line": 2261
       },
       "reason": "Types should be nested at most 1 level deep",
       "ruleDescription": "Types should be nested at most 1 level deep, and functions should be nested at most 2 levels deep.",
@@ -620,7 +620,7 @@
       "location": {
         "character": 12,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2230
+        "line": 2272
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 89 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -635,7 +635,7 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2373
+        "line": 2415
       },
       "reason": "Line should be 120 characters or less; currently it has 126 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -650,7 +650,7 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2381
+        "line": 2423
       },
       "reason": "Line should be 120 characters or less; currently it has 126 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -665,7 +665,7 @@
       "location": {
         "character": 12,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2385
+        "line": 2427
       },
       "reason": "Function should have 5 parameters or less: it currently has 7",
       "ruleDescription": "Number of function parameters should be low.",
@@ -680,7 +680,7 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2405
+        "line": 2447
       },
       "reason": "Line should be 120 characters or less; currently it has 125 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -695,7 +695,7 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2413
+        "line": 2455
       },
       "reason": "Line should be 120 characters or less; currently it has 127 characters",
       "ruleDescription": "Lines should not span too many characters.",
@@ -710,7 +710,7 @@
       "location": {
         "character": 12,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 2429
+        "line": 2471
       },
       "reason": "Function should have 5 parameters or less: it currently has 6",
       "ruleDescription": "Number of function parameters should be low.",
@@ -725,7 +725,7 @@
       "location": {
         "character": 24,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 3081
+        "line": 3123
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -740,7 +740,7 @@
       "location": {
         "character": 24,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 3082
+        "line": 3124
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -755,7 +755,7 @@
       "location": {
         "character": 25,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 3096
+        "line": 3138
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -770,7 +770,7 @@
       "location": {
         "character": 24,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 3097
+        "line": 3139
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -785,7 +785,7 @@
       "location": {
         "character": 19,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 3119
+        "line": 3161
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -800,9 +800,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/DashboardView.swift",
-        "line": 3596
+        "line": 3638
       },
-      "reason": "File should contain 1000 lines or less: currently contains 3596",
+      "reason": "File should contain 1000 lines or less: currently contains 3638",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
@@ -1282,7 +1282,7 @@
         "file": "Sources/ZMeter/QuotaSettingsView.swift",
         "line": 8
       },
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 1768 lines",
+      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 1824 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -1295,7 +1295,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/QuotaSettingsView.swift",
-        "line": 1002
+        "line": 1032
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 52 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -1310,9 +1310,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/QuotaSettingsView.swift",
-        "line": 2273
+        "line": 2331
       },
-      "reason": "File should contain 1000 lines or less: currently contains 2273",
+      "reason": "File should contain 1000 lines or less: currently contains 2331",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
@@ -2720,9 +2720,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeterCore/Localization.swift",
-        "line": 995
+        "line": 987
       },
-      "reason": "File should contain 400 lines or less: currently contains 995",
+      "reason": "File should contain 400 lines or less: currently contains 987",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
@@ -2782,7 +2782,7 @@
         "file": "Sources/ZMeterCore/QuotaSettings.swift",
         "line": 197
       },
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 671 lines",
+      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 677 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -2795,9 +2795,9 @@
       "location": {
         "character": 12,
         "file": "Sources/ZMeterCore/QuotaSettings.swift",
-        "line": 361
+        "line": 365
       },
-      "reason": "Initializer body should span 50 lines or less excluding comments and whitespace: currently spans 97 lines",
+      "reason": "Initializer body should span 50 lines or less excluding comments and whitespace: currently spans 100 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
@@ -2810,9 +2810,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeterCore/QuotaSettings.swift",
-        "line": 936
+        "line": 942
       },
-      "reason": "File should contain 400 lines or less: currently contains 936",
+      "reason": "File should contain 400 lines or less: currently contains 942",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",

@@ -215,6 +215,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var statusBarProviderKeys: [String] = []
     public var todayCardProviderKeys: [String] = []
     public var hiddenProviderKeys: [String] = []
+    public var hiddenMetricLabels: [String: [String]] = [:]
     public var hasCustomized: Bool = false
     public var appLanguage: AppLanguagePreference = .system
     public var refreshInterval: RefreshInterval = .auto
@@ -253,6 +254,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         statusBarProviderKeys: [String] = [],
         todayCardProviderKeys: [String] = [],
         hiddenProviderKeys: [String] = [],
+        hiddenMetricLabels: [String: [String]] = [:],
         hasCustomized: Bool = false,
         appLanguage: AppLanguagePreference = .system,
         refreshInterval: RefreshInterval = .auto,
@@ -288,6 +290,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         let cleanedHidden = Self.sanitizeKeys(hiddenProviderKeys, limit: nil)
         let hiddenSet = Set(cleanedHidden)
         self.hiddenProviderKeys = cleanedHidden
+        self.hiddenMetricLabels = Self.sanitizeHiddenMetricLabels(hiddenMetricLabels)
         self.statusBarProviderKeys = Self.sanitizeKeys(
             statusBarProviderKeys.filter { !hiddenSet.contains(QuotaParser.accountKey(for: $0)) },
             limit: Self.maxStatusBarProviders
@@ -333,6 +336,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case statusBarProviderKeys
         case todayCardProviderKeys
         case hiddenProviderKeys
+        case hiddenMetricLabels
         case hasCustomized
         case appLanguage
         case refreshInterval
@@ -384,6 +388,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         let cleanedHidden = Self.sanitizeKeys(rawHidden, limit: nil)
         let hiddenSet = Set(cleanedHidden)
         hiddenProviderKeys = cleanedHidden
+        let rawHiddenMetrics = try container
+            .decodeIfPresent([String: [String]].self, forKey: .hiddenMetricLabels) ?? [:]
+        hiddenMetricLabels = Self.sanitizeHiddenMetricLabels(rawHiddenMetrics)
         let rawBar = try container.decodeIfPresent([String].self, forKey: .statusBarProviderKeys) ?? []
         let rawToday = try container.decodeIfPresent([String].self, forKey: .todayCardProviderKeys) ?? []
         statusBarProviderKeys = Self.sanitizeKeys(
@@ -485,6 +492,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             forKey: .todayCardProviderKeys
         )
         try container.encode(cleanedHidden, forKey: .hiddenProviderKeys)
+        try encodeHiddenMetricsAndRuntime(to: &container)
         try container.encode(hasCustomized, forKey: .hasCustomized)
         try container.encode(appLanguage, forKey: .appLanguage)
         try container.encode(refreshInterval, forKey: .refreshInterval)
@@ -503,10 +511,6 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         try container.encode(Self.sanitizeCustomProviders(customProviders), forKey: .customProviders)
         try encodeSpendCaps(to: &container)
         try container.encode(preferredCurrency, forKey: .preferredCurrency)
-        let sanitizedLocalRuntimes = localRuntimeSettings.sanitized
-        if sanitizedLocalRuntimes != .default {
-            try container.encode(sanitizedLocalRuntimes, forKey: .localRuntimeSettings)
-        }
         try encodePrivacyAndStatusColors(to: &container)
     }
 
@@ -576,6 +580,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         statusBarProviderKeys.removeAll { $0 == key }
         todayCardProviderKeys.removeAll { $0 == key }
         hiddenProviderKeys.removeAll { $0 == key }
+        hiddenMetricLabels.removeValue(forKey: key)
         providerStyles.removeValue(forKey: key)
         if removedFromStatusBar, statusBarProviderKeys.isEmpty, todayCardProviderKeys.isEmpty {
             hasCustomized = false
@@ -637,7 +642,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         return uniqueWindow
     }
 
-    private static func rankWindowQuotas(
+    static func rankWindowQuotas(
         _ quotas: [ProviderQuota],
         context: QuotaDefaultContext
     ) -> [ProviderQuota] {
@@ -908,6 +913,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             statusBarProviderKeys: statusBarProviderKeys,
             todayCardProviderKeys: todayCardProviderKeys,
             hiddenProviderKeys: hiddenProviderKeys,
+            hiddenMetricLabels: hiddenMetricLabels,
             hasCustomized: hasCustomized,
             appLanguage: appLanguage,
             refreshInterval: refreshInterval,

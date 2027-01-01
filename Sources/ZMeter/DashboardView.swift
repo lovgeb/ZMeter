@@ -997,15 +997,16 @@ struct DashboardView: View {
     }
 
     private var resolvedExtraQuotas: [ProviderQuota] {
+        let settings = store.quotaSettings
         if let overrideQuotas {
             let shownKeys = Set(store.statusBarQuotas.map(\.accountKey))
             return overrideQuotas.filter {
                 !shownKeys.contains($0.accountKey)
-                    && !store.quotaSettings.isProviderHidden($0.accountKey)
-                    && !$0.metrics.isEmpty
+                    && !settings.isProviderHidden($0.accountKey)
+                    && !settings.visibleMetrics(for: $0).isEmpty
             }
         }
-        return store.todayCardQuotas
+        return store.todayCardQuotas.filter { !settings.visibleMetrics(for: $0).isEmpty }
     }
 
     static func quotaStaleTitle(
@@ -1673,7 +1674,8 @@ struct DashboardView: View {
         let orientation = store.quotaSettings.quotaOrientation
         let paceSchedule = store.quotaSettings.paceSchedule
         let now = Date()
-        let items: [QuotaRowMetricItem] = quota.metrics.compactMap { metric in
+        let visibleMetrics = store.quotaSettings.visibleMetrics(for: quota)
+        let items: [QuotaRowMetricItem] = visibleMetrics.compactMap { metric in
             Self.quotaRowMetricItem(
                 for: metric,
                 orientation: orientation,
@@ -1688,6 +1690,7 @@ struct DashboardView: View {
                 quota,
                 allQuotas: store.quotas,
                 hidePersonalInfo: store.quotaSettings.hidePersonalInfo,
+                hiddenMetricLabels: store.quotaSettings.hiddenMetricLabels,
                 orientation: orientation,
                 paceSchedule: paceSchedule,
                 resetTimeDisplayStyle: resetStyle,
@@ -2157,6 +2160,7 @@ struct DashboardView: View {
         _ quota: ProviderQuota,
         allQuotas: [ProviderQuota] = [],
         hidePersonalInfo: Bool = false,
+        hiddenMetricLabels: [String: [String]] = [:],
         orientation: StatusBarQuotaOrientation = .remaining,
         paceSchedule: QuotaPaceSchedule = .default,
         resetTimeDisplayStyle: ResetTimeDisplayStyle = .clockTime,
@@ -2165,47 +2169,29 @@ struct DashboardView: View {
         calendar: Calendar = .current,
         locale: Locale? = nil
     ) -> String {
+        let visibleMetrics = QuotaDisplaySettings.visibleMetrics(
+            for: quota,
+            hiddenMetricLabels: hiddenMetricLabels
+        )
+        guard !visibleMetrics.isEmpty else { return "" }
         let resolvedAllQuotas = allQuotas.isEmpty ? [quota] : allQuotas
         var lines = [quota.headerTitle(in: resolvedAllQuotas, hidePersonalInfo: hidePersonalInfo)]
         var usedSchedule = false
-        for metric in quota.metrics {
-            var pieces: [String] = [DirectAPIMetricLabel.localizedLabel(for: metric.label, chinese: chinese)]
-            if let pctText = QuotaOrientationFormatter.labeledPercent(
-                fromRemaining: metric.remainingPercent,
-                orientation: orientation,
-                chinese: chinese
-            ) {
-                pieces.append(pctText)
+        let tooltipContext = OtherQuotaTooltipContext(
+            orientation: orientation,
+            paceSchedule: paceSchedule,
+            resetTimeDisplayStyle: resetTimeDisplayStyle,
+            now: now,
+            chinese: chinese,
+            calendar: calendar,
+            locale: locale
+        )
+        for metric in visibleMetrics {
+            let (text, usesWorkSchedule) = otherQuotaTooltipMetricText(metric, context: tooltipContext)
+            if usesWorkSchedule {
+                usedSchedule = true
             }
-            if let label = metric.remainingLabel, !label.isEmpty {
-                pieces.append("(\(label))")
-            }
-            if let pace = QuotaPaceCalculator.evaluate(
-                   metric: metric,
-                   now: now,
-                   schedule: paceSchedule,
-                   calendar: calendar
-               ),
-               let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: chinese)
-            {
-                if pace.usesWorkSchedule {
-                    usedSchedule = true
-                }
-                pieces.append("· \(summary)")
-            }
-            if let resetText = SharedDateFormatter.resetsLabel(
-                for: metric.resetsAt,
-                style: resetTimeDisplayStyle,
-                now: now,
-                detailed: true,
-                capitalized: false,
-                calendar: calendar,
-                locale: locale,
-                chinese: chinese
-            ) {
-                pieces.append("· \(resetText)")
-            }
-            lines.append(pieces.joined(separator: " "))
+            lines.append(text)
         }
         if usedSchedule {
             let label = L("Pace schedule", chinese: chinese)
@@ -2213,6 +2199,62 @@ struct DashboardView: View {
             lines.append("\(label)\(sep)\(paceSchedule.compactSummary(chinese: chinese))")
         }
         return lines.joined(separator: "\n")
+    }
+
+    private struct OtherQuotaTooltipContext {
+        let orientation: StatusBarQuotaOrientation
+        let paceSchedule: QuotaPaceSchedule
+        let resetTimeDisplayStyle: ResetTimeDisplayStyle
+        let now: Date
+        let chinese: Bool
+        let calendar: Calendar
+        let locale: Locale?
+    }
+
+    private static func otherQuotaTooltipMetricText(
+        _ metric: QuotaMetricItem,
+        context: OtherQuotaTooltipContext
+    ) -> (text: String, usesWorkSchedule: Bool) {
+        var pieces: [String] = [
+            DirectAPIMetricLabel.localizedLabel(for: metric.label, chinese: context.chinese)
+        ]
+        if let pctText = QuotaOrientationFormatter.labeledPercent(
+            fromRemaining: metric.remainingPercent,
+            orientation: context.orientation,
+            chinese: context.chinese
+        ) {
+            pieces.append(pctText)
+        }
+        if let label = metric.remainingLabel, !label.isEmpty {
+            pieces.append("(\(label))")
+        }
+        var usesWorkSchedule = false
+        if let pace = QuotaPaceCalculator.evaluate(
+               metric: metric,
+               now: context.now,
+               schedule: context.paceSchedule,
+               calendar: context.calendar
+           ),
+           let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: context.chinese)
+        {
+            if pace.usesWorkSchedule {
+                usesWorkSchedule = true
+            }
+            pieces.append("· \(summary)")
+        }
+        if let resetText = SharedDateFormatter.resetsLabel(
+            for: metric.resetsAt,
+            style: context.resetTimeDisplayStyle,
+            now: context.now,
+            detailed: true,
+            capitalized: false,
+            calendar: context.calendar,
+            locale: context.locale,
+            chinese: context.chinese
+        ) {
+            pieces.append("· \(resetText)")
+        }
+        return (pieces.joined(separator: " "), usesWorkSchedule)
     }
 
     struct TimeFooterMetrics: Equatable {

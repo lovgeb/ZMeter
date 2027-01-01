@@ -18,6 +18,8 @@ struct QuotaSettingsView: View {
     @State private var showAllMenuBarCandidates = false
     @State private var showAvailableTopBarProviders = false
     @State private var showHiddenProviders = false
+    @State private var dropTargetMenuBarKey: String?
+    @State private var dropTargetTodayCardKey: String?
 
     static let maxInlineUnselectedMenuBarCandidates = 2
 
@@ -239,6 +241,27 @@ struct QuotaSettingsView: View {
         )
 
         return VStack(alignment: .leading, spacing: 16) {
+            if let undoSnapshot = store.providerOrderUndoSnapshot {
+                ProviderOrderUndoBanner(
+                    snapshot: undoSnapshot,
+                    onUndo: {
+                        performMicroAction {
+                            store.undoLastProviderReorder()
+                        }
+                    },
+                    onDismiss: {
+                        performMicroAction {
+                            store.dismissProviderOrderUndoBanner()
+                        }
+                    },
+                    onTimeout: { id in
+                        performMicroAction {
+                            store.dismissProviderOrderUndoBanner(matchingID: id)
+                        }
+                    }
+                )
+            }
+
             SettingsGroupCard(L("MENU BAR")) {
                 if settings.statusBarSourceMode == .autoLimiting {
                     autoLimitingHeaderBadge(colorScheme: colorScheme)
@@ -385,6 +408,13 @@ struct QuotaSettingsView: View {
                                     count: overflowUnselectedCount,
                                     atCapacity: atMenuBarCapacity
                                 )
+                            }
+                            if settings.isStatusBarOrderCustomized(
+                                detected: detected,
+                                context: store.quotaDefaultContext
+                            ) {
+                                CardHairline()
+                                restoreDefaultOrderRow()
                             }
                         }
                     }
@@ -961,7 +991,7 @@ struct QuotaSettingsView: View {
         .overlay { shape.strokeBorder(criticalColor.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5) }
     }
 
-    private func performMicroAction(_ action: () -> Void) {
+    func performMicroAction(_ action: () -> Void) {
         if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
             withAnimation(anim, action)
         } else {
@@ -1284,26 +1314,26 @@ struct QuotaSettingsView: View {
             atCapacity: atCapacity
         )
 
+        let canReorder = item.isSelected && selectedCount > 1
         return HStack(alignment: .center, spacing: 7) {
+            if canReorder { ProviderDragHandle() }
             menuBarRowSelectionButton(
-                item: item,
-                subtitle: subtitle,
-                rowA11y: rowA11y,
-                cannotDeselect: cannotDeselect,
-                atCapacity: atCapacity
+                item: item, subtitle: subtitle, rowA11y: rowA11y, cannotDeselect: cannotDeselect, atCapacity: atCapacity
             )
             menuBarRowTrailingControls(
-                item: item,
-                settings: settings,
-                selectedIndex: selectedIndex,
-                selectedCount: selectedCount,
-                atCapacity: atCapacity
+                item: item, settings: settings, selectedIndex: selectedIndex,
+                selectedCount: selectedCount, atCapacity: atCapacity
             )
         }
         .hoverRowHighlight()
-        .contextMenu {
-            hideProviderContextMenuItem(key: item.key)
+        .providerReorderable(
+            enabled: canReorder, section: .menuBar, key: item.key, dropTargetKey: $dropTargetMenuBarKey
+        ) { sourceKey in
+            guard selectedKeys.contains(sourceKey) else { return false }
+            performMicroAction { store.moveStatusBarProvider(sourceKey, toPositionOf: item.key) }
+            return true
         }
+        .contextMenu { hideProviderContextMenuItem(key: item.key) }
     }
 
     private func menuBarRowSelectionButton(
@@ -1399,6 +1429,10 @@ struct QuotaSettingsView: View {
                         }
                     )
                 )
+            }
+
+            if let quota = item.quota, !quota.metrics.isEmpty {
+                providerVisibleRowsButton(quota: quota, displayName: item.displayName, settings: settings)
             }
 
             if atCapacity {
@@ -1599,7 +1633,19 @@ struct QuotaSettingsView: View {
             VStack(spacing: 4) {
                 ForEach(Array(enabledSupplementary.enumerated()), id: \.element.id) { index, quota in
                     if index > 0 { CardHairline() }
-                    todayCardRow(quota: quota, isOptedIn: true)
+                    todayCardRow(
+                        quota: quota,
+                        isOptedIn: true,
+                        enabledIndex: index,
+                        enabledCount: enabledSupplementary.count
+                    )
+                }
+                if store.quotaSettings.isTodayCardOrderCustomized(
+                    detected: store.quotas,
+                    context: store.quotaDefaultContext
+                ) {
+                    CardHairline()
+                    restoreDefaultOrderRow()
                 }
             }
 
@@ -1793,39 +1839,51 @@ struct QuotaSettingsView: View {
 
     private func todayCardRow(
         quota: ProviderQuota,
-        isOptedIn: Bool
+        isOptedIn: Bool,
+        enabledIndex: Int? = nil,
+        enabledCount: Int = 0
     ) -> some View {
-        let displayTitle = quota.displayTitle(
-            in: store.quotas,
-            hidePersonalInfo: store.quotaSettings.hidePersonalInfo
-        )
+        let settings = store.quotaSettings
+        let displayTitle = quota.displayTitle(in: store.quotas, hidePersonalInfo: settings.hidePersonalInfo)
+        let canReorder = isOptedIn && enabledCount > 1
+        let summaryText = settings.visibleMetrics(for: quota).isEmpty && !quota.metrics.isEmpty
+            ? L("All rows hidden")
+            : Self.metricsSummary(for: quota, orientation: settings.quotaOrientation)
         return HStack(alignment: .center, spacing: 8) {
+            if canReorder { ProviderDragHandle() }
             VStack(alignment: .leading, spacing: 1) {
-                Text(displayTitle)
-                    .font(ZType.rowTitle)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text(Self.metricsSummary(for: quota, orientation: store.quotaSettings.quotaOrientation))
+                Text(displayTitle).font(ZType.rowTitle).foregroundStyle(.primary).lineLimit(1)
+                Text(summaryText)
                     .font(ZType.micro.monospacedDigit())
                     .foregroundStyle(Color.secondary.opacity(0.9))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             Spacer(minLength: 6)
+            if !quota.metrics.isEmpty {
+                providerVisibleRowsButton(quota: quota, displayName: displayTitle, settings: settings)
+            }
+            if canReorder, let idx = enabledIndex {
+                TodayCardReorderButtons(providerName: displayTitle, index: idx, count: enabledCount) { offset in
+                    performMicroAction { store.moveTodayCardProvider(quota.accountKey, offset: offset) }
+                }
+            }
             hideProviderButton(key: quota.accountKey, displayName: displayTitle)
             Toggle(displayTitle, isOn: Binding(
                 get: { isOptedIn },
                 set: { _ in store.toggleTodayCardProvider(quota.accountKey) }
             ))
-            .labelsHidden()
-            .toggleStyle(ZSwitchStyle())
-            .fixedSize()
-            .accessibilityLabel(displayTitle)
+            .labelsHidden().toggleStyle(ZSwitchStyle()).fixedSize().accessibilityLabel(displayTitle)
         }
         .hoverRowHighlight()
-        .contextMenu {
-            hideProviderContextMenuItem(key: quota.accountKey)
+        .providerReorderable(
+            enabled: canReorder, section: .todayCard, key: quota.accountKey, dropTargetKey: $dropTargetTodayCardKey
+        ) { sourceKey in
+            guard store.quotaSettings.todayCardProviderKeys.contains(sourceKey) else { return false }
+            performMicroAction { store.moveTodayCardProvider(sourceKey, toPositionOf: quota.accountKey) }
+            return true
         }
+        .contextMenu { hideProviderContextMenuItem(key: quota.accountKey) }
     }
 
     private func windowSubtitle(

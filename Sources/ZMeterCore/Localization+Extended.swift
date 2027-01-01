@@ -37,5 +37,21 @@ let zhMapExtended: [String: String] = [
     "Used Path (optional)": "已用路径（可选）",
     "Allow local HTTP (localhost / 127.0.0.1)": "允许本地 HTTP（localhost / 127.0.0.1）",
     "Invalid HTTPS endpoint URL": "无效的 HTTPS 端点 URL",
-    "Disallowed HTTP redirect": "不允许的 HTTP 重定向"
+    "Disallowed HTTP redirect": "不允许的 HTTP 重定向",
+    "Status colors": "状态颜色",
+    "High contrast": "高对比度",
+    "Uses 4.5:1 status colors; also enabled automatically with macOS Increase Contrast":
+        "使用 4.5:1 高对比度状态色；开启 macOS 增强对比度时自动生效",
+    "Healthy": "充裕",
+    "Warning": "偏低",
+    "Critical": "告急",
+    "Reset to defaults": "恢复默认",
+    "Restore default order": "恢复默认顺序",
+    "Provider order updated": "提供方顺序已更新",
+    "Provider order restored": "已恢复默认顺序",
+    "Visible rows": "可见配额行",
+    "Visible rows for %@": "%@ 的可见配额行",
+    "Restore defaults": "恢复默认",
+    "All rows hidden": "所有配额行已隐藏",
+    "Drag to reorder": "拖动以调整顺序"
 ]

@@ -97,6 +97,7 @@ final class QuotaStore: ObservableObject {
     @Published var limitingQuotaSelection: LimitingQuotaSelection?
     @Published var isQuotaRefreshing = false
     @Published var quotaStatusNotice: Store.QuotaStatusNotice?
+    @Published var providerOrderUndoSnapshot: ProviderOrderUndoSnapshot?
 
     var onQuotasDidSet: (() -> Void)?
     var onQuotaHealthDidSet: (() -> Void)?
