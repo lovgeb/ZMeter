@@ -7,7 +7,7 @@
         "file": "Sources/ZMeter/AppDelegate.swift",
         "line": 7
       },
-      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 1237 lines",
+      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 1210 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -50,7 +50,7 @@
       "location": {
         "character": 12,
         "file": "Sources/ZMeter/AppDelegate.swift",
-        "line": 1048
+        "line": 1021
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 73 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -65,9 +65,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/AppDelegate.swift",
-        "line": 1386
+        "line": 1359
       },
-      "reason": "File should contain 1000 lines or less: currently contains 1386",
+      "reason": "File should contain 1000 lines or less: currently contains 1359",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
@@ -1340,9 +1340,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/StatusBar.swift",
-        "line": 508
+        "line": 534
       },
-      "reason": "File should contain 400 lines or less: currently contains 508",
+      "reason": "File should contain 400 lines or less: currently contains 534",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
