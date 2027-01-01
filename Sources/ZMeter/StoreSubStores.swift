@@ -47,6 +47,7 @@ final class UsageStore: ObservableObject {
     @Published var customPricingFileNotice: Store.CustomPricingFileNotice?
     @Published var exchangeRates: ExchangeRateTable
     @Published var isRefreshingExchangeRates = false
+    @Published var exchangeRateRefreshError: ExchangeRateRefreshFailure?
     @Published var exportNotice: Store.ExportNotice?
     @Published var isExporting = false
 

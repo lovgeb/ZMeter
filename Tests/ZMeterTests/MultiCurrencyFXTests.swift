@@ -118,47 +118,42 @@ final class MultiCurrencyFXTests: XCTestCase {
         XCTAssertEqual(store.loadCached().source, .bundledFallback)
 
         // First refresh fetches live rates and caches them.
-        let live = await store.refreshIfNeeded(force: false, now: baseTime)
-        XCTAssertEqual(live.source, .live)
-        XCTAssertEqual(live.rate(for: .eur), 0.885, accuracy: 0.0001)
+        let liveResult = await store.refreshIfNeeded(force: false, now: baseTime)
+        XCTAssertNil(liveResult.failure)
+        XCTAssertEqual(liveResult.table.source, .live)
+        XCTAssertEqual(liveResult.table.rate(for: .eur), 0.885, accuracy: 0.0001)
         let countAfterFirst = await transport.callCount
         XCTAssertEqual(countAfterFirst, 1)
 
         // Within 24h TTL, returns cached table without calling transport.
-        let withinTTL = await store.refreshIfNeeded(
-            force: false,
-            now: baseTime.addingTimeInterval(3600)
-        )
-        XCTAssertEqual(withinTTL.source, .cached)
-        XCTAssertEqual(withinTTL.rate(for: .eur), 0.885, accuracy: 0.0001)
+        let withinTTLResult = await store.refreshIfNeeded(force: false, now: baseTime.addingTimeInterval(3600))
+        XCTAssertNil(withinTTLResult.failure)
+        XCTAssertEqual(withinTTLResult.table.source, .cached)
+        XCTAssertEqual(withinTTLResult.table.rate(for: .eur), 0.885, accuracy: 0.0001)
         let countWithinTTL = await transport.callCount
         XCTAssertEqual(countWithinTTL, 1)
 
-        // After 24h TTL, malformed payload keeps last cached table.
+        // After 24h TTL, malformed payload keeps last cached table and reports invalidPayload.
         await transport.setMode(.data(Data("{\"invalid\":true}".utf8)))
-        let afterMalformed = await store.refreshIfNeeded(
-            force: false,
-            now: baseTime.addingTimeInterval(90000)
-        )
-        XCTAssertEqual(afterMalformed.source, .cached)
-        XCTAssertEqual(afterMalformed.rate(for: .eur), 0.885, accuracy: 0.0001)
+        let afterMalformed = await store.refreshIfNeeded(force: false, now: baseTime.addingTimeInterval(90000))
+        XCTAssertEqual(afterMalformed.failure, .invalidPayload)
+        XCTAssertEqual(afterMalformed.table.source, .cached)
+        XCTAssertEqual(afterMalformed.table.rate(for: .eur), 0.885, accuracy: 0.0001)
         let countAfterMalformed = await transport.callCount
         XCTAssertEqual(countAfterMalformed, 2)
 
-        // Network failure keeps last cached table too.
+        // Network failure keeps last cached table and reports HTTP status too.
         await transport.setMode(.error(ExchangeRateError.httpStatus(503)))
-        let afterNetworkError = await store.refreshIfNeeded(
-            force: true,
-            now: baseTime.addingTimeInterval(90100)
-        )
-        XCTAssertEqual(afterNetworkError.source, .cached)
-        XCTAssertEqual(afterNetworkError.rate(for: .eur), 0.885, accuracy: 0.0001)
+        let afterNetworkError = await store.refreshIfNeeded(force: true, now: baseTime.addingTimeInterval(90100))
+        XCTAssertEqual(afterNetworkError.failure, .httpStatus(503))
+        XCTAssertEqual(afterNetworkError.table.source, .cached)
+        XCTAssertEqual(afterNetworkError.table.rate(for: .eur), 0.885, accuracy: 0.0001)
 
         // Freshness labels for same-day live/cached vs offline fallback.
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))
         XCTAssertEqual(
-            live.freshnessLabel(now: baseTime, calendar: utc, chinese: false),
+            liveResult.table.freshnessLabel(now: baseTime, calendar: utc, chinese: false),
             "Daily rates · Updated today"
         )
         XCTAssertEqual(
@@ -392,6 +387,7 @@ extension MultiCurrencyFXTests {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = ExchangeRateStore(defaults: defaults, endpointURL: url, transport: transport)
         let fallback = await store.refreshIfNeeded(force: true)
-        XCTAssertEqual(fallback.source, .bundledFallback)
+        XCTAssertEqual(fallback.table.source, .bundledFallback)
+        XCTAssertEqual(fallback.failure, .invalidPayload)
     }
 }

@@ -373,20 +373,23 @@ public final class ExchangeRateStore: @unchecked Sendable {
     public func refreshIfNeeded(
         force: Bool = false,
         now: Date = Date()
-    ) async -> ExchangeRateTable {
+    ) async -> ExchangeRateRefreshResult {
         let cached = loadCached()
         if !force, !cached.isStale(now: now, ttl: ttl) {
-            return cached
+            return ExchangeRateRefreshResult(table: cached)
         }
         do {
             let data = try await transport.fetchRatesData(from: endpointURL)
             guard let live = ExchangeRatePayloadParser.parse(data, fetchedAt: now) else {
-                return cached
+                return ExchangeRateRefreshResult(table: cached, failure: .invalidPayload)
             }
             save(live)
-            return live
+            return ExchangeRateRefreshResult(table: live)
         } catch {
-            return cached
+            return ExchangeRateRefreshResult(
+                table: cached,
+                failure: ExchangeRateRefreshFailure.from(error)
+            )
         }
     }
 }

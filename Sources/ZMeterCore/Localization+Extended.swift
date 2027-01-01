@@ -53,5 +53,12 @@ let zhMapExtended: [String: String] = [
     "Visible rows for %@": "%@ 的可见配额行",
     "Restore defaults": "恢复默认",
     "All rows hidden": "所有配额行已隐藏",
-    "Drag to reorder": "拖动以调整顺序"
+    "Drag to reorder": "拖动以调整顺序",
+    "Exchange rate refresh failed": "汇率刷新失败",
+    "Couldn't reach the rate service.": "无法连接汇率服务。",
+    "Exchange rate request timed out.": "汇率请求超时。",
+    "Rate service returned HTTP %d.": "汇率服务返回 HTTP %d。",
+    "Received an invalid rate response.": "收到的汇率数据无效。",
+    "Using saved rates.": "当前仍使用已保存的汇率。",
+    "Using offline fallback rates.": "当前仍使用离线备用汇率。"
 ]
