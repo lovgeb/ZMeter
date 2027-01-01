@@ -943,7 +943,13 @@ private let zhMap: [String: String] = [
     "Credits": "额度",
     "Unlimited": "无限制",
     "Show extended quota details": "展开附加配额明细",
-    "Hide extended quota details": "收起附加配额明细"
+    "Hide extended quota details": "收起附加配额明细",
+    "Cycle Provider": "切换服务商",
+    "Switch menu bar provider without activating app": "无需激活应用即可切换菜单栏服务商",
+    "Search settings…": "搜索设置…",
+    "No matching settings": "未找到匹配的设置",
+    "Try searching by tab, section, provider name, or CLI alias": "可按标签页、分组、服务商名称或 CLI 别名搜索",
+    "HIDDEN PROVIDERS": "已隐藏的服务商"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

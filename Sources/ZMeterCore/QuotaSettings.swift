@@ -222,6 +222,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var keepAwakeCooldownMinutes: Int = QuotaDisplaySettings.defaultKeepAwakeCooldownMinutes
     public var keepAwakePreventDisplaySleep: Bool = false
     public var globalHotkey: GlobalHotkey? = .defaultToggle
+    public var cycleProviderHotkey: GlobalHotkey?
     public var providerStatusChecksEnabled: Bool = true
     public var paceSchedule: QuotaPaceSchedule = .default
     public var localAPIEnabled: Bool = false
@@ -257,6 +258,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         keepAwakeCooldownMinutes: Int = QuotaDisplaySettings.defaultKeepAwakeCooldownMinutes,
         keepAwakePreventDisplaySleep: Bool = false,
         globalHotkey: GlobalHotkey? = .defaultToggle,
+        cycleProviderHotkey: GlobalHotkey? = nil,
         providerStatusChecksEnabled: Bool = true,
         paceSchedule: QuotaPaceSchedule = .default,
         localAPIEnabled: Bool = false,
@@ -297,6 +299,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.keepAwakeCooldownMinutes = Self.sanitizeKeepAwakeCooldown(keepAwakeCooldownMinutes)
         self.keepAwakePreventDisplaySleep = keepAwakePreventDisplaySleep
         self.globalHotkey = globalHotkey?.sanitized
+        self.cycleProviderHotkey = cycleProviderHotkey?.sanitized
         self.providerStatusChecksEnabled = providerStatusChecksEnabled
         self.paceSchedule = paceSchedule.sanitized
         self.localAPIEnabled = localAPIEnabled
@@ -312,7 +315,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.disableKeychainAccess = disableKeychainAccess
     }
 
-    private enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, CodingKey {
         case statusBarSourceMode
         case statusBarLayoutMode
         case statusBarStyle
@@ -331,6 +334,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case keepAwakeCooldownMinutes
         case keepAwakePreventDisplaySleep
         case globalHotkey
+        case cycleProviderHotkey
         case providerStatusChecksEnabled
         case paceSchedule
         case localAPIEnabled
@@ -401,11 +405,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             Bool.self,
             forKey: .keepAwakePreventDisplaySleep
         ) ?? false
-        if container.contains(.globalHotkey) {
-            globalHotkey = try container.decodeIfPresent(GlobalHotkey.self, forKey: .globalHotkey)?.sanitized
-        } else {
-            globalHotkey = .defaultToggle
-        }
+        let decodedHotkeys = try Self.decodeHotkeys(from: container)
+        globalHotkey = decodedHotkeys.toggle
+        cycleProviderHotkey = decodedHotkeys.cycle
         providerStatusChecksEnabled = try container.decodeIfPresent(
             Bool.self,
             forKey: .providerStatusChecksEnabled
@@ -484,7 +486,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             forKey: .keepAwakeCooldownMinutes
         )
         try container.encode(keepAwakePreventDisplaySleep, forKey: .keepAwakePreventDisplaySleep)
-        try container.encode(globalHotkey?.sanitized, forKey: .globalHotkey)
+        try encodeHotkeys(to: &container)
         try container.encode(providerStatusChecksEnabled, forKey: .providerStatusChecksEnabled)
         try container.encode(paceSchedule.sanitized, forKey: .paceSchedule)
         try container.encode(localAPIEnabled, forKey: .localAPIEnabled)
@@ -921,6 +923,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             keepAwakeCooldownMinutes: keepAwakeCooldownMinutes,
             keepAwakePreventDisplaySleep: keepAwakePreventDisplaySleep,
             globalHotkey: globalHotkey?.sanitized,
+            cycleProviderHotkey: cycleProviderHotkey?.sanitized,
             providerStatusChecksEnabled: providerStatusChecksEnabled,
             paceSchedule: paceSchedule.sanitized,
             localAPIEnabled: localAPIEnabled,

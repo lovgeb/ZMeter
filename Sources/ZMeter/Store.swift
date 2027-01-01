@@ -485,6 +485,11 @@ final class Store: ObservableObject {
         set { settingsStore.globalHotkeyState = newValue }
     }
 
+    var cycleProviderHotkeyState: GlobalHotkeyRegistrationState {
+        get { settingsStore.cycleProviderHotkeyState }
+        set { settingsStore.cycleProviderHotkeyState = newValue }
+    }
+
     var isRecordingGlobalHotkey: Bool {
         get { settingsStore.isRecordingGlobalHotkey }
         set { settingsStore.isRecordingGlobalHotkey = newValue }
@@ -503,6 +508,16 @@ final class Store: ObservableObject {
     var pendingSettingsSectionAnchor: SettingsSectionAnchor? {
         get { settingsStore.pendingSettingsSectionAnchor }
         set { settingsStore.pendingSettingsSectionAnchor = newValue }
+    }
+
+    var settingsSearchQuery: String {
+        get { settingsStore.settingsSearchQuery }
+        set { settingsStore.settingsSearchQuery = newValue }
+    }
+
+    var settingsSearchFocusRequestID: Int {
+        get { settingsStore.settingsSearchFocusRequestID }
+        set { settingsStore.settingsSearchFocusRequestID = newValue }
     }
 
     var settingsAPIKeyInput: String {
@@ -744,6 +759,8 @@ final class Store: ObservableObject {
     var onOpenSettings: ((SettingsTab?) -> Void)?
     var onGlobalHotkeyCommit: ((GlobalHotkey?) -> Bool)?
     var onGlobalHotkeyChange: ((GlobalHotkey?) -> Void)?
+    var onCycleProviderHotkeyCommit: ((GlobalHotkey?) -> Bool)?
+    var onCycleProviderHotkeyChange: ((GlobalHotkey?) -> Void)?
     var onGlobalHotkeyCaptureChange: ((Bool) -> Void)?
     var onDismissPopover: (() -> Void)?
 
@@ -772,6 +789,7 @@ final class Store: ObservableObject {
 
     func closeSettings() {
         pendingSettingsSectionAnchor = nil
+        settingsSearchQuery = ""
         isShowingSettings = false
     }
 
@@ -2470,6 +2488,16 @@ final class Store: ObservableObject {
             sanitized = nil
         }
 
+        if let sanitized, sanitized == quotaSettings.cycleProviderHotkey {
+            onGlobalHotkeyCaptureChange?(false)
+            globalHotkeyState = .conflict(
+                rejected: sanitized,
+                retained: quotaSettings.globalHotkey,
+                status: GlobalHotkeyManager.conflictStatus
+            )
+            return false
+        }
+
         if let onGlobalHotkeyCommit {
             guard onGlobalHotkeyCommit(sanitized) else {
                 return false
@@ -3513,6 +3541,11 @@ final class Store: ObservableObject {
             _ = onGlobalHotkeyCommit(quotaSettings.globalHotkey)
         } else {
             onGlobalHotkeyChange?(quotaSettings.globalHotkey)
+        }
+        if let onCycleProviderHotkeyCommit {
+            _ = onCycleProviderHotkeyCommit(quotaSettings.cycleProviderHotkey)
+        } else {
+            onCycleProviderHotkeyChange?(quotaSettings.cycleProviderHotkey)
         }
         persistSnapshotCache()
         syncWidgetSnapshot()
