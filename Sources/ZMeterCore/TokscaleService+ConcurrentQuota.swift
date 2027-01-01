@@ -33,6 +33,7 @@ extension TokscaleService {
         profiles: [AccountProfile],
         customProviders: [CustomProviderEntry] = [],
         extraEnv: [String: String],
+        ignoreBackoff: Bool = false,
         queue: DispatchQueue
     ) -> ConcurrentQuotaFetchResults {
         let group = DispatchGroup()
@@ -42,6 +43,7 @@ extension TokscaleService {
         enqueueSecondaryQuotaSources(
             profiles: profiles,
             customProviders: customProviders,
+            ignoreBackoff: ignoreBackoff,
             into: group,
             on: queue,
             collector: collector
@@ -80,6 +82,7 @@ extension TokscaleService {
     private func enqueueSecondaryQuotaSources(
         profiles: [AccountProfile],
         customProviders: [CustomProviderEntry] = [],
+        ignoreBackoff: Bool,
         into group: DispatchGroup,
         on queue: DispatchQueue,
         collector: QuotaResultsCollector
@@ -97,6 +100,7 @@ extension TokscaleService {
             enqueueDirectAPIBalances(
                 profiles: profiles,
                 customProviders: customProviders,
+                ignoreBackoff: ignoreBackoff,
                 into: group,
                 on: queue
             ) { value in
@@ -106,7 +110,12 @@ extension TokscaleService {
         group.enter()
         queue.async { [self] in
             defer { group.leave() }
-            enqueueWebSessionQuotas(profiles: profiles, into: group, on: queue) { value in
+            enqueueWebSessionQuotas(
+                profiles: profiles,
+                ignoreBackoff: ignoreBackoff,
+                into: group,
+                on: queue
+            ) { value in
                 collector.update { $0.webSession = value }
             }
         }
@@ -124,6 +133,7 @@ extension TokscaleService {
 
     func enqueueWebSessionQuotas(
         profiles: [AccountProfile],
+        ignoreBackoff: Bool = false,
         into group: DispatchGroup,
         on queue: DispatchQueue,
         completion: @escaping ([(provider: String, result: Result<[ProviderQuota], Error>)]) -> Void
@@ -140,6 +150,9 @@ extension TokscaleService {
             group: group,
             runner: directAPIResponseRunner,
             cursorStateDBURL: cursorStateDBURL,
+            backoffStore: backoffStore,
+            ignoreBackoff: ignoreBackoff,
+            now: now(),
             completion: completion
         )
     }
@@ -148,6 +161,7 @@ extension TokscaleService {
         profiles: [AccountProfile],
         customProviders: [CustomProviderEntry] = [],
         extraEnv: [String: String],
+        ignoreBackoff: Bool = false,
         queue: DispatchQueue
     ) async -> ConcurrentQuotaFetchResults {
         async let tokscale = runOnDispatchQueue(queue) { [self] in
@@ -163,9 +177,10 @@ extension TokscaleService {
         async let profileResults = pollActiveProfilesAsync(profiles, on: queue)
         async let directAPI = pollDirectAPIBalancesAsync(
             profiles: profiles,
-            customProviders: customProviders
+            customProviders: customProviders,
+            ignoreBackoff: ignoreBackoff
         )
-        async let webSession = pollWebSessionQuotasAsync(profiles: profiles)
+        async let webSession = pollWebSessionQuotasAsync(profiles: profiles, ignoreBackoff: ignoreBackoff)
 
         let (profileTok, profileOmp) = await profileResults
         return await ConcurrentQuotaFetchResults(

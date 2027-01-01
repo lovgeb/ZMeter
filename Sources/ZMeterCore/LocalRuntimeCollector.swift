@@ -41,7 +41,7 @@ public final class LocalRuntimeCollector: @unchecked Sendable {
     private var states: [LocalRuntimeKind: RuntimePollState] = [:]
     private let logQueue = DispatchQueue(label: "zmeter.local-runtime.logs", qos: .utility)
     private let logReader = LocalRuntimeIncrementalLogReader()
-    private let transport: LocalRuntimeHTTPTransport
+    private let transport: LocalRuntimeDetailedTransport
     private let timeout: TimeInterval
     private let lmStudioLogsDirectory: URL
     private let omlxLogFile: URL
@@ -54,9 +54,21 @@ public final class LocalRuntimeCollector: @unchecked Sendable {
         lmStudioLogsDirectory: URL = LocalRuntimeLogParser.defaultLMStudioLogsDirectory,
         omlxLogFile: URL = LocalRuntimeLogParser.defaultOMLXLogFile,
         now: (@Sendable () -> Date)? = nil,
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        detailedTransport: LocalRuntimeDetailedTransport? = nil
     ) {
-        self.transport = transport ?? Self.defaultHTTPTransport
+        if let detailedTransport {
+            self.transport = detailedTransport
+        } else if let transport {
+            self.transport = { url, timeout in
+                if let (data, statusCode) = await transport(url, timeout) {
+                    return .response(data, statusCode)
+                }
+                return .connectionFailed
+            }
+        } else {
+            self.transport = Self.defaultDetailedHTTPTransport
+        }
         self.timeout = min(max(0.1, timeout), Self.defaultProbeTimeout)
         self.lmStudioLogsDirectory = lmStudioLogsDirectory
         self.omlxLogFile = omlxLogFile
@@ -138,7 +150,7 @@ public final class LocalRuntimeCollector: @unchecked Sendable {
             return backoffSnapshot
         }
 
-        let probed: LocalRuntimeSnapshot? = switch target.kind {
+        let probeResult: Result<LocalRuntimeSnapshot, LocalRuntimeStatusReason> = switch target.kind {
         case .ollama:
             await probeOllama(port: target.port, now: now)
         case .lmstudio:
@@ -147,13 +159,14 @@ public final class LocalRuntimeCollector: @unchecked Sendable {
             await probeOMLX(port: target.port, now: now)
         }
 
-        if let snapshot = probed {
+        switch probeResult {
+        case let .success(snapshot):
             recordSuccess(snapshot)
             return snapshot
+        case let .failure(reason):
+            let dailyTokens = await readDailyTokens(for: target.kind, now: now)
+            return recordFailure(for: target, reason: reason, dailyTokens: dailyTokens, now: now)
         }
-
-        let dailyTokens = await readDailyTokens(for: target.kind, now: now)
-        return recordFailure(for: target, dailyTokens: dailyTokens, now: now)
     }
 
     private func clearUnmonitoredStates(keeping monitored: Set<LocalRuntimeKind>) {
@@ -174,10 +187,12 @@ public final class LocalRuntimeCollector: @unchecked Sendable {
               let nextAllowed = state.nextAllowedPollAt,
               now < nextAllowed else { return nil }
         let existingTokens = state.lastSnapshot?.dailyTokens ?? 0
+        let existingReason = state.lastSnapshot?.statusReason ?? .stopped
         return LocalRuntimeSnapshot(
             kind: target.kind,
             port: target.port,
             isRunning: false,
+            statusReason: existingReason,
             loadedModels: [],
             availableModelCount: 0,
             dailyTokens: existingTokens,
@@ -198,6 +213,7 @@ public final class LocalRuntimeCollector: @unchecked Sendable {
 
     private func recordFailure(
         for target: LocalRuntimeTarget,
+        reason: LocalRuntimeStatusReason,
         dailyTokens: Int,
         now: Date
     ) -> LocalRuntimeSnapshot {
@@ -205,6 +221,7 @@ public final class LocalRuntimeCollector: @unchecked Sendable {
             kind: target.kind,
             port: target.port,
             isRunning: false,
+            statusReason: reason,
             loadedModels: [],
             availableModelCount: 0,
             dailyTokens: dailyTokens,
@@ -238,15 +255,24 @@ public final class LocalRuntimeCollector: @unchecked Sendable {
         return cleared
     }
 
-    func fetchLoopback(port: Int, path: String) async -> (Data, Int)? {
+    func fetchLoopbackDetailed(port: Int, path: String) async -> LocalRuntimeTransportOutcome {
         guard let url = Self.makeLoopbackURL(port: port, path: path), Self.isLoopbackURL(url) else {
-            return nil
+            return .invalidResponse
         }
         return await transport(url, timeout)
     }
 
-    private static let defaultHTTPTransport: LocalRuntimeHTTPTransport = { url, timeout in
-        await fetchLoopbackHTTP(url: url, timeout: timeout, session: sharedLoopbackSession)
+    func fetchLoopback(port: Int, path: String) async -> (Data, Int)? {
+        switch await fetchLoopbackDetailed(port: port, path: path) {
+        case let .response(data, statusCode):
+            (data, statusCode)
+        case .timedOut, .connectionFailed, .invalidResponse:
+            nil
+        }
+    }
+
+    private static let defaultDetailedHTTPTransport: LocalRuntimeDetailedTransport = { url, timeout in
+        await fetchLoopbackHTTPDetailed(url: url, timeout: timeout, session: sharedLoopbackSession)
     }
 }
 

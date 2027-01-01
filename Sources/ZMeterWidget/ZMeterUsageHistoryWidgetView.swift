@@ -79,11 +79,12 @@ struct ZMeterUsageHistoryWidgetView: View {
         let todayText = "\(SharedTokenFormatter.tokens(todayTokens)) \(L("today"))"
         let avgText = "\(widgetL("Avg", zh: "日均")) \(SharedTokenFormatter.tokens(averageTokens))/d"
 
-        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+        return HStack(alignment: .center, spacing: 6) {
             Text(widgetL("Usage History", zh: "用量趋势"))
                 .font(.system(size: isLarge ? 15 : 14, weight: .semibold, design: .rounded))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
+                .minimumScaleFactor(0.85)
 
             if snapshot.isStale(now: now) {
                 ZMeterWidgetStaleBadge(
@@ -96,7 +97,7 @@ struct ZMeterUsageHistoryWidgetView: View {
 
             Spacer(minLength: 4)
 
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(todayText)
                     .font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
                     .foregroundStyle(positiveColor)
@@ -106,7 +107,9 @@ struct ZMeterUsageHistoryWidgetView: View {
                     .foregroundStyle(.secondary)
             }
             .lineLimit(1)
-            .minimumScaleFactor(0.8)
+            .minimumScaleFactor(0.75)
+
+            ZMeterWidgetRefreshButton()
         }
     }
 

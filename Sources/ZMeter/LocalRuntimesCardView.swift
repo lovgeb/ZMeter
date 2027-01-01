@@ -8,7 +8,7 @@ struct LocalRuntimesCardView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var liveActivityStore: LiveActivityStore
     @EnvironmentObject var quotaStore: QuotaStore
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorScheme) var colorScheme
 
     private static let maxDisplayedModelsPerRuntime = 4
 
@@ -72,6 +72,8 @@ struct LocalRuntimesCardView: View {
                     .foregroundStyle(isLive ? statusColor : .secondary)
                     .lineLimit(1)
             }
+
+            headerActionButtons()
         }
     }
 
@@ -97,7 +99,10 @@ struct LocalRuntimesCardView: View {
     ) -> some View {
         let dailyTokens = snapshot?.dailyTokens ?? 0
         let port = snapshot?.port ?? store.quotaSettings.localRuntimeSettings.port(for: kind)
-        let showPort = port != kind.defaultPort
+        let reason = snapshot?.statusReason ?? (isRunning ? .running : .stopped)
+        let showPort = port != kind.defaultPort || reason.isError
+        let dotColor = statusDotColor(for: reason, isRunning: isRunning)
+        let tooltip = Self.statusTooltip(for: snapshot, port: port)
 
         return HStack(alignment: .center, spacing: 6) {
             AgentIconView(clientID: kind.rawValue, size: 14)
@@ -107,7 +112,7 @@ struct LocalRuntimesCardView: View {
                 .lineLimit(1)
 
             Circle()
-                .fill(isRunning ? ZColor.positive(for: colorScheme) : Color.secondary.opacity(0.42))
+                .fill(dotColor)
                 .frame(width: 5.5, height: 5.5)
 
             if showPort {
@@ -118,14 +123,21 @@ struct LocalRuntimesCardView: View {
             }
 
             Spacer(minLength: 6)
-            runtimeSummaryMetric(dailyTokens: dailyTokens, snapshot: snapshot, isRunning: isRunning)
+            runtimeSummaryMetric(
+                dailyTokens: dailyTokens,
+                snapshot: snapshot,
+                reason: reason,
+                isRunning: isRunning
+            )
         }
+        .help(tooltip ?? "")
     }
 
     @ViewBuilder
     private func runtimeSummaryMetric(
         dailyTokens: Int,
         snapshot: LocalRuntimeSnapshot?,
+        reason: LocalRuntimeStatusReason,
         isRunning: Bool
     ) -> some View {
         if dailyTokens > 0 {
@@ -138,11 +150,16 @@ struct LocalRuntimesCardView: View {
                 .font(ZType.captionSemibold.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-        } else {
-            Text(isRunning ? L("No models loaded") : L("Server stopped"))
+        } else if isRunning {
+            Text(L("No models loaded"))
                 .font(ZType.micro)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+        } else {
+            HStack(alignment: .center, spacing: 5) {
+                runtimeStatusPill(for: reason)
+                runtimeRecoveryActionButton(for: reason)
+            }
         }
     }
 

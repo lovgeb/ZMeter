@@ -26,7 +26,7 @@ public extension DirectAPIBalancePoller {
             httpShouldHandleCookies: false,
             runner: runner
         )
-        try validateSuccessStatus(response.statusCode)
+        try validateSuccessStatus(response.statusCode, retryAfter: response.retryAfter)
         return try parseCopilotQuota(data: response.body)
     }
 
@@ -52,7 +52,7 @@ public extension DirectAPIBalancePoller {
             httpShouldHandleCookies: false,
             runner: runner
         )
-        try validateSuccessStatus(response.statusCode)
+        try validateSuccessStatus(response.statusCode, retryAfter: response.retryAfter)
         return try parseCopilotQuota(data: response.body)
     }
 

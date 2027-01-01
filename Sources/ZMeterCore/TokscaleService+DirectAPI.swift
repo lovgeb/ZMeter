@@ -10,7 +10,8 @@ extension TokscaleService {
 
     func pollDirectAPIBalancesAsync(
         profiles: [AccountProfile],
-        customProviders: [CustomProviderEntry] = []
+        customProviders: [CustomProviderEntry] = [],
+        ignoreBackoff: Bool = false
     ) async -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
         let pausedDirectProviders = Set(
             profiles
@@ -24,13 +25,17 @@ extension TokscaleService {
             pausedProviderKeys: pausedDirectProviders,
             customProviders: customProviders,
             runner: resolvedAsyncDirectAPIRunner,
-            ghAuthTokenProvider: ghAuthTokenProvider
+            ghAuthTokenProvider: ghAuthTokenProvider,
+            backoffStore: backoffStore,
+            ignoreBackoff: ignoreBackoff,
+            now: now()
         )
     }
 
     func enqueueDirectAPIBalances(
         profiles: [AccountProfile],
         customProviders: [CustomProviderEntry] = [],
+        ignoreBackoff: Bool = false,
         into group: DispatchGroup,
         on queue: DispatchQueue,
         completion: @escaping ([(provider: String, result: Result<[ProviderQuota], Error>)]) -> Void
@@ -50,6 +55,9 @@ extension TokscaleService {
             group: group,
             runner: directAPIResponseRunner,
             ghAuthTokenProvider: ghAuthTokenProvider,
+            backoffStore: backoffStore,
+            ignoreBackoff: ignoreBackoff,
+            now: now(),
             completion: completion
         )
     }
@@ -57,6 +65,7 @@ extension TokscaleService {
     func pollDirectAPIBalances(
         profiles: [AccountProfile],
         customProviders: [CustomProviderEntry] = [],
+        ignoreBackoff: Bool = false,
         queue: DispatchQueue
     ) -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
         let group = DispatchGroup()
@@ -65,6 +74,7 @@ extension TokscaleService {
         enqueueDirectAPIBalances(
             profiles: profiles,
             customProviders: customProviders,
+            ignoreBackoff: ignoreBackoff,
             into: group,
             on: queue
         ) { snapshot in

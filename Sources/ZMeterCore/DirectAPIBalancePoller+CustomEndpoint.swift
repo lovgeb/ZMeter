@@ -52,7 +52,7 @@ public extension DirectAPIBalancePoller {
             try DirectAPIHTTPTransport.performRequest(req, allowLoopbackHTTP: endpoint.allowLoopbackHTTP)
         }
         let response = try QuotaPollingSupport.executeMappedRequest(request, runner: execute)
-        try validateSuccessStatus(response.statusCode)
+        try validateSuccessStatus(response.statusCode, retryAfter: response.retryAfter)
         return try CustomEndpointJSONExtractor.parseQuota(data: response.body, entry: entry, endpoint: endpoint)
     }
 
@@ -86,7 +86,7 @@ public extension DirectAPIBalancePoller {
         } catch {
             throw DirectAPIHTTPTransport.mapTransportError(error)
         }
-        try validateSuccessStatus(response.statusCode)
+        try validateSuccessStatus(response.statusCode, retryAfter: response.retryAfter)
         return try CustomEndpointJSONExtractor.parseQuota(data: response.body, entry: entry, endpoint: endpoint)
     }
 }

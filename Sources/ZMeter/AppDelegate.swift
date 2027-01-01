@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
 
     let store: Store
     let hotkeyManager: GlobalHotkeyManager
+    let cycleProviderHotkeyManager: GlobalHotkeyManager
     var statusItem: NSStatusItem?
     var providerStatusItemOrder: [String] = []
     var providerStatusItems: [String: ProviderStatusItemController] = [:]
@@ -64,10 +65,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         now: @escaping () -> Date = Date.init,
         deepLinkRefreshCooldown: TimeInterval = AppDelegate.defaultDeepLinkRefreshCooldown,
         activateApp: (@MainActor () -> Void)? = nil,
-        hotkeyManager: GlobalHotkeyManager? = nil
+        hotkeyManager: GlobalHotkeyManager? = nil,
+        cycleProviderHotkeyManager: GlobalHotkeyManager? = nil
     ) {
         self.store = store
         self.hotkeyManager = hotkeyManager ?? GlobalHotkeyManager()
+        self.cycleProviderHotkeyManager = cycleProviderHotkeyManager
+            ?? GlobalHotkeyManager(hotKeyID: GlobalHotkeyManager.cycleProviderHotKeyID)
         self.now = now
         self.deepLinkRefreshCooldown = deepLinkRefreshCooldown
         self.activateApp = activateApp ?? { NSApp.activate(ignoringOtherApps: true) }
@@ -134,6 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         store.stopLocalAPIServer()
         store.releaseKeepAwake()
         hotkeyManager.unregister()
+        cycleProviderHotkeyManager.unregister()
         if ModalPanelCoordinator.suspender === self {
             ModalPanelCoordinator.suspender = nil
         }
@@ -392,24 +397,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         }
     }
 
-    private func setupGlobalHotkey() {
+    func setupGlobalHotkey() {
         hotkeyManager.onTrigger = { [weak self] in
             self?.togglePopover(activateOnOpen: true)
         }
         hotkeyManager.onStateChange = { [weak self] state in
             self?.store.globalHotkeyState = state
         }
+        cycleProviderHotkeyManager.onTrigger = { [weak self] in
+            self?.store.cyclePrimaryTrackedProvider(step: 1)
+        }
+        cycleProviderHotkeyManager.onStateChange = { [weak self] state in
+            self?.store.cycleProviderHotkeyState = state
+        }
         store.onGlobalHotkeyCommit = { [weak self] hotkey in
             guard let self else { return false }
             let accepted = hotkeyManager.update(hotkey: hotkey, resumeIfPaused: true)
+            cycleProviderHotkeyManager.resume()
             store.globalHotkeyState = hotkeyManager.state
+            return accepted
+        }
+        store.onCycleProviderHotkeyCommit = { [weak self] hotkey in
+            guard let self else { return false }
+            let accepted = cycleProviderHotkeyManager.update(hotkey: hotkey, resumeIfPaused: true)
+            hotkeyManager.resume()
+            store.cycleProviderHotkeyState = cycleProviderHotkeyManager.state
             return accepted
         }
         store.onGlobalHotkeyCaptureChange = { [weak self] capturing in
             if capturing {
                 self?.hotkeyManager.pause()
+                self?.cycleProviderHotkeyManager.pause()
             } else {
                 self?.hotkeyManager.resume()
+                self?.cycleProviderHotkeyManager.resume()
             }
         }
         store.onDismissPopover = { [weak self] in
@@ -417,6 +438,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         }
         hotkeyManager.update(hotkey: store.quotaSettings.globalHotkey)
         store.globalHotkeyState = hotkeyManager.state
+        cycleProviderHotkeyManager.update(hotkey: store.quotaSettings.cycleProviderHotkey)
+        store.cycleProviderHotkeyState = cycleProviderHotkeyManager.state
     }
 
     func togglePopover(activateOnOpen: Bool = true, relativeTo button: NSStatusBarButton? = nil) {
@@ -902,6 +925,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
             handlePopoverEscapeKey(event: event)
             return nil
         }
+        if handlePopoverExtendedKeyEvent(event) {
+            return nil
+        }
         guard let command = AppShortcutCommand.match(event: event) else {
             return event
         }
@@ -1038,6 +1064,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         usageHeaderLines: [String]? = nil,
         allQuotas: [ProviderQuota] = [],
         hidePersonalInfo: Bool = false,
+        hiddenMetricLabels: [String: [String]] = [:],
         chinese: Bool = prefersChinese,
         calendar: Calendar = .current,
         now: Date = Date()
@@ -1086,6 +1113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
             paceSchedule: paceSchedule,
             allQuotas: resolvedAllQuotas,
             hidePersonalInfo: hidePersonalInfo,
+            hiddenMetricLabels: hiddenMetricLabels,
             chinese: chinese,
             calendar: calendar,
             now: now
@@ -1127,6 +1155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         let paceSchedule: QuotaPaceSchedule
         let allQuotas: [ProviderQuota]
         let hidePersonalInfo: Bool
+        let hiddenMetricLabels: [String: [String]]
         let chinese: Bool
         let calendar: Calendar
         let now: Date
@@ -1199,47 +1228,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         context: TooltipSectionContext,
         to lines: inout [String]
     ) {
-        guard !quotas.isEmpty else { return }
+        let entries = quotas.compactMap { quota -> (ProviderQuota, [QuotaMetricItem])? in
+            let visible = QuotaDisplaySettings.visibleMetrics(
+                for: quota,
+                hiddenMetricLabels: context.hiddenMetricLabels
+            )
+            return visible.isEmpty ? nil : (quota, visible)
+        }
+        guard !entries.isEmpty else { return }
         lines.append("")
         lines.append(title)
-        for (index, quota) in quotas.enumerated() {
+        for (index, entry) in entries.enumerated() {
+            let (quota, metrics) = entry
             if index > 0 {
                 lines.append("")
             }
             lines.append(quota.headerTitle(in: context.allQuotas, hidePersonalInfo: context.hidePersonalInfo))
-            for metric in quota.metrics {
-                let value = context.quotaOrientation.displayedPercent(fromRemaining: metric.remainingPercent)
-                    .flatMap(SafeNumerics.clampedRoundedPercent)
-                    .map { pct in
-                        switch context.quotaOrientation {
-                        case .remaining:
-                            context.chinese ? "剩 \(pct)%" : "\(pct)% left"
-                        case .used:
-                            context.chinese ? "已用 \(pct)%" : "\(pct)% used"
-                        }
-                    } ?? (metric.remainingLabel ?? "")
-                guard !value.isEmpty else { continue }
-                var line = "\(metric.label) \(value)"
-                if let pace = QuotaPaceCalculator.evaluate(
-                       metric: metric,
-                       now: context.now,
-                       schedule: context.paceSchedule,
-                       calendar: context.calendar
-                   ),
-                   let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: context.chinese)
-                {
-                    line += " · \(summary)"
+            for metric in metrics {
+                if let line = formatQuotaMetricLine(metric, context: context) {
+                    lines.append(line)
                 }
-                line += resetsSuffix(
-                    metric.resetsAt,
-                    style: context.resetTimeDisplayStyle,
-                    now: context.now,
-                    chinese: context.chinese,
-                    calendar: context.calendar
-                )
-                lines.append(line)
             }
         }
+    }
+
+    private static func formatQuotaMetricLine(
+        _ metric: QuotaMetricItem,
+        context: TooltipSectionContext
+    ) -> String? {
+        let value = context.quotaOrientation.displayedPercent(fromRemaining: metric.remainingPercent)
+            .flatMap(SafeNumerics.clampedRoundedPercent)
+            .map { pct in
+                switch context.quotaOrientation {
+                case .remaining:
+                    context.chinese ? "剩 \(pct)%" : "\(pct)% left"
+                case .used:
+                    context.chinese ? "已用 \(pct)%" : "\(pct)% used"
+                }
+            } ?? (metric.remainingLabel ?? "")
+        guard !value.isEmpty else { return nil }
+        var line = "\(metric.label) \(value)"
+        if let pace = QuotaPaceCalculator.evaluate(
+               metric: metric,
+               now: context.now,
+               schedule: context.paceSchedule,
+               calendar: context.calendar
+           ),
+           let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: context.chinese)
+        {
+            line += " · \(summary)"
+        }
+        line += resetsSuffix(
+            metric.resetsAt,
+            style: context.resetTimeDisplayStyle,
+            now: context.now,
+            chinese: context.chinese,
+            calendar: context.calendar
+        )
+        return line
     }
 
     private static func resetsSuffix(

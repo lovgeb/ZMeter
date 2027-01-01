@@ -19,16 +19,28 @@ public struct URLSessionProviderStatusTransport: ProviderStatusTransport {
     public static let defaultMaxResponseBytes = 1_048_576
     public static let defaultMaxRedirects = 3
 
-    private let session: URLSession
+    private static let sharedSessionPool = ProxyAwareSessionPool {
+        BoundedHTTPTransport.makeHardenedSessionConfiguration(timeout: defaultTimeout)
+    }
+
+    static var sharedSession: URLSession {
+        sharedSessionPool.currentSession
+    }
+
+    private let customSession: URLSession?
     private let maxResponseBytes: Int
     private let maxRedirects: Int
 
+    var activeSession: URLSession {
+        customSession ?? Self.sharedSession
+    }
+
     public init(
-        session: URLSession = URLSessionProviderStatusTransport.makeDefaultSession(),
+        session: URLSession? = nil,
         maxResponseBytes: Int = URLSessionProviderStatusTransport.defaultMaxResponseBytes,
         maxRedirects: Int = URLSessionProviderStatusTransport.defaultMaxRedirects
     ) {
-        self.session = session
+        customSession = session
         self.maxResponseBytes = max(0, maxResponseBytes)
         self.maxRedirects = max(0, maxRedirects)
     }
@@ -76,7 +88,7 @@ public struct URLSessionProviderStatusTransport: ProviderStatusTransport {
 
     #if canImport(FoundationNetworking)
         private func fetchBuffered(_ request: URLRequest) async throws -> ProviderStatusHTTPResponse {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await activeSession.data(for: request)
             guard let httpResponse = response as? HTTPURLResponse else {
                 throw ProviderStatusTransportError.invalidResponse
             }
@@ -95,7 +107,7 @@ public struct URLSessionProviderStatusTransport: ProviderStatusTransport {
                 maxResponseBytes: maxResponseBytes,
                 redirectPolicy: .sameHostHTTPS(maxRedirects: maxRedirects)
             )
-            let task = session.dataTask(with: request)
+            let task = activeSession.dataTask(with: request)
             task.delegate = delegate
 
             do {

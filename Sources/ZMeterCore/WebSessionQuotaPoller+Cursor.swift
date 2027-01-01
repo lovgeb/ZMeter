@@ -14,7 +14,7 @@ public extension WebSessionQuotaPoller {
         }
         let request = try makeCursorUsageRequest(url: url, credential: credential, timeout: timeout)
         let response = try await executeRequestAsync(request, runner: runner)
-        try DirectAPIBalancePoller.validateSuccessStatus(response.statusCode)
+        try DirectAPIBalancePoller.validateSuccessStatus(response.statusCode, retryAfter: response.retryAfter)
         return try parseCursorUsageSummaryResponse(response.body)
     }
 
@@ -28,7 +28,7 @@ public extension WebSessionQuotaPoller {
         }
         let request = try makeCursorUsageRequest(url: url, credential: credential, timeout: timeout)
         let response = try executeRequest(request, runner: runner)
-        try DirectAPIBalancePoller.validateSuccessStatus(response.statusCode)
+        try DirectAPIBalancePoller.validateSuccessStatus(response.statusCode, retryAfter: response.retryAfter)
         return try parseCursorUsageSummaryResponse(response.body)
     }
 

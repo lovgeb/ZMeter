@@ -19,7 +19,20 @@ enum BoundedHTTPStreamingError: Error, Equatable, Sendable {
 struct BoundedHTTPResponse: Equatable, Sendable {
     let statusCode: Int
     let etag: String?
+    let retryAfter: TimeInterval?
     let body: Data
+
+    init(
+        statusCode: Int,
+        etag: String? = nil,
+        retryAfter: TimeInterval? = nil,
+        body: Data
+    ) {
+        self.statusCode = statusCode
+        self.etag = etag
+        self.retryAfter = retryAfter
+        self.body = body
+    }
 }
 
 private enum BoundedHTTPCompletionMode {
@@ -308,6 +321,9 @@ extension BoundedHTTPStreamingDelegate: URLSessionDataDelegate {
             let response = BoundedHTTPResponse(
                 statusCode: httpResponse.statusCode,
                 etag: httpResponse.value(forHTTPHeaderField: "ETag"),
+                retryAfter: DirectAPIHTTPTransport.parseRetryAfter(
+                    httpResponse.value(forHTTPHeaderField: "Retry-After")
+                ),
                 body: body
             )
             terminalAction = finishLocked(with: .success(response))

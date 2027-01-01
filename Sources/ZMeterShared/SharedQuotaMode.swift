@@ -87,36 +87,35 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
         settings: QuotaDisplaySettings = .default,
         context: QuotaDefaultContext = .empty,
         previousLimitingSelection: LimitingQuotaSelection? = nil,
+        frontmostProviderKey: String? = nil,
         now: Date = Date()
     ) -> StatusBarQuotaMode {
         if settings.statusBarSourceMode == .autoLimiting {
-            let selection = LimitingQuotaSelector.select(
+            return resolveAutoLimiting(
                 from: quotas,
-                hiddenProviderKeys: settings.hiddenProviderKeys,
-                previous: previousLimitingSelection,
-                now: now,
-                paceSchedule: settings.paceSchedule
+                settings: settings,
+                previousLimitingSelection: previousLimitingSelection,
+                now: now
             )
-            let matched = selection.flatMap { sel in
-                quotas.first(where: { $0.accountKey == sel.providerKey })
-            }
-            let items: [StatusBarQuotaItem] = if let selection, let matched {
-                [
+        }
+
+        if settings.statusBarSourceMode == .frontmostApp,
+           let matched = resolveFrontmostQuota(
+               from: quotas,
+               settings: settings,
+               frontmostProviderKey: frontmostProviderKey
+           )
+        {
+            return StatusBarQuotaMode(
+                items: [
                     StatusBarQuotaItem(
                         quota: matched,
-                        style: settings.resolvedStyle(forProvider: matched.accountKey),
-                        limitingWindow: selection.window
+                        style: settings.resolvedStyle(forProvider: matched.accountKey)
                     )
-                ]
-            } else {
-                []
-            }
-            return StatusBarQuotaMode(
-                items: items,
+                ],
                 placeholderStyle: settings.defaultProviderStyle,
                 quotaOrientation: settings.quotaOrientation,
-                paceSchedule: settings.paceSchedule,
-                limitingSelection: items.isEmpty ? nil : selection
+                paceSchedule: settings.paceSchedule
             )
         }
 
@@ -141,54 +140,6 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
 
 #if canImport(SwiftUI)
     import SwiftUI
-
-    public enum SharedQuotaColors {
-        public static func positive(for colorScheme: ColorScheme) -> Color {
-            colorScheme == .dark
-                ? Color.green.opacity(0.95)
-                : Color(red: 0.08, green: 0.54, blue: 0.27)
-        }
-
-        public static func warning(for colorScheme: ColorScheme) -> Color {
-            colorScheme == .dark
-                ? Color.orange
-                : Color(red: 0.78, green: 0.40, blue: 0.02)
-        }
-
-        public static func critical(for colorScheme: ColorScheme) -> Color {
-            colorScheme == .dark
-                ? Color(red: 1.0, green: 0.38, blue: 0.34)
-                : Color(red: 0.80, green: 0.14, blue: 0.14)
-        }
-
-        public static func maintenance(for colorScheme: ColorScheme) -> Color {
-            colorScheme == .dark
-                ? Color(red: 0.38, green: 0.68, blue: 1.0)
-                : Color(red: 0.12, green: 0.44, blue: 0.88)
-        }
-
-        public static func outageColor(
-            for severity: ProviderServiceSeverity,
-            colorScheme: ColorScheme
-        ) -> Color {
-            switch severity {
-            case .operational:
-                positive(for: colorScheme)
-            case .maintenance:
-                maintenance(for: colorScheme)
-            case .degraded:
-                warning(for: colorScheme)
-            case .partialOutage:
-                if colorScheme == .dark {
-                    Color(red: 1.0, green: 0.48, blue: 0.18)
-                } else {
-                    Color(red: 0.84, green: 0.28, blue: 0.04)
-                }
-            case .majorOutage:
-                critical(for: colorScheme)
-            }
-        }
-    }
 
     public enum QuotaRingPalette {
         private struct RGBStop {
@@ -242,8 +193,19 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
         public var providerSeverities: [String: ProviderServiceSeverity]
         public var layoutMode: StatusBarLayoutMode
         public var showMonogramForSingleItem: Bool
+        public var statusColorPreferences: StatusColorPreferences?
 
         @Environment(\.colorScheme) private var colorScheme
+        @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+        @Environment(\.statusColorPreferences) private var environmentStatusColorPreferences
+
+        var resolvedStatusColorPreferences: StatusColorPreferences {
+            statusColorPreferences ?? environmentStatusColorPreferences
+        }
+
+        var effectiveHighContrast: Bool {
+            resolvedStatusColorPreferences.effectiveHighContrast(for: colorSchemeContrast)
+        }
 
         public init(
             mode: StatusBarQuotaMode,
@@ -254,7 +216,8 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
             now: Date = Date(),
             providerSeverities: [String: ProviderServiceSeverity] = [:],
             layoutMode: StatusBarLayoutMode = .mergedHorizontal,
-            showMonogramForSingleItem: Bool = false
+            showMonogramForSingleItem: Bool = false,
+            statusColorPreferences: StatusColorPreferences? = nil
         ) {
             self.mode = mode
             self.isStale = isStale
@@ -265,6 +228,7 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
             self.providerSeverities = providerSeverities
             self.layoutMode = layoutMode
             self.showMonogramForSingleItem = showMonogramForSingleItem
+            self.statusColorPreferences = statusColorPreferences
         }
 
         public static func interItemSpacing(
@@ -297,7 +261,13 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
                 .overlay(alignment: .bottomTrailing) {
                     if isStale, showsStaleBadge {
                         Circle()
-                            .fill(SharedQuotaColors.warning(for: colorScheme))
+                            .fill(
+                                SharedQuotaColors.warning(
+                                    for: colorScheme,
+                                    highContrast: effectiveHighContrast,
+                                    overrides: resolvedStatusColorPreferences.overrides
+                                )
+                            )
                             .frame(width: 5.5, height: 5.5)
                             .overlay {
                                 Circle()
@@ -379,7 +349,7 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
                 )
                 .frame(width: compact ? 16 : 17, height: compact ? 16 : 17)
             } else {
-                QuotaBarPair(
+                let bars = QuotaBarPair(
                     session: session,
                     sessionPace: quota.flatMap {
                         QuotaPaceCalculator.evaluateSession(for: $0, now: now, schedule: paceSchedule)
@@ -392,6 +362,11 @@ public struct StatusBarQuotaMode: Equatable, Sendable {
                     monochrome: style.isMonochromeBars,
                     monogram: monogram
                 )
+                if let statusColorPreferences {
+                    bars.statusColorPreferences(statusColorPreferences)
+                } else {
+                    bars
+                }
             }
         }
     }

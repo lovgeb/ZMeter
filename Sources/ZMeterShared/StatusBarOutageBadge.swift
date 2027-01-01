@@ -170,7 +170,12 @@ public struct UnpinnedIncidentSummary: Equatable, Sendable {
         @ViewBuilder
         internal func outageBadge(for severity: ProviderServiceSeverity, colorScheme: ColorScheme) -> some View {
             if let shapeKind = Self.outageBadgeShape(for: severity) {
-                let fill = SharedQuotaColors.outageColor(for: severity, colorScheme: colorScheme)
+                let fill = SharedQuotaColors.outageColor(
+                    for: severity,
+                    colorScheme: colorScheme,
+                    highContrast: effectiveHighContrast,
+                    overrides: resolvedStatusColorPreferences.overrides
+                )
                 let stroke = colorScheme == .dark ? Color.black.opacity(0.8) : Color.white.opacity(0.95)
                 OutageBadgeShape(kind: shapeKind)
                     .fill(fill)
@@ -193,7 +198,12 @@ public struct UnpinnedIncidentSummary: Equatable, Sendable {
             colorScheme: ColorScheme
         ) -> some View {
             if let shapeKind = Self.outageBadgeShape(for: summary.highestSeverity) {
-                let fill = SharedQuotaColors.outageColor(for: summary.highestSeverity, colorScheme: colorScheme)
+                let fill = SharedQuotaColors.outageColor(
+                    for: summary.highestSeverity,
+                    colorScheme: colorScheme,
+                    highContrast: effectiveHighContrast,
+                    overrides: resolvedStatusColorPreferences.overrides
+                )
                 let stroke = colorScheme == .dark ? Color.black.opacity(0.8) : Color.white.opacity(0.95)
                 OutageBadgeShape(kind: shapeKind)
                     .fill(fill)

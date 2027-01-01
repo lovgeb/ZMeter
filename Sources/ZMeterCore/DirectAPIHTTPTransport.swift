@@ -7,10 +7,12 @@ import Foundation
 public struct DirectAPIHTTPResponse: Equatable, Sendable {
     public let statusCode: Int
     public let body: Data
+    public let retryAfter: TimeInterval?
 
-    public init(statusCode: Int, body: Data) {
+    public init(statusCode: Int, body: Data, retryAfter: TimeInterval? = nil) {
         self.statusCode = statusCode
         self.body = body
+        self.retryAfter = retryAfter
     }
 }
 
@@ -18,6 +20,7 @@ public struct DirectAPIHTTPResponse: Equatable, Sendable {
 public enum DirectAPIBalanceError: Error, Equatable, Sendable {
     case invalidURL
     case authenticationFailed(statusCode: Int)
+    case rateLimited(retryAfter: TimeInterval?)
     case httpStatus(Int)
     case timedOut
     case disallowedRedirect
@@ -31,6 +34,11 @@ public enum DirectAPIBalanceError: Error, Equatable, Sendable {
             return "Invalid HTTPS endpoint URL"
         case let .authenticationFailed(statusCode):
             return "HTTP \(statusCode) authentication failed"
+        case let .rateLimited(retryAfter):
+            if let retryAfter, retryAfter.isFinite, retryAfter > 0 {
+                return "HTTP 429 rate limited (retry after \(Int(ceil(retryAfter)))s)"
+            }
+            return "HTTP 429 rate limited"
         case let .httpStatus(code):
             return "HTTP \(code)"
         case .timedOut:
@@ -66,9 +74,13 @@ public enum DirectAPIHTTPTransport {
     public static let defaultMaxResponseBytes = 256 * 1024
     public static let defaultMaxRedirects = URLSessionProviderStatusTransport.defaultMaxRedirects
 
-    static let sharedSession: URLSession = .init(
-        configuration: makeSessionConfiguration(timeout: defaultTimeout)
-    )
+    private static let sharedSessionPool = ProxyAwareSessionPool {
+        makeSessionConfiguration(timeout: defaultTimeout)
+    }
+
+    static var sharedSession: URLSession {
+        sharedSessionPool.currentSession
+    }
 
     static func makeAsyncRunner(from runner: ResponseRunner?) -> AsyncResponseRunner? {
         guard let runner else { return nil }
@@ -173,7 +185,11 @@ public enum DirectAPIHTTPTransport {
                 delegate: delegate,
                 timeout: effectiveTimeout
             )
-            return DirectAPIHTTPResponse(statusCode: response.statusCode, body: response.body)
+            return DirectAPIHTTPResponse(
+                statusCode: response.statusCode,
+                body: response.body,
+                retryAfter: response.retryAfter
+            )
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -236,8 +252,10 @@ public enum DirectAPIHTTPTransport {
         }
         return .networkError(ZMeterLogger.redact(error.localizedDescription))
     }
+}
 
-    private static func mapProviderStatusError(_ error: ProviderStatusTransportError) -> DirectAPIBalanceError {
+private extension DirectAPIHTTPTransport {
+    static func mapProviderStatusError(_ error: ProviderStatusTransportError) -> DirectAPIBalanceError {
         switch error {
         case .invalidResponse:
             .networkError("Invalid HTTP response")
@@ -248,7 +266,7 @@ public enum DirectAPIHTTPTransport {
         }
     }
 
-    private static func mapStreamingError(_ error: BoundedHTTPStreamingError) -> DirectAPIBalanceError {
+    static func mapStreamingError(_ error: BoundedHTTPStreamingError) -> DirectAPIBalanceError {
         switch error {
         case .invalidResponse:
             .networkError("Invalid HTTP response")
@@ -264,7 +282,7 @@ public enum DirectAPIHTTPTransport {
     }
 
     #if canImport(FoundationNetworking)
-        private static func performBufferedRequest(
+        static func performBufferedRequest(
             _ request: URLRequest,
             timeout: TimeInterval,
             maxResponseBytes: Int,
@@ -287,7 +305,12 @@ public enum DirectAPIHTTPTransport {
                     if http.expectedContentLength > Int64(maxResponseBytes) || body.count > maxResponseBytes {
                         box.store(.failure(DirectAPIBalanceError.responseTooLarge(maxBytes: maxResponseBytes)))
                     } else {
-                        box.store(.success(DirectAPIHTTPResponse(statusCode: http.statusCode, body: body)))
+                        let retryAfter = parseRetryAfter(http.value(forHTTPHeaderField: "Retry-After"))
+                        box.store(.success(DirectAPIHTTPResponse(
+                            statusCode: http.statusCode,
+                            body: body,
+                            retryAfter: retryAfter
+                        )))
                     }
                 } else {
                     box.store(.failure(DirectAPIBalanceError.networkError("Invalid HTTP response")))
@@ -306,7 +329,7 @@ public enum DirectAPIHTTPTransport {
             return try outcome.get()
         }
     #else
-        private static func performStreamingRequest(
+        static func performStreamingRequest(
             _ request: URLRequest,
             timeout: TimeInterval,
             maxResponseBytes: Int,
@@ -324,7 +347,11 @@ public enum DirectAPIHTTPTransport {
                     configuration: config,
                     session: pooledSession
                 )
-                return DirectAPIHTTPResponse(statusCode: response.statusCode, body: response.body)
+                return DirectAPIHTTPResponse(
+                    statusCode: response.statusCode,
+                    body: response.body,
+                    retryAfter: response.retryAfter
+                )
             } catch {
                 throw mapTransportError(error)
             }

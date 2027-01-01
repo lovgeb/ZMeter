@@ -75,18 +75,38 @@ enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Hashable {
     }
 }
 
-/// Typed scroll anchors for deep-linking to specific cards within embedded Settings tabs.
+/// Typed scroll anchors for deep-linking and search navigation to specific cards within embedded Settings tabs.
 enum SettingsSectionAnchor: String, CaseIterable, Identifiable, Equatable, Hashable, Sendable {
+    // General tab
+    case general = "settings-section-general"
+    case paceSchedule = "settings-section-pace-schedule"
+    case spendBudget = "settings-section-spend-budget"
     case keepAwake = "settings-section-keep-awake"
+    case localAPI = "settings-section-local-api"
+    case portablePreferences = "settings-section-portable-preferences"
+
+    // Menu Bar tab
+    case menuBar = "settings-section-menu-bar"
+    case popoverHeader = "settings-section-popover-header"
+    case hiddenProviders = "settings-section-hidden-providers"
+
+    // Providers tab
+    case keychainAccess = "settings-section-keychain-access"
+    case providersAndKeys = "settings-section-providers-and-keys"
+    case accountProfiles = "settings-section-account-profiles"
     case localRuntimes = "settings-section-local-runtimes"
+    case localExtensions = "settings-section-local-extensions"
+    case customPricing = "settings-section-custom-pricing"
 
     var id: String { rawValue }
 
     var tab: SettingsTab {
         switch self {
-        case .keepAwake:
+        case .general, .paceSchedule, .spendBudget, .keepAwake, .localAPI, .portablePreferences:
             .general
-        case .localRuntimes:
+        case .menuBar, .popoverHeader, .hiddenProviders:
+            .menuBar
+        case .keychainAccess, .providersAndKeys, .accountProfiles, .localRuntimes, .localExtensions, .customPricing:
             .providers
         }
     }
@@ -97,10 +117,12 @@ enum SettingsSectionAnchor: String, CaseIterable, Identifiable, Equatable, Hasha
 final class SettingsWindowState: ObservableObject {
     @Published var selectedTab: SettingsTab
     @Published var apiKeyInput: String
+    @Published var searchQuery: String
 
-    init(selectedTab: SettingsTab = .general, apiKeyInput: String = "") {
+    init(selectedTab: SettingsTab = .general, apiKeyInput: String = "", searchQuery: String = "") {
         self.selectedTab = selectedTab
         self.apiKeyInput = apiKeyInput
+        self.searchQuery = searchQuery
     }
 }
 
@@ -117,16 +139,37 @@ private struct SettingsTabButtonStyle: ButtonStyle {
     }
 }
 
-/// Shared navigation header + segmented tab bar for embedded Settings inside the popover.
+/// Shared navigation header + segmented tab bar + search bar for embedded Settings inside the popover.
 struct SettingsNavigationHeader: View {
     @Binding var selectedTab: SettingsTab
+    @Binding var searchQuery: String
+    var searchFocusRequestID: Int = 0
     var isRecordingShortcut: Bool = false
     var hasUnsavedProviderDrafts: Bool = false
     var onBack: (() -> Void)?
+    var onSubmitSearch: (() -> Void)?
     @State private var hoveredTab: SettingsTab?
     @FocusState private var focusedTab: SettingsTab?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(
+        selectedTab: Binding<SettingsTab>,
+        searchQuery: Binding<String> = .constant(""),
+        searchFocusRequestID: Int = 0,
+        isRecordingShortcut: Bool = false,
+        hasUnsavedProviderDrafts: Bool = false,
+        onBack: (() -> Void)? = nil,
+        onSubmitSearch: (() -> Void)? = nil
+    ) {
+        _selectedTab = selectedTab
+        _searchQuery = searchQuery
+        self.searchFocusRequestID = searchFocusRequestID
+        self.isRecordingShortcut = isRecordingShortcut
+        self.hasUnsavedProviderDrafts = hasUnsavedProviderDrafts
+        self.onBack = onBack
+        self.onSubmitSearch = onSubmitSearch
+    }
 
     nonisolated static func backTooltip(chinese: Bool = prefersChinese) -> String {
         ZChromeInteraction.shortcutTooltip(L("Back", chinese: chinese), shortcut: "Esc")
@@ -168,6 +211,13 @@ struct SettingsNavigationHeader: View {
             .frame(minHeight: 22)
 
             tabBar
+
+            SettingsSearchField(
+                query: $searchQuery,
+                focusRequestID: searchFocusRequestID,
+                isDisabled: isRecordingShortcut,
+                onSubmit: onSubmitSearch
+            )
         }
         .padding(.horizontal, ZMetrics.contentPadding)
         .padding(.top, 9)
@@ -302,6 +352,7 @@ struct SettingsWindowView: View {
             if showsTabBar {
                 SettingsNavigationHeader(
                     selectedTab: $state.selectedTab,
+                    searchQuery: $state.searchQuery,
                     isRecordingShortcut: settingsStore.isRecordingGlobalHotkey,
                     hasUnsavedProviderDrafts: store.hasUnsavedProviderOrExtensionDrafts,
                     onBack: onBack
@@ -310,11 +361,21 @@ struct SettingsWindowView: View {
             }
 
             ScrollView {
-                QuotaSettingsView(selectedTab: state.selectedTab)
-                    .padding(.horizontal, ZMetrics.contentPadding)
-                    .padding(.top, 10)
-                    .padding(.bottom, 14)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                QuotaSettingsView(
+                    selectedTab: state.selectedTab,
+                    searchQuery: state.searchQuery,
+                    onSelectSearchResult: { result in
+                        state.selectedTab = result.tab
+                        state.searchQuery = ""
+                        if let providerKey = result.providerKey {
+                            store.settingsExpandedProviderKey = providerKey
+                        }
+                    }
+                )
+                .padding(.horizontal, ZMetrics.contentPadding)
+                .padding(.top, 10)
+                .padding(.bottom, 14)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
         }
         .frame(width: ZMetrics.popoverWidth)

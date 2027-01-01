@@ -44,7 +44,7 @@ public var prefersChinese: Bool {
 /// Exposes localization maps for verification and glossary consistency checks.
 public enum LocalizationCatalog {
     public static var chineseTranslations: [String: String] {
-        zhMap
+        zhMap.merging(diagnosticsZhMap) { _, new in new }
     }
 }
 
@@ -54,7 +54,7 @@ public func L(_ en: String) -> String {
 
 public func L(_ en: String, chinese: Bool) -> String {
     if chinese {
-        return zhMap[en] ?? enMap[en] ?? en
+        return zhMap[en] ?? diagnosticsZhMap[en] ?? enMap[en] ?? en
     }
     return enMap[en] ?? en
 }
@@ -100,7 +100,7 @@ private let enMap: [String: String] = [
     "Layout separate": "Separate"
 ]
 
-private let zhMap: [String: String] = [
+private let baseZhMap: [String: String] = [
     "in": "输入",
     "out": "输出",
     "cache": "缓存",
@@ -368,6 +368,7 @@ private let zhMap: [String: String] = [
     "Quota check returned unexpected output": "配额查询返回异常输出",
     "Quota authentication failed — check your API key": "配额鉴权失败 — 请检查 API Key",
     "Quota request timed out": "配额请求超时",
+    "Quota request rate limited": "配额请求频率受限",
     "Quota check failed — verify your API key": "配额查询失败 — 请检查 API Key",
     "Quota check failed": "配额查询失败",
     "Quota stale": "配额已过期",
@@ -380,6 +381,7 @@ private let zhMap: [String: String] = [
     "Troubleshooting Guide": "故障排查指南",
     "CLI not found": "未找到 CLI",
     "expired credentials": "凭据已过期",
+    "rate limited": "请求频率受限",
     "timed out": "请求超时",
     "command failed": "命令执行失败",
     "invalid output": "输出解析失败",
@@ -647,6 +649,9 @@ private let zhMap: [String: String] = [
     "Saved (cost)": "已省",
     "Source": "来源",
     "Auto: Limiting": "自动：最紧配额",
+    "Frontmost App": "当前应用",
+    "Frontmost": "当前应用",
+    "Follows the active AI app; falls back to pinned providers below.": "跟随当前活跃 AI 应用；其他应用时回退至下方固定提供商。",
     "ELIGIBLE PROVIDERS": "参与自动选择的提供商",
     "Currently limiting": "当前受限",
     "Limiting": "当前受限",
@@ -857,7 +862,15 @@ private let zhMap: [String: String] = [
     "Sign In Again": "重新登录",
     "Signing In…": "正在登录…",
     "Sign Out": "退出登录",
+    "Sign out of %@?": "退出登录 %@？",
     "Complete": "完成",
+    "Finish signing in using your browser.": "请在浏览器中完成登录。",
+    "Having trouble? Paste sign-in link": "遇到问题？粘贴登录链接",
+    "Could not open browser automatically.": "无法自动打开浏览器。",
+    "Open Again": "重新打开",
+    "Copy Sign-In Link": "复制登录链接",
+    "Paste the final browser address": "粘贴浏览器最终地址",
+    "Open %@ Settings": "打开 %@ 设置",
     "Paste callback URL or code#state": "粘贴回调 URL 或 code#state",
     "Waiting for browser callback on %@ — or paste callback URL below": "正在 %@ 等待浏览器回调 — 或在下方粘贴回调 URL",
     "Start Browser OAuth sign-in before pasting a callback URL": "请先开始浏览器 OAuth 登录，再粘贴回调 URL",
@@ -934,30 +947,6 @@ private let zhMap: [String: String] = [
     "Enable Keychain access above to save keys in macOS Keychain": "在上方启用钥匙串访问以将密钥保存到 macOS 钥匙串",
     "Keychain access is disabled. Credentials resolve from environment variables and local config.":
         "已禁用钥匙串访问。凭据将从环境变量和本地配置解析。",
-    "OpenRouter / Credits JSON": "OpenRouter / 余额 JSON",
-    "OpenAI / Usage & Billing": "OpenAI / 用量与账单",
-    "Anthropic / Admin Limits": "Anthropic / 管理限额",
-    "LiteLLM / Key Info": "LiteLLM / 密钥信息",
-    "Custom JSON Path": "自定义 JSON 路径",
-    "JSON Path": "JSON 路径",
-    "Endpoint saved — add an API key to poll": "端点已保存 — 请添加 API 密钥以开始轮询",
-    "Endpoint settings saved": "端点设置已保存",
-    "Verified: %@ %@ (%d%% left)": "已验证：%@ %@（剩余 %d%%）",
-    "Verified: %@ %@": "已验证：%@ %@",
-    "Quota Endpoint": "额度端点",
-    "Preset": "预设",
-    "Endpoint URL": "端点 URL",
-    "Auth Header": "认证请求头",
-    "Header Name": "请求头名称",
-    "Header Prefix": "请求头前缀",
-    "Bearer (optional)": "Bearer（可选）",
-    "Currency Path": "货币路径",
-    "Remaining Path": "剩余路径",
-    "Limit Path": "限额路径",
-    "Used Path (optional)": "已用路径（可选）",
-    "Allow local HTTP (localhost / 127.0.0.1)": "允许本地 HTTP（localhost / 127.0.0.1）",
-    "Invalid HTTPS endpoint URL": "无效的 HTTPS 端点 URL",
-    "Disallowed HTTP redirect": "不允许的 HTTP 重定向",
     "Models & Extra Usage": "模型限额与额外用量",
     "Additional Limits & Credits": "附加限额与额度余额",
     "Model Limits": "模型限额",
@@ -967,8 +956,16 @@ private let zhMap: [String: String] = [
     "Credits": "额度",
     "Unlimited": "无限制",
     "Show extended quota details": "展开附加配额明细",
-    "Hide extended quota details": "收起附加配额明细"
+    "Hide extended quota details": "收起附加配额明细",
+    "Cycle Provider": "切换服务商",
+    "Switch menu bar provider without activating app": "无需激活应用即可切换菜单栏服务商",
+    "Search settings…": "搜索设置…",
+    "No matching settings": "未找到匹配的设置",
+    "Try searching by tab, section, provider name, or CLI alias": "可按标签页、分组、服务商名称或 CLI 别名搜索",
+    "HIDDEN PROVIDERS": "已隐藏的服务商"
 ]
+
+private let zhMap: [String: String] = baseZhMap.merging(zhMapExtended) { _, new in new }
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.
 public enum ReportExportError: LocalizedError, Equatable {

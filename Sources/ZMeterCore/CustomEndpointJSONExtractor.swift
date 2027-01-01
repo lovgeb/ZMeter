@@ -122,7 +122,7 @@ public enum CustomEndpointJSONExtractor {
         let code = rawCurrency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         if code == "TOKENS" {
             let rounded = Int(min(safeAmount.rounded(), Double(Int.max / 2)))
-            return "\(Formatters.tokens(rounded)) tokens"
+            return "\(Fmt.tokens(rounded)) tokens"
         }
         return DirectAPIBalancePoller.formatCurrency(safeAmount, currency: code)
     }

@@ -229,13 +229,27 @@ import ZMeterShared
             }
         }
 
+        private func metricColor(for quota: ProviderQuota, isWeekly: Bool) -> Color {
+            let schedule = snapshot.displaySettings.paceSchedule
+            let remaining = isWeekly ? quota.weeklyRemainingPercent : quota.sessionRemainingPercent
+            let pace = isWeekly
+                ? QuotaPaceCalculator.evaluateWeekly(for: quota, now: now, schedule: schedule)
+                : QuotaPaceCalculator.evaluateSession(for: quota, now: now, schedule: schedule)
+            return SharedQuotaColors.healthColor(
+                remainingPercent: remaining,
+                pace: pace,
+                isWeekly: isWeekly,
+                isFullColor: renderingMode.isFullColor,
+                colorScheme: colorScheme
+            )
+        }
+
         private func smallProviderMetrics(
             quota: ProviderQuota,
             orientation: StatusBarQuotaOrientation
         ) -> some View {
-            let isFullColor = renderingMode.isFullColor
-            let sessionColor = isFullColor ? SharedQuotaColors.positive(for: colorScheme) : .primary
-            let weeklyColor = isFullColor ? SharedQuotaColors.maintenance(for: colorScheme) : .primary
+            let sessionColor = metricColor(for: quota, isWeekly: false)
+            let weeklyColor = metricColor(for: quota, isWeekly: true)
             let compactPlan = SharedPlanFormatter.compactLabel(quota.plan)
             let identityText = compactPlan.isEmpty ? quota.displayTitle : "\(quota.displayTitle) · \(compactPlan)"
 
@@ -266,6 +280,7 @@ import ZMeterShared
                     Text("7d \(formatted)")
                         .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
                         .foregroundStyle(weeklyColor)
+                        .zmeterWidgetAccentable()
                         .lineLimit(1)
                 }
             }

@@ -45,7 +45,10 @@ public extension DirectAPIBalancePoller {
         customProviders: [CustomProviderEntry] = [],
         maxConcurrency: Int = defaultMaxConcurrency,
         runner: DirectAPIHTTPTransport.AsyncResponseRunner? = nil,
-        ghAuthTokenProvider: (() -> String?)? = nil
+        ghAuthTokenProvider: (() -> String?)? = nil,
+        backoffStore: QuotaBackoffStore? = nil,
+        ignoreBackoff: Bool = false,
+        now: Date = Date()
     ) async -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
         let targets = resolvePollTargets(
             keychain: keychain,
@@ -67,13 +70,26 @@ public extension DirectAPIBalancePoller {
             var nextIndex = 0
 
             func enqueueNext() {
-                guard nextIndex < targets.count, !Task.isCancelled else { return }
-                let index = nextIndex
-                let target = targets[index]
-                nextIndex += 1
-                group.addTask {
-                    let outcome = await pollTargetAsync(target, runner: runner)
-                    return (index, target.provider, outcome)
+                while nextIndex < targets.count, !Task.isCancelled {
+                    let index = nextIndex
+                    let target = targets[index]
+                    nextIndex += 1
+                    let source = QuotaSource.directAPI(provider: target.provider)
+                    if !ignoreBackoff, let remaining = backoffStore?.remainingBackoff(for: source, at: now) {
+                        let skippedError = DirectAPIBalanceError.rateLimited(retryAfter: remaining)
+                        slots[index] = (provider: target.provider, result: .failure(skippedError))
+                        continue
+                    }
+                    group.addTask {
+                        let outcome = await pollTargetAsync(
+                            target,
+                            runner: runner,
+                            backoffStore: backoffStore,
+                            now: now
+                        )
+                        return (index, target.provider, outcome)
+                    }
+                    return
                 }
             }
 
@@ -92,8 +108,11 @@ public extension DirectAPIBalancePoller {
 
     private static func pollTargetAsync(
         _ target: PollTarget,
-        runner: DirectAPIHTTPTransport.AsyncResponseRunner?
+        runner: DirectAPIHTTPTransport.AsyncResponseRunner?,
+        backoffStore: QuotaBackoffStore?,
+        now: Date
     ) async -> Result<[ProviderQuota], Error> {
+        let source = QuotaSource.directAPI(provider: target.provider)
         do {
             try Task.checkCancellation()
             let quota: ProviderQuota = if let customEntry = target.customEntry {
@@ -101,39 +120,102 @@ public extension DirectAPIBalancePoller {
             } else {
                 try await fetchBalanceAsync(for: target.provider, apiKey: target.apiKey, runner: runner)
             }
+            backoffStore?.recordSuccess(for: source)
             return .success([quota])
         } catch {
-            return .failure(DirectAPIHTTPTransport.mapTransportError(error))
+            let mapped = DirectAPIHTTPTransport.mapTransportError(error)
+            if case let .rateLimited(retryAfter) = mapped {
+                backoffStore?.recordRateLimit(for: source, retryAfter: retryAfter, at: now)
+            }
+            return .failure(mapped)
         }
     }
 }
 
 extension DirectAPIBalancePoller {
-    static func executeHTTPAsync(
-        url: URL,
-        apiKey: String,
-        timeout: TimeInterval,
-        additionalHeaders: [String: String] = [:],
-        httpShouldHandleCookies: Bool? = nil,
-        runner: DirectAPIHTTPTransport.AsyncResponseRunner
-    ) async throws -> DirectAPIHTTPResponse {
-        let request = makeAuthorizedRequest(
-            url: url,
-            apiKey: apiKey,
-            timeout: timeout,
-            additionalHeaders: additionalHeaders,
-            httpShouldHandleCookies: httpShouldHandleCookies
-        )
+    private static func pollSingleTargetSync(
+        target: PollTarget,
+        runner: DirectAPIHTTPTransport.ResponseRunner?,
+        backoffStore: QuotaBackoffStore?,
+        ignoreBackoff: Bool,
+        now: Date
+    ) -> Result<[ProviderQuota], Error> {
+        let source = QuotaSource.directAPI(provider: target.provider)
+        if !ignoreBackoff, let remaining = backoffStore?.remainingBackoff(for: source, at: now) {
+            return .failure(DirectAPIBalanceError.rateLimited(retryAfter: remaining))
+        }
         do {
-            return try await runner(request)
-        } catch is CancellationError {
-            throw CancellationError()
+            let quota: ProviderQuota = if let customEntry = target.customEntry {
+                try fetchCustomBalance(for: customEntry, apiKey: target.apiKey, runner: runner)
+            } else {
+                try fetchBalance(for: target.provider, apiKey: target.apiKey, runner: runner)
+            }
+            backoffStore?.recordSuccess(for: source)
+            return .success([quota])
         } catch {
-            throw DirectAPIHTTPTransport.mapTransportError(error)
+            let mapped = DirectAPIHTTPTransport.mapTransportError(error)
+            if case let .rateLimited(retryAfter) = mapped {
+                backoffStore?.recordRateLimit(for: source, retryAfter: retryAfter, at: now)
+            }
+            return .failure(mapped)
         }
     }
 
-    final class PollResultCollector: @unchecked Sendable {
+    static func enqueuePollAll(
+        keychain: APIKeyStoring,
+        environment: [String: String],
+        localConfigURL: URL,
+        pausedProviderKeys: Set<String> = [],
+        customProviders: [CustomProviderEntry] = [],
+        maxConcurrency: Int = defaultMaxConcurrency,
+        queue: DispatchQueue = DispatchQueue.global(qos: .utility),
+        group: DispatchGroup,
+        runner: DirectAPIHTTPTransport.ResponseRunner? = nil,
+        ghAuthTokenProvider: (() -> String?)? = nil,
+        backoffStore: QuotaBackoffStore? = nil,
+        ignoreBackoff: Bool = false,
+        now: Date = Date(),
+        completion: @escaping ([(provider: String, result: Result<[ProviderQuota], Error>)]) -> Void
+    ) {
+        let targets = resolvePollTargets(
+            keychain: keychain,
+            environment: environment,
+            localConfigURL: localConfigURL,
+            pausedProviderKeys: pausedProviderKeys,
+            customProviders: customProviders,
+            ghAuthTokenProvider: ghAuthTokenProvider
+        )
+        guard !targets.isEmpty else {
+            completion([])
+            return
+        }
+
+        let workerCount = min(max(1, maxConcurrency), targets.count)
+        let collector = PollResultCollector(count: targets.count, workerCount: workerCount)
+
+        for _ in 0 ..< workerCount {
+            group.enter()
+            queue.async {
+                defer { group.leave() }
+                while let index = collector.nextTargetIndex() {
+                    let target = targets[index]
+                    let outcome = pollSingleTargetSync(
+                        target: target,
+                        runner: runner,
+                        backoffStore: backoffStore,
+                        ignoreBackoff: ignoreBackoff,
+                        now: now
+                    )
+                    collector.set(index: index, value: (provider: target.provider, result: outcome))
+                }
+                if let snapshot = collector.completeWorker() {
+                    completion(snapshot)
+                }
+            }
+        }
+    }
+
+    private final class PollResultCollector: @unchecked Sendable {
         private let lock = NSLock()
         private let targetCount: Int
         private var nextIndex = 0
@@ -167,6 +249,32 @@ extension DirectAPIBalancePoller {
             remainingWorkers -= 1
             guard remainingWorkers == 0 else { return nil }
             return slots.compactMap { $0 }
+        }
+    }
+}
+
+extension DirectAPIBalancePoller {
+    static func executeHTTPAsync(
+        url: URL,
+        apiKey: String,
+        timeout: TimeInterval,
+        additionalHeaders: [String: String] = [:],
+        httpShouldHandleCookies: Bool? = nil,
+        runner: DirectAPIHTTPTransport.AsyncResponseRunner
+    ) async throws -> DirectAPIHTTPResponse {
+        let request = makeAuthorizedRequest(
+            url: url,
+            apiKey: apiKey,
+            timeout: timeout,
+            additionalHeaders: additionalHeaders,
+            httpShouldHandleCookies: httpShouldHandleCookies
+        )
+        do {
+            return try await runner(request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw DirectAPIHTTPTransport.mapTransportError(error)
         }
     }
 }

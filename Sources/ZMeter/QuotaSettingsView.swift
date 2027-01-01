@@ -7,16 +7,21 @@ import ZMeterCore
 /// while preserving live `Store` reactivity and existing layout helpers.
 struct QuotaSettingsView: View {
     @EnvironmentObject var store: Store
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) var colorScheme
+    @Environment(\.colorSchemeContrast) var colorSchemeContrast
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     var selectedTab: SettingsTab = .menuBar
     var highlightedSection: SettingsSectionAnchor?
+    var searchQuery: String = ""
+    var onSelectSearchResult: ((SettingsSearchResult) -> Void)?
     var onBodyEvaluation: (@MainActor () -> Void)?
 
     @State private var showAllMenuBarCandidates = false
     @State private var showAvailableTopBarProviders = false
     @State private var showHiddenProviders = false
+    @State private var dropTargetMenuBarKey: String?
+    @State private var dropTargetTodayCardKey: String?
 
     static let maxInlineUnselectedMenuBarCandidates = 2
 
@@ -36,19 +41,43 @@ struct QuotaSettingsView: View {
 
     var body: some View {
         onBodyEvaluation?()
+        let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         return VStack(alignment: .leading, spacing: 16) {
-            switch selectedTab {
-            case .general:
+            if !trimmedQuery.isEmpty {
                 DualStoreObserverView<SettingsStore, QuotaStore, _> {
-                    generalTabContent
+                    let results = SettingsSearchIndex.search(
+                        query: trimmedQuery,
+                        customProviders: store.quotaSettings.customProviders,
+                        detectedQuotas: store.quotas,
+                        hasHiddenProviders: !store.quotaSettings.hiddenProviderKeys.isEmpty
+                    )
+                    SettingsSearchResultsView(results: results) { result in
+                        if let onSelectSearchResult {
+                            onSelectSearchResult(result)
+                        } else {
+                            if let providerKey = result.providerKey {
+                                store.settingsExpandedProviderKey = providerKey
+                            }
+                            store.selectedSettingsTab = result.tab
+                            store.pendingSettingsSectionAnchor = result.anchor
+                            store.clearSettingsSearch()
+                        }
+                    }
                 }
-            case .menuBar:
-                StoreObserverView<QuotaStore, _> {
-                    menuBarTabContent
-                }
-            case .providers:
-                StoreObserverView<SettingsStore, _> {
-                    providersTabContent
+            } else {
+                switch selectedTab {
+                case .general:
+                    DualStoreObserverView<SettingsStore, QuotaStore, _> {
+                        generalTabContent
+                    }
+                case .menuBar:
+                    StoreObserverView<QuotaStore, _> {
+                        menuBarTabContent
+                    }
+                case .providers:
+                    StoreObserverView<SettingsStore, _> {
+                        providersTabContent
+                    }
                 }
             }
         }
@@ -56,10 +85,12 @@ struct QuotaSettingsView: View {
 
     private var generalTabContent: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SettingsGroupCard(L("General").uppercased()) {
+            SettingsGroupCard(L("General").uppercased(), isHighlighted: highlightedSection == .general) {
                 launchAtLoginSection()
                 CardHairline()
-                GlobalHotkeyRecorderRow()
+                GlobalHotkeyRecorderRow(slot: .togglePopover)
+                CardHairline()
+                GlobalHotkeyRecorderRow(slot: .cycleProvider)
                 CardHairline()
                 languageSection()
                 CardHairline()
@@ -69,14 +100,21 @@ struct QuotaSettingsView: View {
                 CardHairline()
                 providerStatusChecksSection()
                 CardHairline()
+                NetworkProxySettingsRow()
+                CardHairline()
                 hidePersonalInfoSection()
             }
+            .id(SettingsSectionAnchor.general.id)
             PaceScheduleSettingsSection()
+                .id(SettingsSectionAnchor.paceSchedule.id)
             SpendBudgetSettingsSection()
+                .id(SettingsSectionAnchor.spendBudget.id)
             KeepAwakeSettingsSection(isHighlighted: highlightedSection == .keepAwake)
                 .id(SettingsSectionAnchor.keepAwake.id)
             LocalAPISettingsSection()
+                .id(SettingsSectionAnchor.localAPI.id)
             portablePreferencesSection()
+                .id(SettingsSectionAnchor.portablePreferences.id)
         }
     }
 
@@ -85,12 +123,17 @@ struct QuotaSettingsView: View {
             StoreObserverView<QuotaStore, _> {
                 KeychainAccessSectionView()
             }
+            .id(SettingsSectionAnchor.keychainAccess.id)
             providersAndKeysSection()
+                .id(SettingsSectionAnchor.providersAndKeys.id)
             AccountProfilesSectionView()
+                .id(SettingsSectionAnchor.accountProfiles.id)
             LocalRuntimesSettingsSection(isHighlighted: highlightedSection == .localRuntimes)
                 .id(SettingsSectionAnchor.localRuntimes.id)
             LocalExtensionsSectionView()
+                .id(SettingsSectionAnchor.localExtensions.id)
             CustomPricingSectionView()
+                .id(SettingsSectionAnchor.customPricing.id)
             StoreObserverView<QuotaStore, _> {
                 let settings = store.quotaSettings
                 let visibleUnavailable = store.unavailableQuotaProviders.filter { !settings.isProviderHidden($0) }
@@ -230,11 +273,38 @@ struct QuotaSettingsView: View {
             settings: settings,
             currencyContext: store.currencyDisplayContext
         )
+        let statusColorPreferences = StatusColorPreferences(
+            highContrast: settings.highContrastStatusColors,
+            overrides: settings.statusColorOverrides
+        )
 
         return VStack(alignment: .leading, spacing: 16) {
-            SettingsGroupCard(L("MENU BAR")) {
+            if let undoSnapshot = store.providerOrderUndoSnapshot {
+                ProviderOrderUndoBanner(
+                    snapshot: undoSnapshot,
+                    onUndo: {
+                        performMicroAction {
+                            store.undoLastProviderReorder()
+                        }
+                    },
+                    onDismiss: {
+                        performMicroAction {
+                            store.dismissProviderOrderUndoBanner()
+                        }
+                    },
+                    onTimeout: { id in
+                        performMicroAction {
+                            store.dismissProviderOrderUndoBanner(matchingID: id)
+                        }
+                    }
+                )
+            }
+
+            SettingsGroupCard(L("MENU BAR"), isHighlighted: highlightedSection == .menuBar) {
                 if settings.statusBarSourceMode == .autoLimiting {
                     autoLimitingHeaderBadge(colorScheme: colorScheme)
+                } else if settings.statusBarSourceMode == .frontmostApp {
+                    frontmostAppHeaderBadge(colorScheme: colorScheme)
                 } else {
                     Text("\(selectedCount)/\(QuotaDisplaySettings.maxStatusBarProviders)")
                         .font(ZType.microMedium.monospacedDigit())
@@ -326,6 +396,10 @@ struct QuotaSettingsView: View {
 
                 CardHairline()
 
+                statusColorsSection(settings: settings)
+
+                CardHairline()
+
                 defaultStyleRow(settings: settings)
 
                 CardHairline()
@@ -337,6 +411,9 @@ struct QuotaSettingsView: View {
                         reduceMotion: reduceMotion
                     )
                 } else {
+                    if settings.statusBarSourceMode == .frontmostApp {
+                        frontmostAppFallbackNotice(colorScheme: colorScheme)
+                    }
                     styleLegendStrip(
                         mode: previewMode,
                         orientation: settings.quotaOrientation,
@@ -375,24 +452,35 @@ struct QuotaSettingsView: View {
                                     atCapacity: atMenuBarCapacity
                                 )
                             }
+                            if settings.isStatusBarOrderCustomized(
+                                detected: detected,
+                                context: store.quotaDefaultContext
+                            ) {
+                                CardHairline()
+                                restoreDefaultOrderRow()
+                            }
                         }
                     }
                 }
             }
+            .id(SettingsSectionAnchor.menuBar.id)
 
             topBarSection(
                 enabledSupplementary: enabledSupplementary,
                 availableSupplementary: availableSupplementary,
                 hasMenuBarQuotas: !shownStatusBar.isEmpty
             )
+            .id(SettingsSectionAnchor.popoverHeader.id)
 
             if !hiddenProviderItems.isEmpty {
                 hiddenProvidersSection(
                     items: hiddenProviderItems,
                     detectedByKey: detectedByKey
                 )
+                .id(SettingsSectionAnchor.hiddenProviders.id)
             }
         }
+        .statusColorPreferences(statusColorPreferences)
         .onChange(of: availableSupplementary.isEmpty) { isEmpty in
             if isEmpty {
                 showAvailableTopBarProviders = false
@@ -559,7 +647,7 @@ struct QuotaSettingsView: View {
     }
 
     private func portablePreferencesSection() -> some View {
-        SettingsGroupCard(L("PORTABLE PREFERENCES")) {
+        SettingsGroupCard(L("PORTABLE PREFERENCES"), isHighlighted: highlightedSection == .portablePreferences) {
             Text(L("Versioned JSON"))
                 .font(ZType.micro)
                 .foregroundStyle(.secondary)
@@ -949,7 +1037,7 @@ struct QuotaSettingsView: View {
         .overlay { shape.strokeBorder(criticalColor.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5) }
     }
 
-    private func performMicroAction(_ action: () -> Void) {
+    func performMicroAction(_ action: () -> Void) {
         if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
             withAnimation(anim, action)
         } else {
@@ -1272,26 +1360,26 @@ struct QuotaSettingsView: View {
             atCapacity: atCapacity
         )
 
+        let canReorder = item.isSelected && selectedCount > 1
         return HStack(alignment: .center, spacing: 7) {
+            if canReorder { ProviderDragHandle() }
             menuBarRowSelectionButton(
-                item: item,
-                subtitle: subtitle,
-                rowA11y: rowA11y,
-                cannotDeselect: cannotDeselect,
-                atCapacity: atCapacity
+                item: item, subtitle: subtitle, rowA11y: rowA11y, cannotDeselect: cannotDeselect, atCapacity: atCapacity
             )
             menuBarRowTrailingControls(
-                item: item,
-                settings: settings,
-                selectedIndex: selectedIndex,
-                selectedCount: selectedCount,
-                atCapacity: atCapacity
+                item: item, settings: settings, selectedIndex: selectedIndex,
+                selectedCount: selectedCount, atCapacity: atCapacity
             )
         }
         .hoverRowHighlight()
-        .contextMenu {
-            hideProviderContextMenuItem(key: item.key)
+        .providerReorderable(
+            enabled: canReorder, section: .menuBar, key: item.key, dropTargetKey: $dropTargetMenuBarKey
+        ) { sourceKey in
+            guard selectedKeys.contains(sourceKey) else { return false }
+            performMicroAction { store.moveStatusBarProvider(sourceKey, toPositionOf: item.key) }
+            return true
         }
+        .contextMenu { hideProviderContextMenuItem(key: item.key) }
     }
 
     private func menuBarRowSelectionButton(
@@ -1387,6 +1475,10 @@ struct QuotaSettingsView: View {
                         }
                     )
                 )
+            }
+
+            if let quota = item.quota, !quota.metrics.isEmpty {
+                providerVisibleRowsButton(quota: quota, displayName: item.displayName, settings: settings)
             }
 
             if atCapacity {
@@ -1587,7 +1679,19 @@ struct QuotaSettingsView: View {
             VStack(spacing: 4) {
                 ForEach(Array(enabledSupplementary.enumerated()), id: \.element.id) { index, quota in
                     if index > 0 { CardHairline() }
-                    todayCardRow(quota: quota, isOptedIn: true)
+                    todayCardRow(
+                        quota: quota,
+                        isOptedIn: true,
+                        enabledIndex: index,
+                        enabledCount: enabledSupplementary.count
+                    )
+                }
+                if store.quotaSettings.isTodayCardOrderCustomized(
+                    detected: store.quotas,
+                    context: store.quotaDefaultContext
+                ) {
+                    CardHairline()
+                    restoreDefaultOrderRow()
                 }
             }
 
@@ -1781,39 +1885,51 @@ struct QuotaSettingsView: View {
 
     private func todayCardRow(
         quota: ProviderQuota,
-        isOptedIn: Bool
+        isOptedIn: Bool,
+        enabledIndex: Int? = nil,
+        enabledCount: Int = 0
     ) -> some View {
-        let displayTitle = quota.displayTitle(
-            in: store.quotas,
-            hidePersonalInfo: store.quotaSettings.hidePersonalInfo
-        )
+        let settings = store.quotaSettings
+        let displayTitle = quota.displayTitle(in: store.quotas, hidePersonalInfo: settings.hidePersonalInfo)
+        let canReorder = isOptedIn && enabledCount > 1
+        let summaryText = settings.visibleMetrics(for: quota).isEmpty && !quota.metrics.isEmpty
+            ? L("All rows hidden")
+            : Self.metricsSummary(for: quota, orientation: settings.quotaOrientation)
         return HStack(alignment: .center, spacing: 8) {
+            if canReorder { ProviderDragHandle() }
             VStack(alignment: .leading, spacing: 1) {
-                Text(displayTitle)
-                    .font(ZType.rowTitle)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text(Self.metricsSummary(for: quota, orientation: store.quotaSettings.quotaOrientation))
+                Text(displayTitle).font(ZType.rowTitle).foregroundStyle(.primary).lineLimit(1)
+                Text(summaryText)
                     .font(ZType.micro.monospacedDigit())
                     .foregroundStyle(Color.secondary.opacity(0.9))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             Spacer(minLength: 6)
+            if !quota.metrics.isEmpty {
+                providerVisibleRowsButton(quota: quota, displayName: displayTitle, settings: settings)
+            }
+            if canReorder, let idx = enabledIndex {
+                TodayCardReorderButtons(providerName: displayTitle, index: idx, count: enabledCount) { offset in
+                    performMicroAction { store.moveTodayCardProvider(quota.accountKey, offset: offset) }
+                }
+            }
             hideProviderButton(key: quota.accountKey, displayName: displayTitle)
             Toggle(displayTitle, isOn: Binding(
                 get: { isOptedIn },
                 set: { _ in store.toggleTodayCardProvider(quota.accountKey) }
             ))
-            .labelsHidden()
-            .toggleStyle(ZSwitchStyle())
-            .fixedSize()
-            .accessibilityLabel(displayTitle)
+            .labelsHidden().toggleStyle(ZSwitchStyle()).fixedSize().accessibilityLabel(displayTitle)
         }
         .hoverRowHighlight()
-        .contextMenu {
-            hideProviderContextMenuItem(key: quota.accountKey)
+        .providerReorderable(
+            enabled: canReorder, section: .todayCard, key: quota.accountKey, dropTargetKey: $dropTargetTodayCardKey
+        ) { sourceKey in
+            guard store.quotaSettings.todayCardProviderKeys.contains(sourceKey) else { return false }
+            performMicroAction { store.moveTodayCardProvider(sourceKey, toPositionOf: quota.accountKey) }
+            return true
         }
+        .contextMenu { hideProviderContextMenuItem(key: quota.accountKey) }
     }
 
     private func windowSubtitle(
@@ -1893,7 +2009,7 @@ private struct QuotaSettingsPreviewWell: View {
             settings: settings,
             now: previewNow
         )
-        let useLiveMode = settings.statusBarSourceMode == .autoLimiting && !statusBarState.content.mode.items.isEmpty
+        let useLiveMode = settings.statusBarSourceMode != .pinned && !statusBarState.content.mode.items.isEmpty
         let mode: StatusBarQuotaMode = useLiveMode ? statusBarState.content.mode : preview.mode
         let isSample = preview.isSample
         let readout = StatusBarView.readoutText(
@@ -1913,15 +2029,27 @@ private struct QuotaSettingsPreviewWell: View {
             resetTimeDisplayStyle: settings.resetTimeDisplayStyle,
             now: previewNow
         )
-        previewContent(mode: mode, readout: readout, stackedRows: stackedRows, now: previewNow)
-            .opacity(isSample ? 0.5 : 1.0)
-            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: mode)
-            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.statusBarLayoutMode)
-            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.readoutMode)
-            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.quotaOrientation)
-            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.resetTimeDisplayStyle)
-            .fixedSize()
-            .help(tooltip)
+        let statusColorPreferences = StatusColorPreferences(
+            highContrast: settings.highContrastStatusColors,
+            overrides: settings.statusColorOverrides
+        )
+        previewContent(
+            mode: mode,
+            readout: readout,
+            stackedRows: stackedRows,
+            statusColorPreferences: statusColorPreferences,
+            now: previewNow
+        )
+        .statusColorPreferences(statusColorPreferences)
+        .opacity(isSample ? 0.5 : 1.0)
+        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: mode)
+        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.statusBarLayoutMode)
+        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.readoutMode)
+        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.quotaOrientation)
+        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: settings.resetTimeDisplayStyle)
+        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: statusColorPreferences)
+        .fixedSize()
+        .help(tooltip)
     }
 
     @ViewBuilder
@@ -1929,21 +2057,40 @@ private struct QuotaSettingsPreviewWell: View {
         mode: StatusBarQuotaMode,
         readout: String?,
         stackedRows: [String]?,
+        statusColorPreferences: StatusColorPreferences,
         now previewNow: Date
     ) -> some View {
         if settings.statusBarLayoutMode == .separateItems,
-           settings.statusBarSourceMode != .autoLimiting,
+           settings.statusBarSourceMode == .pinned,
            mode.items.count > 1
         {
-            separateItemsPreview(mode: mode, now: previewNow)
+            separateItemsPreview(
+                mode: mode,
+                statusColorPreferences: statusColorPreferences,
+                now: previewNow
+            )
         } else if let stackedRows, stackedRows.count == 2, mode.items.count == 2 {
-            stackedPreview(mode: mode, stackedRows: stackedRows, now: previewNow)
+            stackedPreview(
+                mode: mode,
+                stackedRows: stackedRows,
+                statusColorPreferences: statusColorPreferences,
+                now: previewNow
+            )
         } else {
-            mergedPreview(mode: mode, readout: readout, now: previewNow)
+            mergedPreview(
+                mode: mode,
+                readout: readout,
+                statusColorPreferences: statusColorPreferences,
+                now: previewNow
+            )
         }
     }
 
-    private func separateItemsPreview(mode: StatusBarQuotaMode, now previewNow: Date) -> some View {
+    private func separateItemsPreview(
+        mode: StatusBarQuotaMode,
+        statusColorPreferences: StatusColorPreferences,
+        now previewNow: Date
+    ) -> some View {
         HStack(alignment: .center, spacing: 4) {
             ForEach(mode.items) { item in
                 let singleMode = StatusBarQuotaMode(
@@ -1968,7 +2115,8 @@ private struct QuotaSettingsPreviewWell: View {
                             quotaOrientation: settings.quotaOrientation,
                             paceSchedule: settings.paceSchedule,
                             now: previewNow,
-                            showMonogramForSingleItem: true
+                            showMonogramForSingleItem: true,
+                            statusColorPreferences: statusColorPreferences
                         )
                         if let itemReadout {
                             Text(itemReadout)
@@ -1987,6 +2135,7 @@ private struct QuotaSettingsPreviewWell: View {
     private func stackedPreview(
         mode: StatusBarQuotaMode,
         stackedRows: [String],
+        statusColorPreferences: StatusColorPreferences,
         now previewNow: Date
     ) -> some View {
         let gauge = StatusBarQuotaGauge(
@@ -1995,7 +2144,8 @@ private struct QuotaSettingsPreviewWell: View {
             quotaOrientation: settings.quotaOrientation,
             paceSchedule: settings.paceSchedule,
             now: previewNow,
-            layoutMode: .mergedStacked
+            layoutMode: .mergedStacked,
+            statusColorPreferences: statusColorPreferences
         )
         return MetricWell(horizontalPadding: 7, verticalPadding: 3, cornerRadius: 6) {
             VStack(alignment: .leading, spacing: 0.5) {
@@ -2015,7 +2165,12 @@ private struct QuotaSettingsPreviewWell: View {
         }
     }
 
-    private func mergedPreview(mode: StatusBarQuotaMode, readout: String?, now previewNow: Date) -> some View {
+    private func mergedPreview(
+        mode: StatusBarQuotaMode,
+        readout: String?,
+        statusColorPreferences: StatusColorPreferences,
+        now previewNow: Date
+    ) -> some View {
         MetricWell(horizontalPadding: 7, verticalPadding: 4, cornerRadius: 6) {
             HStack(alignment: .center, spacing: 4) {
                 StatusBarQuotaGauge(
@@ -2023,7 +2178,8 @@ private struct QuotaSettingsPreviewWell: View {
                     quotaOrientation: settings.quotaOrientation,
                     paceSchedule: settings.paceSchedule,
                     now: previewNow,
-                    layoutMode: settings.statusBarLayoutMode
+                    layoutMode: settings.statusBarLayoutMode,
+                    statusColorPreferences: statusColorPreferences
                 )
                 if let readout {
                     Text(readout)
@@ -2039,11 +2195,22 @@ private struct QuotaSettingsPreviewWell: View {
 }
 
 @MainActor
-private func renderStyleGlyphImage(for style: StatusBarProviderStyle, colorScheme: ColorScheme) -> NSImage? {
+private func renderStyleGlyphImage(
+    for style: StatusBarProviderStyle,
+    colorScheme: ColorScheme,
+    colorSchemeContrast: ColorSchemeContrast = .standard,
+    statusColorPreferences: StatusColorPreferences = .default
+) -> NSImage? {
     let renderer = ImageRenderer(
-        content: StatusBarStyleGlyph(style: style)
-            .foregroundStyle(.primary)
-            .environment(\.colorScheme, colorScheme)
+        content: StatusBarStyleGlyph(
+            style: style,
+            highContrastStatusColors: statusColorPreferences.highContrast,
+            statusColorOverrides: statusColorPreferences.overrides,
+            contrastOverride: colorSchemeContrast
+        )
+        .foregroundStyle(.primary)
+        .environment(\.colorScheme, colorScheme)
+        .statusColorPreferences(statusColorPreferences)
     )
     renderer.scale = 2
     guard let image = renderer.nsImage else { return nil }
@@ -2073,6 +2240,8 @@ private struct StatusBarStyleMenuButton: View {
     let mode: Mode
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.statusColorPreferences) private var statusColorPreferences
 
     private var isProviderOverride: Bool { mode.isProviderOverride }
 
@@ -2174,7 +2343,12 @@ private struct StatusBarStyleMenuButton: View {
                 NativeMenuItem(
                     title: String(format: L("Use Default (%@)"), defaultStyle.shortTitle),
                     isSelected: customStyle == nil,
-                    image: renderStyleGlyphImage(for: defaultStyle, colorScheme: colorScheme)
+                    image: renderStyleGlyphImage(
+                        for: defaultStyle,
+                        colorScheme: colorScheme,
+                        colorSchemeContrast: colorSchemeContrast,
+                        statusColorPreferences: statusColorPreferences
+                    )
                 ) {
                     onSelect(nil)
                 },
@@ -2185,7 +2359,12 @@ private struct StatusBarStyleMenuButton: View {
             NativeMenuItem(
                 title: option.menuTitle,
                 isSelected: selectedOption == option,
-                image: renderStyleGlyphImage(for: option, colorScheme: colorScheme)
+                image: renderStyleGlyphImage(
+                    for: option,
+                    colorScheme: colorScheme,
+                    colorSchemeContrast: colorSchemeContrast,
+                    statusColorPreferences: statusColorPreferences
+                )
             ) {
                 switch mode {
                 case let .defaultStyle(_, onSelect): onSelect(option)

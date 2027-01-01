@@ -198,6 +198,8 @@ extension Store {
             error.redactedDescription
         case .networkError:
             L("Connection test failed — check network and try again", chinese: chinese)
+        case .rateLimited:
+            L("Quota request rate limited", chinese: chinese)
         }
     }
 

@@ -320,6 +320,7 @@ extension CustomProviderEndpointTests {
         }
     }
 
+    @MainActor
     func testTokscaleServiceDraftProbeReturnsLiveCustomQuota() async throws {
         let keychain = CustomEndpointMockKeychain()
         let service = TokscaleService(

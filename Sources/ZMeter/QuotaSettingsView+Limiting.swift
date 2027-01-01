@@ -10,6 +10,20 @@ private struct LimitingMetricChipStyle {
     let isEligible: Bool
 }
 
+extension StatusBarQuotaSourceMode {
+    var shortTitle: String {
+        shortTitle(chinese: prefersChinese)
+    }
+
+    func shortTitle(chinese: Bool = prefersChinese) -> String {
+        switch self {
+        case .pinned: L("Pinned", chinese: chinese)
+        case .autoLimiting: L("Auto: Limiting", chinese: chinese)
+        case .frontmostApp: L("Frontmost App", chinese: chinese)
+        }
+    }
+}
+
 extension QuotaSettingsView {
     func autoLimitingHeaderBadge(colorScheme: ColorScheme) -> some View {
         let tint = SharedQuotaColors.positive(for: colorScheme)
@@ -21,23 +35,57 @@ extension QuotaSettingsView {
             .background(tint.opacity(colorScheme == .dark ? 0.16 : 0.12), in: Capsule())
     }
 
+    func frontmostAppHeaderBadge(colorScheme: ColorScheme) -> some View {
+        let tint = SharedQuotaColors.maintenance(for: colorScheme)
+        return Text(L("Frontmost"))
+            .font(ZType.microSemibold)
+            .foregroundStyle(tint)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 1.5)
+            .background(tint.opacity(colorScheme == .dark ? 0.16 : 0.12), in: Capsule())
+    }
+
+    func frontmostAppFallbackNotice(colorScheme: ColorScheme) -> some View {
+        let tint = SharedQuotaColors.maintenance(for: colorScheme)
+        return HStack(alignment: .center, spacing: 6) {
+            Circle()
+                .fill(tint)
+                .frame(width: 6, height: 6)
+            Text(L("Follows the active AI app; falls back to pinned providers below."))
+                .font(ZType.micro)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(
+            tint.opacity(colorScheme == .dark ? 0.12 : 0.08),
+            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(tint.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5)
+        }
+    }
+
     func menuBarSourceRow(reduceMotion: Bool) -> some View {
-        HStack(alignment: .center, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             Text(L("Source"))
                 .font(ZType.rowTitle)
                 .foregroundStyle(.primary)
-            Spacer(minLength: 4)
-            CapsuleSegmentedToggle(
-                leftTitle: L("Pinned"),
-                rightTitle: L("Auto: Limiting"),
-                isRightSelected: Binding(
-                    get: { store.quotaSettings.statusBarSourceMode == .autoLimiting },
-                    set: { isAuto in
+            CapsuleSegmentedPicker(
+                options: StatusBarQuotaSourceMode.allCases,
+                title: { $0.shortTitle },
+                selection: Binding(
+                    get: { store.quotaSettings.statusBarSourceMode },
+                    set: { mode in
                         withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                            store.setStatusBarSourceMode(isAuto ? .autoLimiting : .pinned)
+                            store.setStatusBarSourceMode(mode)
                         }
                     }
-                )
+                ),
+                expandEqually: true
             )
         }
     }

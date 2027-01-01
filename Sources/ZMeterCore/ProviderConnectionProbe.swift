@@ -279,6 +279,8 @@ public extension ProviderConnectionProbe {
         switch mapped {
         case let .authenticationFailed(statusCode):
             return .authenticationFailed(statusCode: statusCode)
+        case .rateLimited:
+            return .httpStatus(429)
         case let .httpStatus(code):
             return .httpStatus(code)
         case .timedOut:
