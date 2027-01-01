@@ -98,7 +98,7 @@ final class AccessibilityDescriptorsTests: XCTestCase {
         XCTAssertEqual(zhUnsorted.hint, "选择以按降序排列")
     }
 
-    func testProjectShareBarAndRowsDescriptorsInBothLanguages() {
+    func testProjectShareBarDescriptorsInBothLanguages() {
         let emptyEN = AccessibilityDescriptors.projectShareBar(
             attributedCount: 0,
             primaryProjects: [],
@@ -137,7 +137,9 @@ final class AccessibilityDescriptorsTests: XCTestCase {
         XCTAssertTrue(barZH.value.contains("ZMeter 62%"))
         XCTAssertTrue(barZH.value.contains("其他 8%"))
         XCTAssertTrue(barZH.value.contains("未归属 5%"))
+    }
 
+    func testProjectRowsDescriptorsInBothLanguages() {
         let expandableEN = AccessibilityDescriptors.projectRow(
             title: "ZMeter",
             metrics: "12.4K · $1.20 · 62%",
@@ -181,7 +183,7 @@ final class AccessibilityDescriptorsTests: XCTestCase {
         XCTAssertEqual(otherZH.hint, "收起其他项目")
     }
 
-    func testSessionRowAndInspectorDescriptorsInBothLanguages() {
+    func testSessionRowDescriptorsInBothLanguages() {
         let selectedEN = AccessibilityDescriptors.sessionRow(
             AccessibilityDescriptors.SessionRowInput(
                 timeText: "14:20",
@@ -215,7 +217,9 @@ final class AccessibilityDescriptorsTests: XCTestCase {
         XCTAssertEqual(unselectedZH.label, "Codex, 14:20")
         XCTAssertEqual(unselectedZH.value, "12.0K, 缓存 —, 1轮, $0.10")
         XCTAssertEqual(unselectedZH.hint, "选择以查看会话")
+    }
 
+    func testInspectorDescriptorsInBothLanguages() {
         let metric = AccessibilityDescriptors.inspectorMetricCard(title: "Total Cost", value: "$1.25")
         XCTAssertEqual(metric, AccessibilityDescriptor(label: "Total Cost", value: "$1.25"))
 

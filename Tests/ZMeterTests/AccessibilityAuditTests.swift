@@ -142,40 +142,33 @@ final class AccessibilityAuditTests: XCTestCase {
 
         while !queue.isEmpty, visitedCount < 500 {
             let current = queue.removeFirst()
-            let identifier = ObjectIdentifier(current)
-            guard visited.insert(identifier).inserted else { continue }
+            guard visited.insert(ObjectIdentifier(current)).inserted else { continue }
             visitedCount += 1
 
-            if let view = current as? NSView {
-                if let label = view.accessibilityLabel(), !label.isEmpty {
-                    labels.append(label)
-                }
-                if let title = view.accessibilityTitle(), !title.isEmpty {
-                    labels.append(title)
-                }
-                if let children = view.accessibilityChildren() {
-                    for child in children {
-                        queue.append(child as AnyObject)
-                    }
-                }
-                for subview in view.subviews {
-                    queue.append(subview)
-                }
-            } else if let element = current as? NSAccessibilityProtocol {
-                if let label = element.accessibilityLabel?() ?? nil, !label.isEmpty {
-                    labels.append(label)
-                }
-                if let title = element.accessibilityTitle?() ?? nil, !title.isEmpty {
-                    labels.append(title)
-                }
-                if let children = element.accessibilityChildren?() ?? nil {
-                    for child in children {
-                        queue.append(child as AnyObject)
-                    }
-                }
-            }
+            let metadata = accessibilityMetadata(for: current)
+            labels.append(contentsOf: metadata.labels)
+            queue.append(contentsOf: metadata.children)
         }
         return labels
+    }
+
+    @MainActor
+    private func accessibilityMetadata(for node: AnyObject) -> (labels: [String], children: [AnyObject]) {
+        if let view = node as? NSView {
+            let rawLabels: [String?] = [view.accessibilityLabel(), view.accessibilityTitle()]
+            let labels = rawLabels.compactMap { $0 }.filter { !$0.isEmpty }
+            let accessibilityChildren: [AnyObject] = (view.accessibilityChildren() ?? []).map { $0 as AnyObject }
+            let subviews: [AnyObject] = view.subviews
+            return (labels, accessibilityChildren + subviews)
+        }
+        if let element = node as? NSAccessibilityProtocol {
+            let rawLabels: [String?] = [element.accessibilityLabel?() ?? nil, element.accessibilityTitle?() ?? nil]
+            let labels = rawLabels.compactMap { $0 }.filter { !$0.isEmpty }
+            let rawChildren = (element.accessibilityChildren?() ?? nil) ?? []
+            let accessibilityChildren: [AnyObject] = rawChildren.map { $0 as AnyObject }
+            return (labels, accessibilityChildren)
+        }
+        return ([], [])
     }
 
     private func hasNonEmptyControlTitle(in snippet: String) -> Bool {
