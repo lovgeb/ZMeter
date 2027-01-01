@@ -629,6 +629,7 @@ final class Store: ObservableObject {
             settings: quotaSettings,
             context: resolvedContext,
             previousLimitingSelection: previousLimiting,
+            frontmostProviderKey: frontmostProviderKey,
             now: _statusBarNow
         )
         let nextLimiting = quotaSettings.statusBarSourceMode == .autoLimiting ? resolvedMode.limitingSelection : nil
@@ -689,7 +690,7 @@ final class Store: ObservableObject {
     }
 
     func statusBarQuotas(using context: QuotaDefaultContext) -> [ProviderQuota] {
-        if quotaSettings.statusBarSourceMode == .autoLimiting {
+        if quotaSettings.statusBarSourceMode != .pinned {
             return statusBarState.content.mode.displayedQuotas
         }
         return quotaSettings.resolvedStatusBarQuotas(from: quotas, context: context)
@@ -701,7 +702,7 @@ final class Store: ObservableObject {
 
     /// Providers carrying 5h/weekly remaining quota gauges in the menu bar.
     var statusBarQuotas: [ProviderQuota] {
-        if quotaSettings.statusBarSourceMode == .autoLimiting {
+        if quotaSettings.statusBarSourceMode != .pinned {
             return statusBarState.content.mode.displayedQuotas
         }
         return quotaSettings.resolvedStatusBarQuotas(from: quotas, context: quotaDefaultContext)
@@ -858,8 +859,10 @@ final class Store: ObservableObject {
     private var pendingInventoryUpdate = false
     var hasPendingFlush: Bool { flushWorkItem != nil }
     var canUndoPortablePreferencesImport: Bool { lastImportUndoSnapshot != nil }
+    var frontmostProviderKey: String?
     private var wakeObserver: NSObjectProtocol?
     private var dayObserver: NSObjectProtocol?
+    private var frontmostAppObserver: NSObjectProtocol?
     var currentHourByClient: [String: HourlyJSON.Entry] = [:]
     /// Hourly activity and per-client breakdown cache window derived from the active refresh interval.
     var hourlyTTL: TimeInterval {
@@ -1048,7 +1051,7 @@ final class Store: ObservableObject {
 
     private func handleQuotaSettingsDidSet(oldValue: QuotaDisplaySettings) {
         let modeChanged = oldValue.statusBarSourceMode != quotaSettings.statusBarSourceMode
-        if modeChanged || quotaSettings.statusBarSourceMode == .pinned {
+        if modeChanged || quotaSettings.statusBarSourceMode != .autoLimiting {
             limitingQuotaSelection = nil
         }
         if quotaSettings.readoutMode.showsResetCountdown || quotaSettings.statusBarSourceMode == .autoLimiting {
@@ -1093,6 +1096,9 @@ final class Store: ObservableObject {
         }
         if let dayObserver {
             NotificationCenter.default.removeObserver(dayObserver)
+        }
+        if let frontmostAppObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(frontmostAppObserver)
         }
     }
 
@@ -1240,6 +1246,22 @@ final class Store: ObservableObject {
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
                     self?.handleCalendarDayChanged()
+                }
+            }
+        }
+        if frontmostAppObserver == nil {
+            handleFrontmostApplicationChanged(
+                bundleIdentifier: NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+            )
+            frontmostAppObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                let bundleIdentifier = app?.bundleIdentifier
+                Task { @MainActor [weak self] in
+                    self?.handleFrontmostApplicationChanged(bundleIdentifier: bundleIdentifier)
                 }
             }
         }

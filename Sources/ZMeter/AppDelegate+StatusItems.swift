@@ -33,7 +33,7 @@ extension AppDelegate {
     var usesSeparateStatusItems: Bool {
         let content = store.statusBarState.content
         return content.layoutMode == .separateItems
-            && store.quotaSettings.statusBarSourceMode != .autoLimiting
+            && store.quotaSettings.statusBarSourceMode == .pinned
             && !content.mode.items.isEmpty
     }
 

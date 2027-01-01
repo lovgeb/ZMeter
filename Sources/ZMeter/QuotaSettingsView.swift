@@ -235,6 +235,8 @@ struct QuotaSettingsView: View {
             SettingsGroupCard(L("MENU BAR")) {
                 if settings.statusBarSourceMode == .autoLimiting {
                     autoLimitingHeaderBadge(colorScheme: colorScheme)
+                } else if settings.statusBarSourceMode == .frontmostApp {
+                    frontmostAppHeaderBadge(colorScheme: colorScheme)
                 } else {
                     Text("\(selectedCount)/\(QuotaDisplaySettings.maxStatusBarProviders)")
                         .font(ZType.microMedium.monospacedDigit())
@@ -337,6 +339,9 @@ struct QuotaSettingsView: View {
                         reduceMotion: reduceMotion
                     )
                 } else {
+                    if settings.statusBarSourceMode == .frontmostApp {
+                        frontmostAppFallbackNotice(colorScheme: colorScheme)
+                    }
                     styleLegendStrip(
                         mode: previewMode,
                         orientation: settings.quotaOrientation,
@@ -1893,7 +1898,7 @@ private struct QuotaSettingsPreviewWell: View {
             settings: settings,
             now: previewNow
         )
-        let useLiveMode = settings.statusBarSourceMode == .autoLimiting && !statusBarState.content.mode.items.isEmpty
+        let useLiveMode = settings.statusBarSourceMode != .pinned && !statusBarState.content.mode.items.isEmpty
         let mode: StatusBarQuotaMode = useLiveMode ? statusBarState.content.mode : preview.mode
         let isSample = preview.isSample
         let readout = StatusBarView.readoutText(
@@ -1932,7 +1937,7 @@ private struct QuotaSettingsPreviewWell: View {
         now previewNow: Date
     ) -> some View {
         if settings.statusBarLayoutMode == .separateItems,
-           settings.statusBarSourceMode != .autoLimiting,
+           settings.statusBarSourceMode == .pinned,
            mode.items.count > 1
         {
             separateItemsPreview(mode: mode, now: previewNow)

@@ -4,11 +4,11 @@ import XCTest
 @testable import ZMeterShared
 
 final class LimitingQuotaSelectorTests: XCTestCase {
-    private let anchorNow = Date(timeIntervalSince1970: 1_760_000_000)
+    let anchorNow = Date(timeIntervalSince1970: 1_760_000_000)
     private let sessionDuration: TimeInterval = 5 * 3600
     private let weeklyDuration: TimeInterval = 7 * 86400
 
-    private func makeQuota(
+    func makeQuota(
         provider: String,
         sessionRemaining: Double?,
         sessionTimeUntilReset: TimeInterval? = nil,
@@ -279,7 +279,7 @@ final class LimitingQuotaSelectorTests: XCTestCase {
 }
 
 extension LimitingQuotaSelectorTests {
-    private func makeAccountQuota(
+    func makeAccountQuota(
         accountKey: String,
         accountLabel: String,
         sessionRemaining: Double?,
