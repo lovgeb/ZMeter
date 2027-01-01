@@ -34,10 +34,15 @@ enum ProviderStatusPresentation {
             return "\(providerName) · \(L(key, chinese: chinese))"
         }
         let label = status.severity.label(chinese: chinese)
-        if status.isIncident, !status.trimmedSummary.isEmpty {
-            return "\(providerName) · \(label) — \(status.trimmedSummary)"
+        let base = if status.isIncident, !status.trimmedSummary.isEmpty {
+            "\(providerName) · \(label) — \(status.trimmedSummary)"
+        } else {
+            "\(providerName) · \(label)"
         }
-        return "\(providerName) · \(label)"
+        if checkFailed {
+            return "\(base) · \(L("Check failed", chinese: chinese))"
+        }
+        return base
     }
 
     static func menuItemTitle(
@@ -45,10 +50,20 @@ enum ProviderStatusPresentation {
         checksEnabled: Bool,
         chinese: Bool = prefersChinese
     ) -> String {
-        guard item.supportsLivePolling, checksEnabled, let status = item.status else {
+        guard item.supportsLivePolling, checksEnabled else {
             return item.displayName
         }
-        return "\(item.displayName) · \(status.severity.label(chinese: chinese))"
+        if let status = item.status {
+            let label = status.severity.label(chinese: chinese)
+            if item.checkFailed {
+                return "\(item.displayName) · \(label) · \(L("Check failed", chinese: chinese))"
+            }
+            return "\(item.displayName) · \(label)"
+        }
+        if item.checkFailed {
+            return "\(item.displayName) · \(L("Check failed", chinese: chinese))"
+        }
+        return item.displayName
     }
 
     static func menuItemTooltip(
@@ -69,6 +84,44 @@ enum ProviderStatusPresentation {
         )
         return "\(health) (\(host))"
     }
+
+    static func lastCheckedCaption(
+        since date: Date?,
+        now: Date = Date(),
+        chinese: Bool = prefersChinese
+    ) -> String? {
+        guard let age = QuotaHealthState.staleAgeLabel(since: date, now: now, chinese: chinese) else {
+            return nil
+        }
+        return String(format: L("Checked %@", chinese: chinese), age)
+    }
+
+    static func failedChecksPillLabel(count: Int, chinese: Bool = prefersChinese) -> String {
+        if count == 1 {
+            return L("1 check failed", chinese: chinese)
+        }
+        return String(format: L("%d checks failed", chinese: chinese), count)
+    }
+
+    static func menuMetadataTitle(
+        lastChecked: Date?,
+        failedCount: Int,
+        now: Date = Date(),
+        chinese: Bool = prefersChinese
+    ) -> String? {
+        if let age = QuotaHealthState.staleAgeLabel(since: lastChecked, now: now, chinese: chinese) {
+            let base = String(format: L("Last checked: %@", chinese: chinese), age)
+            if failedCount > 0 {
+                let failedText = String(format: L("%d failed", chinese: chinese), failedCount)
+                return "\(base) · \(failedText)"
+            }
+            return base
+        }
+        if failedCount > 0 {
+            return failedChecksPillLabel(count: failedCount, chinese: chinese)
+        }
+        return nil
+    }
 }
 
 struct ProviderHealthDotView: View {
@@ -87,6 +140,8 @@ struct ProviderHealthDotView: View {
         )
         let dotColor: Color = if checksEnabled, let status {
             SharedQuotaColors.outageColor(for: status.severity, colorScheme: colorScheme)
+        } else if checksEnabled, checkFailed {
+            ZColor.warning(for: colorScheme)
         } else {
             Color.secondary.opacity(colorScheme == .dark ? 0.55 : 0.45)
         }
@@ -100,19 +155,29 @@ struct ProviderHealthDotView: View {
 }
 
 struct ProviderStatusCheckNowButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let isDisabled: Bool
+    var isChecking: Bool = false
     let action: () -> Void
 
     var body: some View {
+        let effectivelyDisabled = isDisabled || isChecking
         Button(action: action) {
             HStack(spacing: 3) {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 8.5, weight: .semibold))
-                Text(L("Check Now"))
+                if isChecking {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.6)
+                        .frame(width: 9, height: 9)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 8.5, weight: .semibold))
+                }
+                Text(isChecking ? L("Checking") : L("Check Now"))
                     .font(ZType.microSemibold)
                     .lineLimit(1)
             }
-            .foregroundStyle(isDisabled ? Color.secondary : Color.primary)
+            .foregroundStyle(effectivelyDisabled ? Color.secondary : Color.primary)
         }
         .buttonStyle(
             HoverPillButtonStyle(
@@ -122,8 +187,83 @@ struct ProviderStatusCheckNowButton: View {
                 baseOpacity: 0.08
             )
         )
-        .disabled(isDisabled)
-        .help(L("Check provider statuses now"))
+        .disabled(effectivelyDisabled)
+        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: isChecking)
+        .help(isChecking ? L("Checking provider statuses…") : L("Check provider statuses now"))
+    }
+}
+
+struct ProviderStatusHeaderFeedbackView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let lastChecked: Date?
+    let failedCount: Int
+    let now: Date
+
+    var body: some View {
+        let checkedCaption = ProviderStatusPresentation.lastCheckedCaption(since: lastChecked, now: now)
+        if checkedCaption != nil || failedCount > 0 {
+            let warningColor = ZColor.warning(for: colorScheme)
+            let transition: AnyTransition = ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity
+            HStack(spacing: 6) {
+                if let checkedCaption {
+                    Text(checkedCaption)
+                        .font(ZType.micro)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                if failedCount > 0 {
+                    Text(ProviderStatusPresentation.failedChecksPillLabel(count: failedCount))
+                        .font(ZType.microMedium)
+                        .foregroundStyle(warningColor)
+                        .lineLimit(1)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            warningColor.opacity(colorScheme == .dark ? 0.16 : 0.12),
+                            in: Capsule()
+                        )
+                        .overlay {
+                            Capsule().strokeBorder(
+                                warningColor.opacity(colorScheme == .dark ? 0.34 : 0.28),
+                                lineWidth: 0.5
+                            )
+                        }
+                        .transition(transition)
+                }
+                Spacer(minLength: 0)
+            }
+            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: failedCount)
+            .animation(ZMotion.micro(reduceMotion: reduceMotion), value: lastChecked)
+        }
+    }
+}
+
+struct ProviderRowStatusIndicatorView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let providerName: String
+    let status: ProviderServiceStatus?
+    let checksEnabled: Bool
+    let checkFailed: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ProviderHealthDotView(
+                providerName: providerName,
+                status: status,
+                checksEnabled: checksEnabled,
+                checkFailed: checkFailed
+            )
+            if checksEnabled, checkFailed {
+                Text(L("Check failed"))
+                    .font(ZType.microMedium)
+                    .foregroundStyle(ZColor.warning(for: colorScheme))
+                    .lineLimit(1)
+                    .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
+            }
+        }
+        .animation(ZMotion.micro(reduceMotion: reduceMotion), value: checkFailed)
     }
 }
 

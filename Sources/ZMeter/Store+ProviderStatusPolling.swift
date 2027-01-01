@@ -27,12 +27,18 @@ extension Store {
         let polled = Set(polledProviderStatusKeys)
         let filteredStatuses = providerStatuses.filter { polled.contains($0.key) }
         let filteredFailures = providerStatusFailureCounts.filter { polled.contains($0.key) }
-        let changed = filteredStatuses != providerStatuses || filteredFailures != providerStatusFailureCounts
+        let filteredLastFailed = providerStatusLastFailedKeys.intersection(polled)
+        let changed = filteredStatuses != providerStatuses
+            || filteredFailures != providerStatusFailureCounts
+            || filteredLastFailed != providerStatusLastFailedKeys
         if filteredStatuses != providerStatuses {
             providerStatuses = filteredStatuses
         }
         if filteredFailures != providerStatusFailureCounts {
             providerStatusFailureCounts = filteredFailures
+        }
+        if filteredLastFailed != providerStatusLastFailedKeys {
+            providerStatusLastFailedKeys = filteredLastFailed
         }
         if changed {
             onUpdate?()
@@ -74,6 +80,7 @@ extension Store {
         }
 
         providerStatusInflight = true
+        onUpdate?()
         let statusService = providerStatusService
         providerStatusTask?.cancel()
         providerStatusTask = Task { [weak self] in
@@ -103,17 +110,16 @@ extension Store {
             pendingProviderStatusKeys.removeAll()
             pendingProviderStatusForceAll = false
             _ = clearProviderStatusState()
+            onUpdate?()
             return
         }
         let polled = Set(polledProviderStatusKeys)
-        if !fetched.isEmpty, Set(polledKeys).isSuperset(of: polled) {
+        if Set(polledKeys).isSuperset(of: polled) {
             lastProviderStatusFetch = now()
         }
-        let failureUpdate = updateFailureCounts(fetched: fetched, polledKeys: polledKeys, allowedKeys: polled)
-        let statusesChanged = applyProviderStatuses(fetched, expiredKeys: failureUpdate.expired)
-        if statusesChanged || failureUpdate.didChangeFailures {
-            onUpdate?()
-        }
+        let expired = updateFailureCounts(fetched: fetched, polledKeys: polledKeys, allowedKeys: polled)
+        _ = applyProviderStatuses(fetched, expiredKeys: expired)
+        onUpdate?()
         dispatchPendingProviderStatusPollIfNeeded()
     }
 
@@ -121,25 +127,30 @@ extension Store {
         fetched: [String: ProviderServiceStatus],
         polledKeys: [String],
         allowedKeys: Set<String>
-    ) -> (expired: Set<String>, didChangeFailures: Bool) {
+    ) -> Set<String> {
         var nextCounts = providerStatusFailureCounts.filter { allowedKeys.contains($0.key) }
+        var nextLastFailed = providerStatusLastFailedKeys.intersection(allowedKeys)
         var expired = Set<String>()
         for key in polledKeys where allowedKeys.contains(key) {
             if fetched[key] != nil {
                 nextCounts.removeValue(forKey: key)
+                nextLastFailed.remove(key)
             } else {
                 let count = (nextCounts[key] ?? 0) + 1
                 nextCounts[key] = count
+                nextLastFailed.insert(key)
                 if count >= Self.providerStatusMaxConsecutiveFailures {
                     expired.insert(key)
                 }
             }
         }
-        let didChangeFailures = nextCounts != providerStatusFailureCounts
-        if didChangeFailures {
+        if nextCounts != providerStatusFailureCounts {
             providerStatusFailureCounts = nextCounts
         }
-        return (expired, didChangeFailures)
+        if nextLastFailed != providerStatusLastFailedKeys {
+            providerStatusLastFailedKeys = nextLastFailed
+        }
+        return expired
     }
 
     private func dispatchPendingProviderStatusPollIfNeeded() {
@@ -174,10 +185,12 @@ extension Store {
         let tracked = Set(trackedProviderStatusKeys)
         var merged = providerStatuses.filter { polled.contains($0.key) && !expiredKeys.contains($0.key) }
         var nextFailureCounts = providerStatusFailureCounts.filter { polled.contains($0.key) }
+        var nextLastFailed = providerStatusLastFailedKeys.intersection(polled)
         for (rawKey, status) in statuses {
             let key = QuotaParser.canonicalKey(for: rawKey)
             guard polled.contains(key) else { continue }
             nextFailureCounts.removeValue(forKey: key)
+            nextLastFailed.remove(key)
             if let existing = merged[key], existing.isSemanticallyEqual(to: status) {
                 merged[key] = existing
             } else {
@@ -186,6 +199,9 @@ extension Store {
         }
         if nextFailureCounts != providerStatusFailureCounts {
             providerStatusFailureCounts = nextFailureCounts
+        }
+        if nextLastFailed != providerStatusLastFailedKeys {
+            providerStatusLastFailedKeys = nextLastFailed
         }
 
         let dismissedChanged = reconcileDismissedIncidents(tracked: tracked, merged: merged)

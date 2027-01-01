@@ -195,4 +195,131 @@ extension ProviderStatusStoreTests {
             "Claude · Status check unavailable (status.claude.com)"
         )
     }
+
+    func testFailedCheckAppendsFailureNoteToTooltipsAndMenuTitles() throws {
+        let url = try XCTUnwrap(URL(string: "https://status.claude.com"))
+        let operational = ProviderServiceStatus(
+            providerKey: "claude",
+            severity: .operational,
+            incidentID: nil,
+            summary: "All Systems Operational",
+            checkedAt: anchorDate,
+            statusPageURL: url
+        )
+        let outage = ProviderServiceStatus(
+            providerKey: "claude",
+            severity: .majorOutage,
+            incidentID: "inc-1",
+            summary: "API down",
+            checkedAt: anchorDate,
+            statusPageURL: url
+        )
+
+        let tip = ProviderStatusPresentation.healthTooltip
+        XCTAssertEqual(tip("Claude", operational, true, true, false), "Claude · Operational · Check failed")
+        XCTAssertEqual(tip("Claude", outage, true, true, false), "Claude · Major outage — API down · Check failed")
+        XCTAssertEqual(tip("Claude", operational, true, true, true), "Claude · 正常运行 · 检查失败")
+
+        let nilStatusFailed = ProviderStatusSummaryItem(
+            providerKey: "claude", displayName: "Claude", status: nil,
+            statusPageURL: url, supportsLivePolling: true, checkFailed: true
+        )
+        XCTAssertEqual(
+            ProviderStatusPresentation.menuItemTitle(for: nilStatusFailed, checksEnabled: true, chinese: false),
+            "Claude · Check failed"
+        )
+        XCTAssertEqual(
+            ProviderStatusPresentation.menuItemTitle(for: nilStatusFailed, checksEnabled: true, chinese: true),
+            "Claude · 检查失败"
+        )
+
+        let cachedFailed = ProviderStatusSummaryItem(
+            providerKey: "claude", displayName: "Claude", status: operational,
+            statusPageURL: url, supportsLivePolling: true, checkFailed: true
+        )
+        XCTAssertEqual(
+            ProviderStatusPresentation.menuItemTitle(for: cachedFailed, checksEnabled: true, chinese: false),
+            "Claude · Operational · Check failed"
+        )
+        XCTAssertEqual(
+            ProviderStatusPresentation.menuItemTitle(for: cachedFailed, checksEnabled: true, chinese: true),
+            "Claude · 正常运行 · 检查失败"
+        )
+    }
+
+    func testProviderStatusSubmenuDisablesCheckNowWhileChecking() throws {
+        let url = try XCTUnwrap(URL(string: "https://status.claude.com"))
+        let operational = ProviderServiceStatus(
+            providerKey: "claude", severity: .operational, incidentID: nil,
+            summary: "All Systems Operational", checkedAt: anchorDate, statusPageURL: url
+        )
+        let items = [
+            ProviderStatusSummaryItem(
+                providerKey: "claude", displayName: "Claude", status: operational,
+                statusPageURL: url, supportsLivePolling: true, checkFailed: false
+            )
+        ]
+
+        let checkingPoll = AppDelegate.ProviderStatusMenuPollState(isChecking: true, now: anchorDate)
+        let checkingEN = try XCTUnwrap(
+            AppDelegate.makeProviderStatusMenuItem(
+                items: items, checksEnabled: true, pollState: checkingPoll, chinese: false
+            ).submenu?.items.last
+        )
+        XCTAssertEqual(checkingEN.title, "Checking")
+        XCTAssertFalse(checkingEN.isEnabled)
+
+        let checkingZH = try XCTUnwrap(
+            AppDelegate.makeProviderStatusMenuItem(
+                items: items, checksEnabled: true, pollState: checkingPoll, chinese: true
+            ).submenu?.items.last
+        )
+        XCTAssertEqual(checkingZH.title, "检查中")
+        XCTAssertFalse(checkingZH.isEnabled)
+    }
+
+    func testProviderStatusSubmenuAndHeaderMetadataFormatting() throws {
+        let url = try XCTUnwrap(URL(string: "https://status.claude.com"))
+        let items = [
+            ProviderStatusSummaryItem(
+                providerKey: "claude", displayName: "Claude", status: nil,
+                statusPageURL: url, supportsLivePolling: true, checkFailed: true
+            )
+        ]
+        let completedPoll = AppDelegate.ProviderStatusMenuPollState(
+            isChecking: false, lastChecked: anchorDate, failedCount: 1, now: anchorDate.addingTimeInterval(120)
+        )
+
+        let submenuEN = try XCTUnwrap(
+            AppDelegate.makeProviderStatusMenuItem(
+                items: items, checksEnabled: true, pollState: completedPoll, chinese: false
+            ).submenu
+        )
+        let metadataEN = try XCTUnwrap(submenuEN.items.first { $0.title == "Last checked: 2m ago · 1 failed" })
+        XCTAssertFalse(metadataEN.isEnabled)
+        XCTAssertEqual(submenuEN.items.last?.title, "Check Now")
+        XCTAssertEqual(submenuEN.items.last?.isEnabled, true)
+
+        let submenuZH = try XCTUnwrap(
+            AppDelegate.makeProviderStatusMenuItem(
+                items: items, checksEnabled: true, pollState: completedPoll, chinese: true
+            ).submenu
+        )
+        let metadataZH = try XCTUnwrap(submenuZH.items.first { $0.title == "上次检查：2 分钟前 · 1 项失败" })
+        XCTAssertFalse(metadataZH.isEnabled)
+
+        XCTAssertEqual(
+            ProviderStatusPresentation.lastCheckedCaption(since: anchorDate, now: anchorDate, chinese: false),
+            "Checked just now"
+        )
+        XCTAssertEqual(
+            ProviderStatusPresentation.lastCheckedCaption(
+                since: anchorDate, now: anchorDate.addingTimeInterval(120), chinese: true
+            ),
+            "2 分钟前检查"
+        )
+        XCTAssertEqual(ProviderStatusPresentation.failedChecksPillLabel(count: 1, chinese: false), "1 check failed")
+        XCTAssertEqual(ProviderStatusPresentation.failedChecksPillLabel(count: 2, chinese: false), "2 checks failed")
+        XCTAssertEqual(ProviderStatusPresentation.failedChecksPillLabel(count: 1, chinese: true), "1 项检查失败")
+    }
 }

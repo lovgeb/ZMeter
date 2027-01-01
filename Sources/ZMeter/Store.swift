@@ -841,7 +841,6 @@ final class Store: ObservableObject {
     private var inflight = false
     var quotaFetchGeneration: UInt64 = 0
     var quotaNoticeGeneration: UInt64 = 0
-    var providerStatusInflight = false
     var providerStatusTask: Task<Void, Never>?
     var pendingProviderStatusKeys: Set<String> = []
     var pendingProviderStatusForceAll = false
@@ -855,7 +854,6 @@ final class Store: ObservableObject {
     private var snapshotRevision: UInt64 = 0
     private var appliedSnapshotRevision: UInt64 = 0
     private var lastQuotaFetch: Date?
-    var lastProviderStatusFetch: Date?
     private var lastHourlyFetch: Date?
     private var lastHourlyBreakdownFetch: Date?
     private var lastInstalledScan: Date?

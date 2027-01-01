@@ -14,6 +14,21 @@ struct ProviderStatusSummaryItem: Identifiable, Equatable, Sendable {
 
 @MainActor
 extension Store {
+    var providerStatusInflight: Bool {
+        get { quotaStore.providerStatusInflight }
+        set { quotaStore.providerStatusInflight = newValue }
+    }
+
+    var lastProviderStatusFetch: Date? {
+        get { quotaStore.lastProviderStatusFetch }
+        set { quotaStore.lastProviderStatusFetch = newValue }
+    }
+
+    var providerStatusLastFailedKeys: Set<String> {
+        get { quotaStore.providerStatusLastFailedKeys }
+        set { quotaStore.providerStatusLastFailedKeys = newValue }
+    }
+
     /// Consecutive failed polls required before expiring a previously cached provider status.
     static let providerStatusMaxConsecutiveFailures = 3
 
@@ -112,7 +127,7 @@ extension Store {
         guard quotaSettings.providerStatusChecksEnabled else { return false }
         let key = ProviderCatalog.normalizeProviderKey(rawKey)
         guard !key.isEmpty else { return false }
-        return (providerStatusFailureCounts[key] ?? 0) > 0
+        return providerStatusLastFailedKeys.contains(key) || (providerStatusFailureCounts[key] ?? 0) > 0
     }
 
     func statusPageURL(forProvider rawKey: String) -> URL? {
@@ -192,12 +207,16 @@ extension Store {
     func clearProviderStatusState() -> Bool {
         let didChange = !providerStatuses.isEmpty
             || !providerStatusFailureCounts.isEmpty
+            || !providerStatusLastFailedKeys.isEmpty
             || !dismissedProviderIncidents.isEmpty
         if !providerStatuses.isEmpty {
             providerStatuses = [:]
         }
         if !providerStatusFailureCounts.isEmpty {
             providerStatusFailureCounts = [:]
+        }
+        if !providerStatusLastFailedKeys.isEmpty {
+            providerStatusLastFailedKeys = []
         }
         if !dismissedProviderIncidents.isEmpty {
             dismissedProviderIncidents = [:]

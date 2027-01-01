@@ -9,9 +9,17 @@ extension AppDelegate {
         var checkNow: Selector?
     }
 
+    struct ProviderStatusMenuPollState: Equatable {
+        var isChecking: Bool = false
+        var lastChecked: Date?
+        var failedCount: Int = 0
+        var now: Date = .init()
+    }
+
     static func makeProviderStatusMenuItem(
         items: [ProviderStatusSummaryItem],
         checksEnabled: Bool,
+        pollState: ProviderStatusMenuPollState = ProviderStatusMenuPollState(),
         actions: ProviderStatusMenuActions = ProviderStatusMenuActions(),
         chinese: Bool = prefersChinese
     ) -> NSMenuItem {
@@ -41,27 +49,57 @@ extension AppDelegate {
         }
 
         if checksEnabled {
-            if !items.isEmpty {
-                submenu.addItem(.separator())
-            }
-            let checkNowTitle = L("Check Now", chinese: chinese)
-            let checkNowItem = NSMenuItem(
-                title: checkNowTitle,
-                action: actions.checkNow,
-                keyEquivalent: ""
+            appendCheckNowSection(
+                to: submenu,
+                hasProviderItems: !items.isEmpty,
+                pollState: pollState,
+                actions: actions,
+                chinese: chinese
             )
-            checkNowItem.target = actions.target
-            checkNowItem.isEnabled = true
-            checkNowItem.toolTip = L("Check provider statuses now", chinese: chinese)
-            checkNowItem.image = NSImage(
-                systemSymbolName: "arrow.clockwise",
-                accessibilityDescription: checkNowTitle
-            )
-            submenu.addItem(checkNowItem)
         }
 
         rootItem.submenu = submenu
         return rootItem
+    }
+
+    private static func appendCheckNowSection(
+        to submenu: NSMenu,
+        hasProviderItems: Bool,
+        pollState: ProviderStatusMenuPollState,
+        actions: ProviderStatusMenuActions,
+        chinese: Bool
+    ) {
+        if hasProviderItems {
+            submenu.addItem(.separator())
+        }
+        if let metadataTitle = ProviderStatusPresentation.menuMetadataTitle(
+            lastChecked: pollState.lastChecked,
+            failedCount: pollState.failedCount,
+            now: pollState.now,
+            chinese: chinese
+        ) {
+            let metadataItem = NSMenuItem(title: metadataTitle, action: nil, keyEquivalent: "")
+            metadataItem.isEnabled = false
+            submenu.addItem(metadataItem)
+        }
+        let checkNowTitle = pollState.isChecking
+            ? L("Checking", chinese: chinese)
+            : L("Check Now", chinese: chinese)
+        let checkNowItem = NSMenuItem(
+            title: checkNowTitle,
+            action: actions.checkNow,
+            keyEquivalent: ""
+        )
+        checkNowItem.target = actions.target
+        checkNowItem.isEnabled = !pollState.isChecking
+        checkNowItem.toolTip = pollState.isChecking
+            ? L("Checking provider statuses…", chinese: chinese)
+            : L("Check provider statuses now", chinese: chinese)
+        checkNowItem.image = NSImage(
+            systemSymbolName: "arrow.clockwise",
+            accessibilityDescription: checkNowTitle
+        )
+        submenu.addItem(checkNowItem)
     }
 
     private static func makeProviderStatusRowItem(
@@ -89,7 +127,8 @@ extension AppDelegate {
         )
         if item.supportsLivePolling {
             menuItem.image = makeStatusDotImage(
-                severity: checksEnabled ? item.status?.severity : nil
+                severity: checksEnabled ? item.status?.severity : nil,
+                checkFailed: checksEnabled && item.checkFailed
             )
         }
         return menuItem
@@ -99,6 +138,12 @@ extension AppDelegate {
         Self.makeProviderStatusMenuItem(
             items: store.providerStatusItems(),
             checksEnabled: store.quotaSettings.providerStatusChecksEnabled,
+            pollState: ProviderStatusMenuPollState(
+                isChecking: store.providerStatusInflight,
+                lastChecked: store.lastProviderStatusFetch,
+                failedCount: store.providerStatusLastFailedKeys.count,
+                now: now()
+            ),
             actions: ProviderStatusMenuActions(
                 target: self,
                 openStatusPage: #selector(openProviderStatusFromMenu(_:)),
@@ -116,7 +161,10 @@ extension AppDelegate {
         store.maybeFetchProviderStatuses(force: true)
     }
 
-    private static func makeStatusDotImage(severity: ProviderServiceSeverity?) -> NSImage {
+    private static func makeStatusDotImage(
+        severity: ProviderServiceSeverity?,
+        checkFailed: Bool = false
+    ) -> NSImage {
         let color: NSColor = switch severity {
         case .operational:
             .systemGreen
@@ -129,7 +177,7 @@ extension AppDelegate {
         case .majorOutage:
             .systemRed
         case nil:
-            .secondaryLabelColor
+            checkFailed ? .systemOrange : .secondaryLabelColor
         }
         let image = NSImage(size: NSSize(width: 8, height: 8), flipped: false) { rect in
             color.setFill()

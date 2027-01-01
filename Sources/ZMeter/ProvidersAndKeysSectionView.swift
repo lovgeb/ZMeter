@@ -25,12 +25,19 @@ struct ProvidersAndKeysSectionView: View {
             HStack(spacing: 6) {
                 if store.quotaSettings.providerStatusChecksEnabled {
                     ProviderStatusCheckNowButton(
-                        isDisabled: store.polledProviderStatusKeys.isEmpty
-                    ) {
-                        store.maybeFetchProviderStatuses(force: true)
-                    }
+                        isDisabled: store.polledProviderStatusKeys.isEmpty,
+                        isChecking: store.providerStatusInflight
+                    ) { store.maybeFetchProviderStatuses(force: true) }
                 }
                 addProviderButton
+            }
+        } headerDetail: {
+            if store.quotaSettings.providerStatusChecksEnabled {
+                ProviderStatusHeaderFeedbackView(
+                    lastChecked: store.lastProviderStatusFetch,
+                    failedCount: store.providerStatusLastFailedKeys.count,
+                    now: store.now()
+                )
             }
         } content: {
             if isAddDropdownOpen {
@@ -73,14 +80,10 @@ struct ProvidersAndKeysSectionView: View {
             }
             .foregroundStyle(isAddDropdownOpen ? Color.secondary : Color.primary)
         }
-        .buttonStyle(
-            HoverPillButtonStyle(
-                horizontalPadding: 7,
-                verticalPadding: 2.5,
-                cornerRadius: 999,
-                baseOpacity: isAddDropdownOpen ? 0.08 : 0.10
-            )
-        )
+        .buttonStyle(HoverPillButtonStyle(
+            horizontalPadding: 7, verticalPadding: 2.5, cornerRadius: 999,
+            baseOpacity: isAddDropdownOpen ? 0.08 : 0.10
+        ))
         .help(L("Search and add providers or custom agents"))
     }
 
@@ -172,7 +175,7 @@ struct ProvidersAndKeysSectionView: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
             if ProviderStatusEndpoint.supportsStatusPolling(for: item.key) {
-                ProviderHealthDotView(
+                ProviderRowStatusIndicatorView(
                     providerName: item.displayName,
                     status: store.providerStatus(forProvider: item.key),
                     checksEnabled: store.quotaSettings.providerStatusChecksEnabled,
@@ -234,11 +237,9 @@ private extension ProvidersAndKeysSectionView {
             }
             if let statusURL = store.statusPageURL(forProvider: key) {
                 HStack(spacing: 6) {
-                    ProviderStatusLinkButton(
-                        providerName: item.displayName,
-                        url: statusURL,
-                        action: { store.openProviderStatusPage(forProvider: key) }
-                    )
+                    ProviderStatusLinkButton(providerName: item.displayName, url: statusURL) {
+                        store.openProviderStatusPage(forProvider: key)
+                    }
                     Spacer(minLength: 0)
                 }
             }
