@@ -107,7 +107,7 @@ struct QuotaSettingsView: View {
             .id(SettingsSectionAnchor.general.id)
             PaceScheduleSettingsSection()
                 .id(SettingsSectionAnchor.paceSchedule.id)
-            SpendBudgetSettingsSection()
+            SpendBudgetSettingsSection(isHighlighted: highlightedSection == .spendBudget)
                 .id(SettingsSectionAnchor.spendBudget.id)
             KeepAwakeSettingsSection(isHighlighted: highlightedSection == .keepAwake)
                 .id(SettingsSectionAnchor.keepAwake.id)

@@ -153,7 +153,12 @@ private extension SettingsSearchIndex {
             SectionSpec(
                 anchor: .spendBudget,
                 title: L("SPEND BUDGET", chinese: chinese),
-                keywords: ["Spend Budget", L("SPEND BUDGET", chinese: true), "budget", "daily cap", "monthly cap"]
+                keywords: [
+                    "Spend Budget", L("SPEND BUDGET", chinese: true),
+                    "budget", "daily cap", "monthly cap",
+                    "Budget notifications", L("Budget notifications", chinese: true),
+                    "alerts", "notifications"
+                ]
             ),
             SectionSpec(
                 anchor: .keepAwake,

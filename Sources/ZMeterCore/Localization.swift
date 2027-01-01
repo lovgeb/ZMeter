@@ -962,7 +962,14 @@ private let baseZhMap: [String: String] = [
     "Search settings…": "搜索设置…",
     "No matching settings": "未找到匹配的设置",
     "Try searching by tab, section, provider name, or CLI alias": "可按标签页、分组、服务商名称或 CLI 别名搜索",
-    "HIDDEN PROVIDERS": "已隐藏的服务商"
+    "HIDDEN PROVIDERS": "已隐藏的服务商",
+    "Review caps": "查看预算上限",
+    "Budget notifications": "预算通知",
+    "Stored in USD": "以美元存储",
+    "Daily budget exceeded": "每日预算已超出",
+    "Daily budget near cap": "每日预算接近上限",
+    "Monthly budget exceeded": "本月预算已超出",
+    "Monthly budget near cap": "本月预算接近上限"
 ]
 
 private let zhMap: [String: String] = baseZhMap.merging(zhMapExtended) { _, new in new }

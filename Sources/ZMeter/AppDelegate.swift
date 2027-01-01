@@ -1,10 +1,16 @@
 import AppKit
 import SwiftUI
+import UserNotifications
 import ZMeterCore
 import ZMeterShared
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, ModalPanelSuspending {
+final class AppDelegate: NSObject,
+    NSApplicationDelegate,
+    NSPopoverDelegate,
+    ModalPanelSuspending,
+    UNUserNotificationCenterDelegate
+{
     nonisolated static let defaultDeepLinkRefreshCooldown: TimeInterval = 15
     nonisolated static let statusItemAutosaveName = "com.zmeter.menubar.statusItem"
 
@@ -97,6 +103,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
             self?.presentInteractivePopover()
         }
         installMainMenu()
+        if SystemSpendBudgetNotificationCenter.isSupportedBundle {
+            UNUserNotificationCenter.current().delegate = self
+        }
         setupGlobalHotkey()
         setupStatusItem()
         setupPopover()
@@ -1401,5 +1410,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         store.pendingSettingsSectionAnchor = section
         store.isShowingSettings = true
         presentInteractivePopover()
+    }
+
+    nonisolated func userNotificationCenter(
+        _: UNUserNotificationCenter,
+        willPresent _: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .sound])
+    }
+
+    nonisolated func userNotificationCenter(
+        _: UNUserNotificationCenter,
+        didReceive _: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        Task { @MainActor [weak self] in
+            self?.store.closeSettings()
+            self?.presentInteractivePopover()
+            completionHandler()
+        }
     }
 }
