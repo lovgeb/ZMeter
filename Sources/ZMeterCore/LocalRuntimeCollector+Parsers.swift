@@ -1,91 +1,151 @@
 import Foundation
 
 public extension LocalRuntimeCollector {
-    internal func probeOllama(port: Int, now: Date) async -> LocalRuntimeSnapshot? {
-        guard let (psData, psStatus) = await fetchLoopback(port: port, path: "/api/ps"),
-              (200 ... 299).contains(psStatus) else { return nil }
+    internal func probeOllama(
+        port: Int,
+        now: Date
+    ) async -> Result<LocalRuntimeSnapshot, LocalRuntimeStatusReason> {
+        let psOutcome = await fetchLoopbackDetailed(port: port, path: "/api/ps")
+        guard case let .response(psData, psStatus) = psOutcome else {
+            return .failure(Self.statusReason(for: psOutcome))
+        }
+        guard (200 ... 299).contains(psStatus) else {
+            return .failure(.httpError(statusCode: psStatus))
+        }
+        guard Self.isValidJSONObject(psData) else {
+            return .failure(.invalidResponse)
+        }
 
         let loadedModels = Self.parseOllamaRunningModels(from: psData)
         var availableCount = loadedModels.count
-        if let (tagsData, tagsStatus) = await fetchLoopback(port: port, path: "/api/tags"),
+        if case let .response(tagsData, tagsStatus) = await fetchLoopbackDetailed(port: port, path: "/api/tags"),
            (200 ... 299).contains(tagsStatus)
         {
             availableCount = max(availableCount, Self.parseOllamaTagsCount(from: tagsData))
         }
 
-        return LocalRuntimeSnapshot(
+        return .success(LocalRuntimeSnapshot(
             kind: .ollama,
             port: port,
             isRunning: true,
+            statusReason: .running,
             loadedModels: loadedModels,
             availableModelCount: availableCount,
             dailyTokens: 0,
             lastPolledAt: now
-        )
+        ))
     }
 
-    internal func probeLMStudio(port: Int, now: Date) async -> LocalRuntimeSnapshot? {
+    internal func probeLMStudio(
+        port: Int,
+        now: Date
+    ) async -> Result<LocalRuntimeSnapshot, LocalRuntimeStatusReason> {
         let loadedModels: [LocalRuntimeModel]
         let availableCount: Int
 
-        if let (v0Data, v0Status) = await fetchLoopback(port: port, path: "/api/v0/models"),
-           (200 ... 299).contains(v0Status)
-        {
+        let primaryOutcome = await fetchLoopbackDetailed(port: port, path: "/api/v0/models")
+        if case let .response(v0Data, v0Status) = primaryOutcome, (200 ... 299).contains(v0Status) {
+            guard Self.isValidJSONObject(v0Data) else {
+                return .failure(.invalidResponse)
+            }
             let parsed = Self.parseLMStudioV0Models(from: v0Data)
             loadedModels = parsed.loaded
             availableCount = parsed.availableCount
-        } else if let (v1Data, v1Status) = await fetchLoopback(port: port, path: "/v1/models"),
-                  (200 ... 299).contains(v1Status)
-        {
-            let parsed = Self.parseOpenAIModels(from: v1Data)
-            loadedModels = parsed
-            availableCount = parsed.count
         } else {
-            return nil
+            let fallbackOutcome = await fetchLoopbackDetailed(port: port, path: "/v1/models")
+            if case let .response(v1Data, v1Status) = fallbackOutcome, (200 ... 299).contains(v1Status) {
+                guard Self.isValidJSONObject(v1Data) else {
+                    return .failure(.invalidResponse)
+                }
+                let parsed = Self.parseOpenAIModels(from: v1Data)
+                loadedModels = parsed
+                availableCount = parsed.count
+            } else {
+                return .failure(Self.preferredFailureReason(primary: primaryOutcome, fallback: fallbackOutcome))
+            }
         }
 
         let dailyTokens = await readDailyTokens(for: .lmstudio, now: now)
-        return LocalRuntimeSnapshot(
+        return .success(LocalRuntimeSnapshot(
             kind: .lmstudio,
             port: port,
             isRunning: true,
+            statusReason: .running,
             loadedModels: loadedModels,
             availableModelCount: availableCount,
             dailyTokens: dailyTokens,
             lastPolledAt: now
-        )
+        ))
     }
 
-    internal func probeOMLX(port: Int, now: Date) async -> LocalRuntimeSnapshot? {
+    internal func probeOMLX(
+        port: Int,
+        now: Date
+    ) async -> Result<LocalRuntimeSnapshot, LocalRuntimeStatusReason> {
         let loadedModels: [LocalRuntimeModel]
         let availableCount: Int
 
-        if let (statusData, statusCode) = await fetchLoopback(port: port, path: "/status"),
-           (200 ... 299).contains(statusCode)
-        {
+        let primaryOutcome = await fetchLoopbackDetailed(port: port, path: "/status")
+        if case let .response(statusData, statusCode) = primaryOutcome, (200 ... 299).contains(statusCode) {
+            guard Self.isValidJSONObject(statusData) else {
+                return .failure(.invalidResponse)
+            }
             let parsed = Self.parseOMLXStatus(from: statusData)
             loadedModels = parsed.loaded
             availableCount = parsed.availableCount
-        } else if let (v1Data, v1Code) = await fetchLoopback(port: port, path: "/v1/models"),
-                  (200 ... 299).contains(v1Code)
-        {
-            let parsed = Self.parseOpenAIModels(from: v1Data)
-            loadedModels = parsed
-            availableCount = parsed.count
         } else {
-            return nil
+            let fallbackOutcome = await fetchLoopbackDetailed(port: port, path: "/v1/models")
+            if case let .response(v1Data, v1Code) = fallbackOutcome, (200 ... 299).contains(v1Code) {
+                guard Self.isValidJSONObject(v1Data) else {
+                    return .failure(.invalidResponse)
+                }
+                let parsed = Self.parseOpenAIModels(from: v1Data)
+                loadedModels = parsed
+                availableCount = parsed.count
+            } else {
+                return .failure(Self.preferredFailureReason(primary: primaryOutcome, fallback: fallbackOutcome))
+            }
         }
 
         let dailyTokens = await readDailyTokens(for: .omlx, now: now)
-        return LocalRuntimeSnapshot(
+        return .success(LocalRuntimeSnapshot(
             kind: .omlx,
             port: port,
             isRunning: true,
+            statusReason: .running,
             loadedModels: loadedModels,
             availableModelCount: availableCount,
             dailyTokens: dailyTokens,
             lastPolledAt: now
-        )
+        ))
+    }
+
+    internal static func isValidJSONObject(_ data: Data) -> Bool {
+        (try? JSONSerialization.jsonObject(with: data)) is [String: Any]
+    }
+
+    internal static func statusReason(for outcome: LocalRuntimeTransportOutcome) -> LocalRuntimeStatusReason {
+        switch outcome {
+        case let .response(_, statusCode):
+            (200 ... 299).contains(statusCode) ? .invalidResponse : .httpError(statusCode: statusCode)
+        case .timedOut:
+            .timedOut
+        case .connectionFailed:
+            .stopped
+        case .invalidResponse:
+            .invalidResponse
+        }
+    }
+
+    internal static func preferredFailureReason(
+        primary: LocalRuntimeTransportOutcome,
+        fallback: LocalRuntimeTransportOutcome
+    ) -> LocalRuntimeStatusReason {
+        let fallbackReason = statusReason(for: fallback)
+        if fallbackReason != .stopped {
+            return fallbackReason
+        }
+        return statusReason(for: primary)
     }
 
     // MARK: - JSON Parsers

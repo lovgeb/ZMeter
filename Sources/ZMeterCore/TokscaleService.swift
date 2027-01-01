@@ -373,17 +373,17 @@ public struct SourceHealth: Codable, Equatable, Identifiable, Sendable {
         guard status == .failed else {
             return "\(sourceName): \(status.rawValue)"
         }
-        let category = errorCategory ?? .unknown
-        let reason = category.shortLabel(chinese: chinese)
-        var detailParts: [String] = []
-        if let exitCode, exitCode > 0 {
-            detailParts.append(chinese ? "退出码 \(exitCode)" : "exit \(exitCode)")
+        if case .directAPI = source {
+            let reason = DirectAPIBalancePoller.localizedSourceFailureReason(
+                errorCategory: errorCategory, exitCode: exitCode, message: message, chinese: chinese
+            )
+            return chinese ? "\(sourceName)：\(reason)" : "\(sourceName): \(reason)"
         }
-        detailParts.append(reason)
-        let detail = detailParts.joined(separator: " · ")
-        return chinese
-            ? "\(sourceName) 获取失败（\(detail)）"
-            : "\(sourceName) failed (\(detail))"
+        let reason = (errorCategory ?? .unknown).shortLabel(chinese: chinese)
+        let detail = (exitCode.flatMap { $0 > 0 ? $0 : nil }).map {
+            (chinese ? "退出码 \($0)" : "exit \($0)") + " · \(reason)"
+        } ?? reason
+        return chinese ? "\(sourceName) 获取失败（\(detail)）" : "\(sourceName) failed (\(detail))"
     }
 }
 

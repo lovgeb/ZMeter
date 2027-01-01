@@ -362,6 +362,8 @@ extension Store {
                 return authenticationFailedMessage(for: apiKeySource, chinese: chinese)
             case .timedOut:
                 return L("Connection test timed out", chinese: chinese)
+            case let .httpStatus(code) where code == 429:
+                return DirectAPIBalanceError.httpStatus(429).localizedUserMessage(chinese: chinese)
             case let .httpStatus(code):
                 return String(format: L("Connection test failed (HTTP %d)", chinese: chinese), code)
             case .networkError:
@@ -369,6 +371,16 @@ extension Store {
             }
         }
         return conciseQuotaErrorMessage(from: error, apiKeySource: apiKeySource, chinese: chinese)
+    }
+
+    static func fallbackQuotaErrorMessage(
+        from error: Error,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        if let directError = error as? DirectAPIBalanceError {
+            return directError.localizedUserMessage(chinese: chinese)
+        }
+        return L("Quota check failed", chinese: chinese)
     }
 
     private static func missingCredentialMessage(for source: APIKeySource, chinese: Bool) -> String {

@@ -18,6 +18,18 @@ struct TokscaleInstallControlsView: View {
         VStack(alignment: .leading, spacing: 7) {
             installCommandWell
             actionButtonsRow
+            if let terminalNotice = store.terminalLaunchNotice {
+                TerminalRecoveryNoticeView(
+                    notice: terminalNotice,
+                    onOpenSettings: { _ = store.openAutomationSettings() },
+                    onDismiss: {
+                        withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                            store.dismissTerminalLaunchNotice()
+                        }
+                    }
+                )
+                .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
+            }
             if let notice = store.setupNotice, !notice.isEmpty {
                 setupNoticeRow(notice)
                     .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)

@@ -4,6 +4,27 @@ import ZMeterCore
 
 @MainActor
 extension Store {
+    /// Inline diagnostic notice surfaced when creating, writing, or opening `custom-pricing.json` fails.
+    struct CustomPricingFileNotice: Equatable, Sendable {
+        let message: String
+        let canRevealInFinder: Bool
+
+        init(message: String, canRevealInFinder: Bool = true) {
+            self.message = message
+            self.canRevealInFinder = canRevealInFinder
+        }
+    }
+
+    var customPricingFileNotice: CustomPricingFileNotice? {
+        get { usageStore.customPricingFileNotice }
+        set { usageStore.customPricingFileNotice = newValue }
+    }
+
+    var customPricingFileRevealer: ([URL]) -> Void {
+        get { usageStore.customPricingFileRevealer }
+        set { usageStore.customPricingFileRevealer = newValue }
+    }
+
     /// Whether local inference providers and open-weight models are automatically priced at `$0.00`.
     var autoPriceLocalModels: Bool {
         localPricingResolver.autoPriceLocalModels
@@ -37,6 +58,9 @@ extension Store {
             let loaded = loader(fileURL, directoryURL, autoZero)
             DispatchQueue.main.async {
                 guard let self, revision == self.localPricingRevision else { return }
+                if !notifyIfChangedOnly {
+                    self.customPricingFileNotice = nil
+                }
                 let changed = self.localPricingResolver != loaded
                 if changed {
                     self.localPricingResolver = loaded
@@ -54,21 +78,70 @@ extension Store {
 
     /// Ensures `custom-pricing.json` exists under Application Support on a background utility
     /// queue (seeding a starter template when missing) and opens it with the default editor
-    /// on `@MainActor`.
+    /// on `@MainActor`. Captures preparation and open failures into `customPricingFileNotice`.
     func openCustomPricingFile() {
+        customPricingFileNotice = nil
         let fileURL = customPricingFileURL
         let directoryURL = customPricingDirectoryURL
         let preparer = customPricingFilePreparer
         utilityQueue.async { [weak self] in
-            let createdStarterFile = preparer(fileURL, directoryURL)
+            let prepareResult: Result<Bool, Error>
+            do {
+                prepareResult = .success(try preparer(fileURL, directoryURL))
+            } catch {
+                prepareResult = .failure(error)
+            }
             DispatchQueue.main.async {
                 guard let self else { return }
-                if createdStarterFile {
-                    self.reloadCustomPricing()
+                switch prepareResult {
+                case let .success(createdStarterFile):
+                    if createdStarterFile {
+                        self.reloadCustomPricing()
+                    }
+                    let opened = self.customPricingFileOpener(fileURL)
+                    if !opened {
+                        let message = L("Could not open custom-pricing.json with the default editor.")
+                        self.customPricingFileNotice = CustomPricingFileNotice(
+                            message: message,
+                            canRevealInFinder: true
+                        )
+                        ZMeterLogger.shared.warning(
+                            "Failed to open custom-pricing.json with default editor",
+                            category: "pricing"
+                        )
+                    }
+                case let .failure(error):
+                    let redactedReason = ZMeterLogger.redact(error.localizedDescription)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let message = String(
+                        format: L("Could not create custom-pricing.json: %@"),
+                        redactedReason.isEmpty ? L("Unreadable or disallowed file") : redactedReason
+                    )
+                    self.customPricingFileNotice = CustomPricingFileNotice(
+                        message: message,
+                        canRevealInFinder: true
+                    )
+                    ZMeterLogger.shared.warning(
+                        "Failed to prepare custom-pricing.json: \(redactedReason)",
+                        category: "pricing"
+                    )
                 }
-                _ = self.customPricingFileOpener(fileURL)
             }
         }
+    }
+
+    /// Reveals `custom-pricing.json` in Finder (falling back to its parent directory when the file does not exist).
+    func revealCustomPricingFileInFinder() {
+        let filePath = customPricingFileURL.path(percentEncoded: false)
+        if FileManager.default.fileExists(atPath: filePath) {
+            customPricingFileRevealer([customPricingFileURL])
+        } else {
+            customPricingFileRevealer([customPricingDirectoryURL])
+        }
+    }
+
+    func dismissCustomPricingFileNotice() {
+        customPricingFileNotice = nil
     }
 
     nonisolated static func defaultLoadCustomPricing(
@@ -83,19 +156,26 @@ extension Store {
         )
     }
 
-    nonisolated static func defaultPrepareCustomPricingFile(
+    nonisolated static func prepareCustomPricingFileThrowing(
         fileURL: URL,
         directoryURL: URL
-    ) -> Bool {
+    ) throws -> Bool {
         let fileManager = FileManager.default
         let filePath = fileURL.path(percentEncoded: false)
-        try? fileManager.createDirectory(
+        try fileManager.createDirectory(
             at: directoryURL,
             withIntermediateDirectories: true
         )
         guard !fileManager.fileExists(atPath: filePath) else { return false }
         let templateData = Data((LocalPricingResolver.starterTemplateJSON + "\n").utf8)
-        try? templateData.write(to: fileURL, options: .atomic)
+        try templateData.write(to: fileURL, options: .atomic)
         return true
+    }
+
+    nonisolated static func defaultPrepareCustomPricingFile(
+        fileURL: URL,
+        directoryURL: URL
+    ) -> Bool {
+        (try? prepareCustomPricingFileThrowing(fileURL: fileURL, directoryURL: directoryURL)) ?? false
     }
 }

@@ -70,21 +70,52 @@ public struct LocalRuntimeModel: Codable, Equatable, Identifiable, Hashable, Sen
     }
 }
 
+/// Typed diagnostic status for a local LLM runtime probe.
+public enum LocalRuntimeStatusReason: Codable, Equatable, Hashable, Sendable {
+    case running
+    case stopped
+    case httpError(statusCode: Int)
+    case timedOut
+    case invalidResponse
+
+    public var isError: Bool {
+        switch self {
+        case .running, .stopped:
+            false
+        case .httpError, .timedOut, .invalidResponse:
+            true
+        }
+    }
+}
+
 /// Point-in-time telemetry snapshot for a single local LLM runtime.
 public struct LocalRuntimeSnapshot: Codable, Equatable, Identifiable, Sendable {
     public var id: String { kind.rawValue }
     public let kind: LocalRuntimeKind
     public let port: Int
     public let isRunning: Bool
+    public let statusReason: LocalRuntimeStatusReason
     public let loadedModels: [LocalRuntimeModel]
     public let availableModelCount: Int
     public let dailyTokens: Int
     public let lastPolledAt: Date
 
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case port
+        case isRunning
+        case statusReason
+        case loadedModels
+        case availableModelCount
+        case dailyTokens
+        case lastPolledAt
+    }
+
     public init(
         kind: LocalRuntimeKind,
         port: Int? = nil,
         isRunning: Bool,
+        statusReason: LocalRuntimeStatusReason? = nil,
         loadedModels: [LocalRuntimeModel] = [],
         availableModelCount: Int = 0,
         dailyTokens: Int = 0,
@@ -93,10 +124,34 @@ public struct LocalRuntimeSnapshot: Codable, Equatable, Identifiable, Sendable {
         self.kind = kind
         self.port = kind.sanitizePort(port)
         self.isRunning = isRunning
+        self.statusReason = statusReason ?? (isRunning ? .running : .stopped)
         self.loadedModels = loadedModels
         self.availableModelCount = max(0, availableModelCount)
         self.dailyTokens = max(0, dailyTokens)
         self.lastPolledAt = lastPolledAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try container.decode(LocalRuntimeKind.self, forKey: .kind)
+        let port = try container.decodeIfPresent(Int.self, forKey: .port)
+        let isRunning = try container.decode(Bool.self, forKey: .isRunning)
+        let decodedReason = try container.decodeIfPresent(LocalRuntimeStatusReason.self, forKey: .statusReason)
+        let loadedModels = try container.decodeIfPresent([LocalRuntimeModel].self, forKey: .loadedModels) ?? []
+        let availableModelCount = try container.decodeIfPresent(Int.self, forKey: .availableModelCount) ?? 0
+        let dailyTokens = try container.decodeIfPresent(Int.self, forKey: .dailyTokens) ?? 0
+        let lastPolledAt = try container.decodeIfPresent(Date.self, forKey: .lastPolledAt) ?? Date()
+
+        self.init(
+            kind: kind,
+            port: port,
+            isRunning: isRunning,
+            statusReason: decodedReason,
+            loadedModels: loadedModels,
+            availableModelCount: availableModelCount,
+            dailyTokens: dailyTokens,
+            lastPolledAt: lastPolledAt
+        )
     }
 
     public var totalMemoryBytes: Int64 {
