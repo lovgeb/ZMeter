@@ -299,4 +299,33 @@ import Foundation
             }
         }
     }
+
+    public extension SharedQuotaColors {
+        static func healthColor(
+            remainingPercent: Double?,
+            pace: QuotaPaceAssessment? = nil,
+            isWeekly: Bool = false,
+            isFullColor: Bool = true,
+            colorScheme: ColorScheme
+        ) -> Color {
+            guard isFullColor else { return .primary }
+            let tone = QuotaBarPair.fillTone(
+                remainingPercent: remainingPercent,
+                pace: pace,
+                monochrome: false
+            )
+            switch tone {
+            case .primary:
+                return .primary
+            case .positive:
+                return isWeekly
+                    ? maintenance(for: colorScheme)
+                    : positive(for: colorScheme)
+            case .warning:
+                return warning(for: colorScheme)
+            case .critical:
+                return critical(for: colorScheme)
+            }
+        }
+    }
 #endif

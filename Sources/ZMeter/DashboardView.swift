@@ -2164,23 +2164,14 @@ struct DashboardView: View {
     }
 
     private func quotaHealthColor(percent: Double?, pace: QuotaPaceAssessment? = nil) -> Color {
-        if let pace, let tier = pace.tier {
-            switch tier {
-            case .runningHot:
-                return ZColor.critical(for: colorScheme)
-            case .onTrack:
-                if let ratio = pace.paceRatio, ratio > 1.0 {
-                    return ZColor.warning(for: colorScheme)
-                }
-                return ZColor.positive(for: colorScheme)
-            case .roomToSpare:
-                return ZColor.positive(for: colorScheme)
-            }
-        }
-        guard let percent else { return .secondary }
-        if percent < 15 { return ZColor.critical(for: colorScheme) }
-        if percent < 45 { return ZColor.warning(for: colorScheme) }
-        return ZColor.positive(for: colorScheme)
+        guard percent != nil || pace?.tier != nil else { return .secondary }
+        return SharedQuotaColors.healthColor(
+            remainingPercent: percent,
+            pace: pace,
+            isWeekly: false,
+            isFullColor: true,
+            colorScheme: colorScheme
+        )
     }
 
     static func otherQuotaTooltip(
