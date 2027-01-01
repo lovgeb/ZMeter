@@ -1,17 +1,6 @@
 import Foundation
 
 extension SessionIndexScanner {
-    struct ParsedTurnPayload {
-        let timestamp: Date
-        let model: String
-        let inputTokens: Int
-        let outputTokens: Int
-        let cacheReadTokens: Int
-        let cacheWriteTokens: Int
-        let reasoningTokens: Int
-        let explicitCostUSD: Double
-    }
-
     func parseSessionFile(
         _ file: DiscoveredFile,
         existing: CachedSessionFile?,
@@ -20,8 +9,8 @@ extension SessionIndexScanner {
     ) -> CachedSessionFile? {
         var accumulator = SessionFileAccumulator(
             existing: existing?.session,
-            fallbackID: "\(file.kind.agentID)-\(String(file.cacheKey.prefix(12)))",
-            agentID: file.kind.agentID,
+            fallbackID: "\(file.kind.identifier)-\(String(file.cacheKey.prefix(12)))",
+            agentID: file.kind.identifier,
             activeModel: existing?.activeModel,
             activeProject: existing?.activeProject,
             activeBranch: existing?.activeBranch,
@@ -61,45 +50,36 @@ extension SessionIndexScanner {
 
     private func consumeSessionLine(
         _ lineData: Data,
-        kind: SourceKind,
+        kind: JSONLSessionSourceKind,
         pricingResolver: LocalPricingResolver,
         accumulator: inout SessionFileAccumulator
     ) -> Bool {
-        guard ProjectSessionScanner.mightContainProjectOrUsage(lineData) else { return true }
+        guard JSONLUsageParsing.mightContainProjectOrUsage(lineData) else { return true }
         guard let json = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any] else { return false }
-        if let project = ProjectSessionScanner
-            .extractProjectIdentity(from: json) { accumulator.activeProject = project }
-        if let branch = ProjectSessionScanner.extractGitBranch(from: json) { accumulator.activeBranch = branch }
-        if let model = Self.extractContextModel(from: json, kind: kind) { accumulator.activeModel = model }
+        if let project = JSONLUsageParsing.extractProjectIdentity(from: json) {
+            accumulator.activeProject = project
+        }
+        if let branch = JSONLUsageParsing.extractGitBranch(from: json) {
+            accumulator.activeBranch = branch
+        }
+        if let model = JSONLUsageParsing.extractContextModel(from: json, kind: kind) {
+            accumulator.activeModel = model
+        }
         if let turn = extractTurn(from: json, kind: kind, fallbackModel: accumulator.activeModel) {
             accumulator.append(turn: turn, pricingResolver: pricingResolver)
         }
         return true
     }
 
-    private static func extractContextModel(from json: [String: Any], kind: SourceKind) -> String? {
-        guard kind == .codex else { return nil }
-        if let payload = json["payload"] as? [String: Any],
-           let model = payload["model"] as? String,
-           !model.isEmpty
-        {
-            return model
-        }
-        if let model = json["model"] as? String, !model.isEmpty {
-            return model
-        }
-        return nil
-    }
-
     private func extractTurn(
         from json: [String: Any],
-        kind: SourceKind,
+        kind: JSONLSessionSourceKind,
         fallbackModel: String?
-    ) -> ParsedTurnPayload? {
+    ) -> ParsedJSONLUsage? {
         switch kind {
         case .omp:
             guard let ompTurn = OmpReader.parseSessionTurn(from: json, dates: dates) else { return nil }
-            return ParsedTurnPayload(
+            return ParsedJSONLUsage(
                 timestamp: ompTurn.timestamp,
                 model: ompTurn.model,
                 inputTokens: ompTurn.inputTokens,
@@ -110,97 +90,10 @@ extension SessionIndexScanner {
                 explicitCostUSD: ompTurn.explicitCostUSD
             )
         case .claude:
-            return extractClaudeTurn(from: json)
+            return JSONLUsageParsing.parseClaudeUsage(from: json, dates: dates)
         case .codex:
-            return extractCodexTurn(from: json, fallbackModel: fallbackModel)
+            return JSONLUsageParsing.parseCodexUsage(from: json, dates: dates, fallbackModel: fallbackModel)
         }
-    }
-
-    private func extractClaudeTurn(from json: [String: Any]) -> ParsedTurnPayload? {
-        guard let stamp = json["timestamp"] as? String,
-              let date = dates.parseISO8601(stamp) else { return nil }
-        let message = json["message"] as? [String: Any]
-        let role = (message?["role"] as? String) ?? (json["type"] as? String)
-        if let role, role != "assistant" { return nil }
-
-        guard let usage = (message?["usage"] as? [String: Any]) ?? (json["usage"] as? [String: Any]),
-              let model = (message?["model"] as? String) ?? (json["model"] as? String),
-              !model.isEmpty else { return nil }
-
-        let input = Self.intValue(usage, keys: ["input_tokens", "inputTokens", "input"])
-        let output = Self.intValue(usage, keys: ["output_tokens", "outputTokens", "output"])
-        let cacheRead = Self.intValue(usage, keys: ["cache_read_input_tokens", "cacheReadInputTokens", "cacheRead"])
-        let cacheWrite = Self.intValue(
-            usage,
-            keys: ["cache_creation_input_tokens", "cacheCreationInputTokens", "cacheWrite"]
-        )
-        let reasoning = Self.intValue(usage, keys: ["reasoning_tokens", "reasoningTokens", "reasoning"])
-        let total = SafeNumerics.sumSaturating(input, output, cacheRead, cacheWrite, reasoning)
-        guard total > 0 else { return nil }
-
-        let nestedCost = (usage["cost"] as? [String: Any])?["total"] as? Double
-        let rawCost = (json["costUSD"] as? Double) ?? (usage["costUSD"] as? Double) ?? nestedCost ?? 0
-        let validCost = (rawCost.isFinite && rawCost > 0) ? rawCost : 0
-
-        return ParsedTurnPayload(
-            timestamp: date,
-            model: model,
-            inputTokens: input,
-            outputTokens: output,
-            cacheReadTokens: cacheRead,
-            cacheWriteTokens: cacheWrite,
-            reasoningTokens: reasoning,
-            explicitCostUSD: validCost
-        )
-    }
-
-    private func extractCodexTurn(from json: [String: Any], fallbackModel: String?) -> ParsedTurnPayload? {
-        guard let stamp = json["timestamp"] as? String,
-              let date = dates.parseISO8601(stamp) else { return nil }
-        let payload = json["payload"] as? [String: Any]
-        let info = payload?["info"] as? [String: Any]
-        let usage = (info?["last_token_usage"] as? [String: Any])
-            ?? (payload?["usage"] as? [String: Any])
-            ?? (json["usage"] as? [String: Any])
-        guard let usage else { return nil }
-
-        let model = (payload?["model"] as? String)
-            ?? (json["model"] as? String)
-            ?? fallbackModel
-            ?? "gpt-5-codex"
-        let input = Self.intValue(usage, keys: ["input_tokens", "inputTokens", "input"])
-        let output = Self.intValue(usage, keys: ["output_tokens", "outputTokens", "output"])
-        let cacheRead = Self.intValue(usage, keys: ["cached_input_tokens", "cache_read_input_tokens", "cacheRead"])
-        let cacheWrite = Self.intValue(usage, keys: ["cache_creation_input_tokens", "cacheWrite"])
-        let reasoning = Self.intValue(usage, keys: ["reasoning_output_tokens", "reasoning_tokens", "reasoning"])
-        let total = SafeNumerics.sumSaturating(input, output, cacheRead, cacheWrite, reasoning)
-        guard total > 0 else { return nil }
-
-        let rawCost = (json["costUSD"] as? Double) ?? (usage["costUSD"] as? Double) ?? 0
-        let validCost = (rawCost.isFinite && rawCost > 0) ? rawCost : 0
-
-        return ParsedTurnPayload(
-            timestamp: date,
-            model: model,
-            inputTokens: input,
-            outputTokens: output,
-            cacheReadTokens: cacheRead,
-            cacheWriteTokens: cacheWrite,
-            reasoningTokens: reasoning,
-            explicitCostUSD: validCost
-        )
-    }
-
-    private static func intValue(_ dict: [String: Any], keys: [String]) -> Int {
-        for key in keys {
-            if let intVal = dict[key] as? Int {
-                return SafeNumerics.clampNonNegative(intVal)
-            }
-            if let num = dict[key] as? NSNumber {
-                return SafeNumerics.clampNonNegative(num.intValue)
-            }
-        }
-        return 0
     }
 }
 
@@ -269,7 +162,7 @@ private struct SessionFileAccumulator {
     }
 
     mutating func append(
-        turn: SessionIndexScanner.ParsedTurnPayload,
+        turn: ParsedJSONLUsage,
         pricingResolver: LocalPricingResolver
     ) {
         turnCount += 1
@@ -331,7 +224,7 @@ private struct SessionFileAccumulator {
     }
 
     private mutating func accumulateTokens(
-        _ turn: SessionIndexScanner.ParsedTurnPayload,
+        _ turn: ParsedJSONLUsage,
         cost: Double,
         savings: Double,
         canonical: String
@@ -344,14 +237,7 @@ private struct SessionFileAccumulator {
         estimatedCostUSD += cost
         estimatedCacheSavingsUSD += savings
 
-        let total = SafeNumerics.sumSaturating(
-            turn.inputTokens,
-            turn.outputTokens,
-            turn.cacheReadTokens,
-            turn.cacheWriteTokens,
-            turn.reasoningTokens
-        )
-        tokensByModel[canonical, default: 0] = tokensByModel[canonical, default: 0].addingSaturating(total)
+        tokensByModel[canonical, default: 0] = tokensByModel[canonical, default: 0].addingSaturating(turn.totalTokens)
     }
 
     private mutating func recordModelTransition(canonical: String, timestamp: Date) {

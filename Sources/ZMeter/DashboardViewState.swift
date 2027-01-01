@@ -13,6 +13,7 @@ final class DashboardViewState: ObservableObject {
     @Published var sankeyPinnedTarget: SankeyInteractionTarget?
     @Published var sankeyAnchorNode: SankeyInteractionTarget?
     @Published var expandedQuotaProviders: Set<String>
+    @Published var expandedQuotaDetailsProviders: Set<String>
     @Published var scrollContentHeight: CGFloat
     @Published var headerHeight: CGFloat
     @Published var footerHeight: CGFloat
@@ -42,6 +43,7 @@ final class DashboardViewState: ObservableObject {
         periodOffset: Int = 0,
         selectedModelAgent: String? = DashboardViewState.defaultSelectedAgent(),
         expandedQuotaProviders: Set<String> = [],
+        expandedQuotaDetailsProviders: Set<String> = [],
         scrollContentHeight: CGFloat = ZMetrics.defaultScrollContentHeight,
         headerHeight: CGFloat = ZMetrics.defaultHeaderHeight,
         footerHeight: CGFloat = ZMetrics.defaultFooterHeight
@@ -50,6 +52,7 @@ final class DashboardViewState: ObservableObject {
         self.periodOffset = min(0, periodOffset)
         self.selectedModelAgent = selectedModelAgent
         self.expandedQuotaProviders = expandedQuotaProviders
+        self.expandedQuotaDetailsProviders = expandedQuotaDetailsProviders
         self.scrollContentHeight = scrollContentHeight
         self.headerHeight = headerHeight
         self.footerHeight = footerHeight

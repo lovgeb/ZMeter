@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 import XCTest
 @testable import ZMeter
 @testable import ZMeterCore
@@ -248,5 +250,50 @@ final class OnboardingChecklistTests: XCTestCase {
         XCTAssertEqual(store.selectedSettingsTab, .providers)
         XCTAssertEqual(store.pendingSettingsSectionAnchor, .localRuntimes)
         XCTAssertNil(store.settingsExpandedProviderKey)
+    }
+}
+
+@MainActor
+extension OnboardingChecklistTests {
+    func testSetupCardViewRendersCleanlyInDarkAndLightModes() throws {
+        let defaults = try makeIsolatedDefaults()
+        let store = Store(defaults: defaults)
+        store.isBinaryMissing = true
+        store.installedAgentInventory = InstalledAgentInventory(
+            installedKnownIDs: ["claude", "codex", "cursor", "ollama", "lmstudio", "omlx"],
+            checkedDynamicIDs: [:],
+            installedAppNames: [],
+            applicationsDirectoryMtimes: [:],
+            scannedAt: Date()
+        )
+        store.providerKeySources = [
+            "claude": .none,
+            "codex": .keychain,
+            "cursor": .none
+        ]
+        store.localRuntimes = [
+            LocalRuntimeSnapshot(kind: .ollama, isRunning: true)
+        ]
+        var nextSettings = store.quotaSettings
+        nextSettings.localRuntimeSettings.setEnabled(false, for: .omlx)
+        store.quotaSettings = nextSettings
+
+        for (scheme, appearanceName) in [
+            (ColorScheme.dark, NSAppearance.Name.darkAqua),
+            (ColorScheme.light, NSAppearance.Name.aqua)
+        ] {
+            let root = SetupCardView()
+                .environmentObjects(from: store)
+                .padding(10)
+                .environment(\.colorScheme, scheme)
+            let hosting = NSHostingView(rootView: root)
+            hosting.appearance = NSAppearance(named: appearanceName)
+            hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 600)
+            hosting.layoutSubtreeIfNeeded()
+            let fit = hosting.fittingSize
+            XCTAssertGreaterThan(fit.width, 100)
+            XCTAssertLessThanOrEqual(fit.width, ZMetrics.popoverWidth + 1)
+            XCTAssertGreaterThan(fit.height, 100)
+        }
     }
 }
