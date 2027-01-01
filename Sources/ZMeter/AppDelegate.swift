@@ -1214,41 +1214,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         lines.append(title)
         for (index, entry) in entries.enumerated() {
             let (quota, metrics) = entry
-            if index > 0 { lines.append("") }
+            if index > 0 {
+                lines.append("")
+            }
             lines.append(quota.headerTitle(in: context.allQuotas, hidePersonalInfo: context.hidePersonalInfo))
             for metric in metrics {
-                let value = context.quotaOrientation.displayedPercent(fromRemaining: metric.remainingPercent)
-                    .flatMap(SafeNumerics.clampedRoundedPercent)
-                    .map { pct in
-                        switch context.quotaOrientation {
-                        case .remaining:
-                            context.chinese ? "剩 \(pct)%" : "\(pct)% left"
-                        case .used:
-                            context.chinese ? "已用 \(pct)%" : "\(pct)% used"
-                        }
-                    } ?? (metric.remainingLabel ?? "")
-                guard !value.isEmpty else { continue }
-                var line = "\(metric.label) \(value)"
-                if let pace = QuotaPaceCalculator.evaluate(
-                       metric: metric,
-                       now: context.now,
-                       schedule: context.paceSchedule,
-                       calendar: context.calendar
-                   ),
-                   let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: context.chinese)
-                {
-                    line += " · \(summary)"
+                if let line = formatQuotaMetricLine(metric, context: context) {
+                    lines.append(line)
                 }
-                line += resetsSuffix(
-                    metric.resetsAt,
-                    style: context.resetTimeDisplayStyle,
-                    now: context.now,
-                    chinese: context.chinese,
-                    calendar: context.calendar
-                )
-                lines.append(line)
             }
         }
+    }
+
+    private static func formatQuotaMetricLine(
+        _ metric: QuotaMetricItem,
+        context: TooltipSectionContext
+    ) -> String? {
+        let value = context.quotaOrientation.displayedPercent(fromRemaining: metric.remainingPercent)
+            .flatMap(SafeNumerics.clampedRoundedPercent)
+            .map { pct in
+                switch context.quotaOrientation {
+                case .remaining:
+                    context.chinese ? "剩 \(pct)%" : "\(pct)% left"
+                case .used:
+                    context.chinese ? "已用 \(pct)%" : "\(pct)% used"
+                }
+            } ?? (metric.remainingLabel ?? "")
+        guard !value.isEmpty else { return nil }
+        var line = "\(metric.label) \(value)"
+        if let pace = QuotaPaceCalculator.evaluate(
+               metric: metric,
+               now: context.now,
+               schedule: context.paceSchedule,
+               calendar: context.calendar
+           ),
+           let summary = QuotaPaceFormatter.summaryFragment(for: pace, chinese: context.chinese)
+        {
+            line += " · \(summary)"
+        }
+        line += resetsSuffix(
+            metric.resetsAt,
+            style: context.resetTimeDisplayStyle,
+            now: context.now,
+            chinese: context.chinese,
+            calendar: context.calendar
+        )
+        return line
     }
 
     private static func resetsSuffix(

@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 import ZMeterCore
 
@@ -162,7 +161,7 @@ struct ProviderVisibleRowsMenuButton: View {
     let quota: ProviderQuota
     let displayName: String
     let settings: QuotaDisplaySettings
-    let onToggleMetric: (_ label: String, _ hidden: Bool) -> Void
+    let onToggleMetric: (String, Bool) -> Void
     let onRestoreDefaults: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme

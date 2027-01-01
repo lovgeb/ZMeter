@@ -1306,34 +1306,22 @@ struct QuotaSettingsView: View {
         return HStack(alignment: .center, spacing: 7) {
             if canReorder { ProviderDragHandle() }
             menuBarRowSelectionButton(
-                item: item,
-                subtitle: subtitle,
-                rowA11y: rowA11y,
-                cannotDeselect: cannotDeselect,
-                atCapacity: atCapacity
+                item: item, subtitle: subtitle, rowA11y: rowA11y, cannotDeselect: cannotDeselect, atCapacity: atCapacity
             )
             menuBarRowTrailingControls(
-                item: item,
-                settings: settings,
-                selectedIndex: selectedIndex,
-                selectedCount: selectedCount,
-                atCapacity: atCapacity
+                item: item, settings: settings, selectedIndex: selectedIndex,
+                selectedCount: selectedCount, atCapacity: atCapacity
             )
         }
         .hoverRowHighlight()
         .providerReorderable(
-            enabled: canReorder,
-            section: .menuBar,
-            key: item.key,
-            dropTargetKey: $dropTargetMenuBarKey
+            enabled: canReorder, section: .menuBar, key: item.key, dropTargetKey: $dropTargetMenuBarKey
         ) { sourceKey in
             guard selectedKeys.contains(sourceKey) else { return false }
             performMicroAction { store.moveStatusBarProvider(sourceKey, toPositionOf: item.key) }
             return true
         }
-        .contextMenu {
-            hideProviderContextMenuItem(key: item.key)
-        }
+        .contextMenu { hideProviderContextMenuItem(key: item.key) }
     }
 
     private func menuBarRowSelectionButton(
@@ -1877,10 +1865,7 @@ struct QuotaSettingsView: View {
         }
         .hoverRowHighlight()
         .providerReorderable(
-            enabled: canReorder,
-            section: .todayCard,
-            key: quota.accountKey,
-            dropTargetKey: $dropTargetTodayCardKey
+            enabled: canReorder, section: .todayCard, key: quota.accountKey, dropTargetKey: $dropTargetTodayCardKey
         ) { sourceKey in
             guard store.quotaSettings.todayCardProviderKeys.contains(sourceKey) else { return false }
             performMicroAction { store.moveTodayCardProvider(sourceKey, toPositionOf: quota.accountKey) }

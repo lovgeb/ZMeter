@@ -231,12 +231,8 @@ final class QuotaOrderingAndVisibilityTests: XCTestCase {
     }
 
     @MainActor
-    func testTooltipsFilterSomeAndAllHiddenMetrics() {
+    func testPopoverTooltipFiltersSomeAndAllHiddenMetrics() {
         let claude = makeQuota(provider: "Claude", canonicalKey: "claude")
-        let zai = makeQuota(provider: "Z.ai", canonicalKey: "z.ai")
-        let snapshot = SnapshotBuilder.build(
-            from: GraphJSON(summary: GraphJSON.Summary(totalTokens: 12000), contributions: [])
-        )
 
         let partialHidden = ["claude": ["Opus"]]
         let popoverPartial = DashboardView.otherQuotaTooltip(
@@ -257,7 +253,17 @@ final class QuotaOrderingAndVisibilityTests: XCTestCase {
             chinese: false
         )
         XCTAssertTrue(popoverAllHidden.isEmpty)
+    }
 
+    @MainActor
+    func testStatusBarTooltipFiltersSomeAndAllHiddenMetrics() {
+        let claude = makeQuota(provider: "Claude", canonicalKey: "claude")
+        let zai = makeQuota(provider: "Z.ai", canonicalKey: "z.ai")
+        let snapshot = SnapshotBuilder.build(
+            from: GraphJSON(summary: GraphJSON.Summary(totalTokens: 12000), contributions: [])
+        )
+
+        let partialHidden = ["claude": ["Opus"]]
         let statusPartial = AppDelegate.statusTooltip(
             snapshot: snapshot,
             installedInventory: nil,
@@ -274,6 +280,7 @@ final class QuotaOrderingAndVisibilityTests: XCTestCase {
         XCTAssertTrue(statusPartial.contains("Weekly"))
         XCTAssertFalse(statusPartial.contains("Opus 40%"))
 
+        let allHidden = ["claude": ["5h", "Weekly", "Opus"]]
         let statusAllHidden = AppDelegate.statusTooltip(
             snapshot: snapshot,
             installedInventory: nil,
