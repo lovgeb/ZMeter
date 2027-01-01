@@ -317,13 +317,14 @@ extension ProviderCredentialRegistry {
         return ResolvedProviderEnvironment(environment: injected, key: key, source: source)
     }
 
-    /// Collects all resolved built-in and mapped non-built-in provider credentials into the
-    /// environment variables injected into `tokscale usage --json`.
+    /// Collects all resolved built-in, mapped non-built-in, and valid custom-mapped provider
+    /// credentials into the environment variables injected into `tokscale usage --json`.
     public static func resolvedTokscaleEnvironment(
         keychain: APIKeyStoring,
         environment: [String: String],
         localConfigURL: URL,
-        excludingProvider: String? = nil
+        excludingProvider: String? = nil,
+        customProviderEnvVars: [String: String] = [:]
     ) -> [String: String] {
         keychain.preloadCache()
         var injected: [String: String] = [:]
@@ -342,6 +343,13 @@ extension ProviderCredentialRegistry {
                 injected[envVar] = value
             }
         }
+        injectCustomProviderEnvironment(
+            customProviderEnvVars: customProviderEnvVars,
+            keychain: keychain,
+            environment: environment,
+            excludingProvider: excludingProvider,
+            into: &injected
+        )
         return injected
     }
 

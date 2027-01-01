@@ -136,6 +136,7 @@ public extension QuotaDisplaySettings {
 
 extension QuotaDisplaySettings {
     struct DecodedAuxiliarySettings {
+        let customProviderEnvVars: [String: String]
         let preferredCurrency: PreferredCurrency
         let localRuntimeSettings: LocalRuntimeSettings
         let hidePersonalInfo: Bool
@@ -146,8 +147,17 @@ extension QuotaDisplaySettings {
     }
 
     static func decodeAuxiliarySettings(
-        from container: KeyedDecodingContainer<CodingKeys>
+        from container: KeyedDecodingContainer<CodingKeys>,
+        customProviders: [CustomProviderEntry]
     ) -> DecodedAuxiliarySettings {
+        let rawCustomEnvVars = (try? container.decodeIfPresent(
+            [String: String].self,
+            forKey: .customProviderEnvVars
+        )) ?? [:]
+        let customProviderEnvVars = Self.sanitizeCustomProviderEnvVars(
+            rawCustomEnvVars,
+            customProviders: customProviders
+        )
         let preferredCurrency = (try? container.decodeIfPresent(
             PreferredCurrency.self,
             forKey: .preferredCurrency
@@ -170,6 +180,7 @@ extension QuotaDisplaySettings {
             forKey: .statusColorOverrides
         ))?.sanitized ?? .empty
         return DecodedAuxiliarySettings(
+            customProviderEnvVars: customProviderEnvVars,
             preferredCurrency: preferredCurrency,
             localRuntimeSettings: localRuntimeSettings,
             hidePersonalInfo: hidePersonalInfo,

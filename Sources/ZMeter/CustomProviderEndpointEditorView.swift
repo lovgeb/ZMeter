@@ -246,10 +246,17 @@ extension ProvidersAndKeysSectionView {
         let hasKeychain = store.hasKeychainKey(forProvider: key)
         let keychainDisabled = store.isKeychainAccessDisabled
         let hasEndpointDraft = store.hasUnsavedCustomEndpointDraft(forProvider: key)
-        let canSave = ((!trimmedDraft.isEmpty && !keychainDisabled) || hasEndpointDraft) && !store.isTestingAPIKey
+        let hasEnvVarDraft = store.hasUnsavedProviderEnvVarDraft(forProvider: key)
+        let envVarValid = isEnvVarDraftValid(for: key)
+        let canSave = ((!trimmedDraft.isEmpty && !keychainDisabled) || hasEndpointDraft || hasEnvVarDraft)
+            && envVarValid && !store.isTestingAPIKey
         let placeholder = hasKeychain ? L("Saved in Keychain — enter to replace") : item.inputPlaceholder
 
         return VStack(alignment: .leading, spacing: 7) {
+            providerEnvVarField(for: key, isDisabled: store.isTestingAPIKey) {
+                guard canSave else { return }
+                submitCustomProviderConfiguration(for: item)
+            }
             Text(L("API Key"))
                 .font(ZType.microMedium)
                 .foregroundStyle(.secondary)
@@ -265,6 +272,7 @@ extension ProvidersAndKeysSectionView {
                 hasKeychain: hasKeychain,
                 onRemove: onRemove
             )
+            referenceOnlyGuidance(for: item, hasKeychain: hasKeychain)
             if keychainDisabled {
                 keychainDisabledNotice()
             }
@@ -306,13 +314,16 @@ extension ProvidersAndKeysSectionView {
         let hasNonEmptyDraft = !trimmedDraft.isEmpty
         let endpointDraft = store.customEndpointDraft(forProvider: key)
         let hasEndpointDraft = store.hasUnsavedCustomEndpointDraft(forProvider: key)
-        let hasAnyDraft = hasKeyDraft || hasEndpointDraft
+        let hasEnvVarDraft = store.hasUnsavedProviderEnvVarDraft(forProvider: key)
+        let envVarValid = isEnvVarDraftValid(for: key)
+        let hasAnyDraft = hasKeyDraft || hasEndpointDraft || hasEnvVarDraft
         let supportsProbe = endpointDraft.isConfiguredForPolling
         let source = store.keySource(forProvider: key)
         let keychainDisabled = store.isKeychainAccessDisabled
         let hasAPIKeyCredential = hasKeychain || source == .environment || source == .localConfig
         let canTest = supportsProbe && (hasNonEmptyDraft || hasAPIKeyCredential) && !store.isTestingAPIKey
-        let canSave = ((hasNonEmptyDraft && !keychainDisabled) || hasEndpointDraft) && !store.isTestingAPIKey
+        let canSave = ((hasNonEmptyDraft && !keychainDisabled) || hasEndpointDraft || hasEnvVarDraft)
+            && envVarValid && !store.isTestingAPIKey
 
         return KeychainActionRowView(
             saveTitle: supportsProbe ? L("Save & Test") : L("Save"),
@@ -326,6 +337,7 @@ extension ProvidersAndKeysSectionView {
             onDiscard: {
                 store.clearProviderKeyDraft(forProvider: key)
                 store.clearCustomEndpointDraft(forProvider: key)
+                store.clearProviderEnvVarDraft(forProvider: key)
             },
             onRemoveSavedKey: { store.clearSavedAPIKey(forProvider: key) },
             testTitle: (hasNonEmptyDraft || hasEndpointDraft) ? L("Test draft") : L("Test"),
@@ -345,13 +357,16 @@ extension ProvidersAndKeysSectionView {
     }
 
     func submitCustomProviderConfiguration(for item: ProviderListItem) {
+        guard isEnvVarDraftValid(for: item.key) else { return }
         let value = store.providerKeyDraft(forProvider: item.key).trimmingCharacters(in: .whitespacesAndNewlines)
         let draft = store.customEndpointDraft(forProvider: item.key)
+        let envVar = store.providerEnvVarDraft(forProvider: item.key)
         Task { @MainActor in
             let saved = await store.saveCustomProviderConfiguration(
                 forProvider: item.key,
                 rawAPIKey: value,
-                draft: draft
+                draft: draft,
+                rawEnvVar: envVar
             )
             if saved, !value.isEmpty,
                store.providerKeyDraft(forProvider: item.key).trimmingCharacters(in: .whitespacesAndNewlines) == value

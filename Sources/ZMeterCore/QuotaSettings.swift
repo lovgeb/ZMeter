@@ -230,6 +230,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var localAPIPort: Int = QuotaDisplaySettings.defaultLocalAPIPort
     public var addedProviderKeys: [String] = []
     public var customProviders: [CustomProviderEntry] = []
+    public var customProviderEnvVars: [String: String] = [:]
     public var dailySpendCapUSD: Double?
     public var monthlySpendCapUSD: Double?
     public var agentMonthlySpendCapsUSD: [String: Double] = [:]
@@ -270,6 +271,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         localAPIPort: Int = QuotaDisplaySettings.defaultLocalAPIPort,
         addedProviderKeys: [String] = [],
         customProviders: [CustomProviderEntry] = [],
+        customProviderEnvVars: [String: String] = [:],
         dailySpendCapUSD: Double? = nil,
         monthlySpendCapUSD: Double? = nil,
         agentMonthlySpendCapsUSD: [String: Double] = [:],
@@ -314,7 +316,12 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.localAPIEnabled = localAPIEnabled
         self.localAPIPort = Self.sanitizeLocalAPIPort(localAPIPort)
         self.addedProviderKeys = Self.sanitizeProviderKeys(addedProviderKeys)
-        self.customProviders = Self.sanitizeCustomProviders(customProviders)
+        let cleanedCustomProviders = Self.sanitizeCustomProviders(customProviders)
+        self.customProviders = cleanedCustomProviders
+        self.customProviderEnvVars = Self.sanitizeCustomProviderEnvVars(
+            customProviderEnvVars,
+            customProviders: cleanedCustomProviders
+        )
         self.dailySpendCapUSD = SpendBudgetSanitizer.sanitizeCapUSD(dailySpendCapUSD)
         self.monthlySpendCapUSD = SpendBudgetSanitizer.sanitizeCapUSD(monthlySpendCapUSD)
         self.agentMonthlySpendCapsUSD = SpendBudgetSanitizer.sanitizeAgentCapsUSD(agentMonthlySpendCapsUSD)
@@ -354,6 +361,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case localAPIPort
         case addedProviderKeys
         case customProviders
+        case customProviderEnvVars
         case dailySpendCapUSD
         case monthlySpendCapUSD
         case agentMonthlySpendCapsUSD
@@ -457,7 +465,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         agentMonthlySpendCapsUSD = try SpendBudgetSanitizer.sanitizeAgentCapsUSD(
             container.decodeIfPresent([String: Double].self, forKey: .agentMonthlySpendCapsUSD) ?? [:]
         )
-        let auxiliary = Self.decodeAuxiliarySettings(from: container)
+        let auxiliary = Self.decodeAuxiliarySettings(from: container, customProviders: customProviders)
+        customProviderEnvVars = auxiliary.customProviderEnvVars
         preferredCurrency = auxiliary.preferredCurrency
         localRuntimeSettings = auxiliary.localRuntimeSettings
         hidePersonalInfo = auxiliary.hidePersonalInfo
@@ -876,6 +885,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public mutating func removeAddedProviderKey(_ rawKey: String) {
         let key = ProviderCatalog.normalizeProviderKey(rawKey)
         addedProviderKeys.removeAll { $0 == key }
+        customProviderEnvVars.removeValue(forKey: key)
     }
 
     @discardableResult
@@ -930,6 +940,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             localAPIPort: localAPIPort,
             addedProviderKeys: addedProviderKeys,
             customProviders: customProviders,
+            customProviderEnvVars: customProviderEnvVars,
             dailySpendCapUSD: dailySpendCapUSD,
             monthlySpendCapUSD: monthlySpendCapUSD,
             agentMonthlySpendCapsUSD: agentMonthlySpendCapsUSD,

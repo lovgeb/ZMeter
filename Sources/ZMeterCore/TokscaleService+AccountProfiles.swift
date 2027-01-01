@@ -25,10 +25,16 @@ public extension TokscaleService {
     func fetchQuota(
         profiles: [AccountProfile] = [],
         customProviders: [CustomProviderEntry] = [],
+        customProviderEnvVars: [String: String] = [:],
         ignoreBackoff: Bool = false,
         completion: @escaping (Result<QuotaFetchResult, Error>) -> Void
     ) {
-        fetchQuota(profiles: profiles, customProviders: customProviders, ignoreBackoff: ignoreBackoff) { result, _ in
+        fetchQuota(
+            profiles: profiles,
+            customProviders: customProviders,
+            customProviderEnvVars: customProviderEnvVars,
+            ignoreBackoff: ignoreBackoff
+        ) { result, _ in
             completion(result)
         }
     }
@@ -36,6 +42,7 @@ public extension TokscaleService {
     func fetchQuota(
         profiles: [AccountProfile] = [],
         customProviders: [CustomProviderEntry] = [],
+        customProviderEnvVars: [String: String] = [:],
         ignoreBackoff: Bool = false,
         completion: @escaping (Result<QuotaFetchResult, Error>, APIKeyState) -> Void
     ) {
@@ -50,7 +57,14 @@ public extension TokscaleService {
                 resolvedSource: resolvedKey.source,
                 interactionMode: .backgroundNonInteractive
             )
-            let extraEnv = resolvedDefaultTokscaleEnvironment(apiKey: resolvedKey.key)
+            let mergedCustomEnvVars = Self.mergedCustomProviderEnvVars(
+                customProviders: customProviders,
+                customProviderEnvVars: customProviderEnvVars
+            )
+            let extraEnv = resolvedDefaultTokscaleEnvironment(
+                apiKey: resolvedKey.key,
+                customProviderEnvVars: mergedCustomEnvVars
+            )
             Task(priority: .utility) { [self] in
                 let fetched = await runConcurrentQuotaSourcesAsync(
                     profiles: profiles,
@@ -167,7 +181,7 @@ public extension TokscaleService {
     }
 }
 
-private extension TokscaleService {
+extension TokscaleService {
     func dispatchResolvedProviderProbe(
         targetKey: String,
         resolved: ProviderCredentialRegistry.ResolvedProviderEnvironment,
@@ -301,7 +315,10 @@ private extension TokscaleService {
         }
     }
 
-    func resolvedDefaultTokscaleEnvironment(apiKey: String?) -> [String: String] {
+    func resolvedDefaultTokscaleEnvironment(
+        apiKey: String?,
+        customProviderEnvVars: [String: String] = [:]
+    ) -> [String: String] {
         guard resolveBinary(for: .tokscale) != nil else {
             return Self.quotaExtraEnvironment(for: apiKey)
         }
@@ -309,11 +326,29 @@ private extension TokscaleService {
             keychain: keychain.nonInteractive,
             environment: environmentProvider(),
             localConfigURL: localConfigURL,
-            excludingProvider: "z.ai"
+            excludingProvider: "z.ai",
+            customProviderEnvVars: customProviderEnvVars
         )
         for (envKey, envValue) in Self.quotaExtraEnvironment(for: apiKey) {
             env[envKey] = envValue
         }
         return env
+    }
+
+    static func mergedCustomProviderEnvVars(
+        customProviders: [CustomProviderEntry],
+        customProviderEnvVars: [String: String]
+    ) -> [String: String] {
+        var combined = QuotaDisplaySettings.sanitizeCustomProviderEnvVars(
+            customProviderEnvVars,
+            customProviders: customProviders
+        )
+        for entry in customProviders {
+            guard let clean = entry.sanitized else { continue }
+            if let envVar = ProviderEnvironmentVariableValidator.sanitize(clean.environmentVariable) {
+                combined[clean.key] = envVar
+            }
+        }
+        return combined
     }
 }

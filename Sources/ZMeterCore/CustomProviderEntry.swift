@@ -256,19 +256,27 @@ public struct CustomProviderEntry: Codable, Equatable, Hashable, Identifiable, S
     public let key: String
     public var displayName: String
     public var endpoint: CustomProviderEndpointConfig?
+    public var environmentVariable: String?
 
-    public init(key: String, displayName: String, endpoint: CustomProviderEndpointConfig? = nil) {
+    public init(
+        key: String,
+        displayName: String,
+        endpoint: CustomProviderEndpointConfig? = nil,
+        environmentVariable: String? = nil
+    ) {
         let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedKey = ProviderCatalog.normalizeProviderKey(key)
         self.key = normalizedKey.isEmpty ? ProviderCatalog.slugKey(for: trimmedName, existingKeys: []) : normalizedKey
         self.displayName = trimmedName.isEmpty ? self.key : trimmedName
         self.endpoint = endpoint?.sanitized
+        self.environmentVariable = ProviderEnvironmentVariableValidator.sanitize(environmentVariable)
     }
 
     private enum CodingKeys: String, CodingKey {
         case key
         case displayName
         case endpoint
+        case environmentVariable
     }
 
     public init(from decoder: Decoder) throws {
@@ -276,7 +284,13 @@ public struct CustomProviderEntry: Codable, Equatable, Hashable, Identifiable, S
         let rawKey = try container.decode(String.self, forKey: .key)
         let rawDisplayName = try container.decode(String.self, forKey: .displayName)
         let rawEndpoint = try container.decodeIfPresent(CustomProviderEndpointConfig.self, forKey: .endpoint)
-        self.init(key: rawKey, displayName: rawDisplayName, endpoint: rawEndpoint)
+        let rawEnvVar = try container.decodeIfPresent(String.self, forKey: .environmentVariable)
+        self.init(
+            key: rawKey,
+            displayName: rawDisplayName,
+            endpoint: rawEndpoint,
+            environmentVariable: rawEnvVar
+        )
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -284,6 +298,10 @@ public struct CustomProviderEntry: Codable, Equatable, Hashable, Identifiable, S
         try container.encode(key, forKey: .key)
         try container.encode(displayName, forKey: .displayName)
         try container.encodeIfPresent(endpoint?.sanitized, forKey: .endpoint)
+        try container.encodeIfPresent(
+            ProviderEnvironmentVariableValidator.sanitize(environmentVariable),
+            forKey: .environmentVariable
+        )
     }
 
     public var hasConfiguredEndpoint: Bool {
@@ -294,6 +312,11 @@ public struct CustomProviderEntry: Codable, Equatable, Hashable, Identifiable, S
         let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedKey = ProviderCatalog.normalizeProviderKey(key)
         guard !normalizedKey.isEmpty, !trimmedName.isEmpty else { return nil }
-        return CustomProviderEntry(key: normalizedKey, displayName: trimmedName, endpoint: endpoint?.sanitized)
+        return CustomProviderEntry(
+            key: normalizedKey,
+            displayName: trimmedName,
+            endpoint: endpoint?.sanitized,
+            environmentVariable: environmentVariable
+        )
     }
 }
