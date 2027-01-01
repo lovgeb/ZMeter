@@ -135,93 +135,6 @@ public final class WidgetProviderSwitcherStore: @unchecked Sendable {
         }
     }
 
-    public func loadSelectedIndex() -> Int {
-        loadState()?.selectedIndex ?? 0
-    }
-
-    public func selectedAccountKey(
-        forSlot slot: WidgetProviderSwitcherSlot = .defaultSlot
-    ) -> String? {
-        loadState()?.selectedAccountKeysBySlot[slot.rawValue]
-    }
-
-    @discardableResult
-    public func saveSelectedIndex(_ index: Int, now: Date = Date()) -> Bool {
-        lock.withLock {
-            let existing = loadStateUnlocked()
-            var slotMap = existing?.selectedAccountKeysBySlot ?? [:]
-            slotMap.removeValue(forKey: WidgetProviderSwitcherSlot.defaultSlot.rawValue)
-            return saveStateUnlocked(
-                WidgetProviderSwitcherState(
-                    selectedIndex: max(0, index),
-                    selectedAccountKeysBySlot: slotMap,
-                    updatedAt: now
-                )
-            )
-        }
-    }
-
-    @discardableResult
-    public func saveSelectedAccountKey(
-        _ accountKey: String?,
-        forSlot slot: WidgetProviderSwitcherSlot = .defaultSlot,
-        now: Date = Date()
-    ) -> Bool {
-        lock.withLock {
-            let existing = loadStateUnlocked()
-            var slotMap = existing?.selectedAccountKeysBySlot ?? [:]
-            if let accountKey {
-                let normalized = QuotaParser.accountKey(for: accountKey)
-                if normalized.isEmpty {
-                    slotMap.removeValue(forKey: slot.rawValue)
-                } else {
-                    slotMap[slot.rawValue] = normalized
-                }
-            } else {
-                slotMap.removeValue(forKey: slot.rawValue)
-            }
-            return saveStateUnlocked(
-                WidgetProviderSwitcherState(
-                    selectedIndex: existing?.selectedIndex ?? 0,
-                    selectedAccountKeysBySlot: slotMap,
-                    updatedAt: now
-                )
-            )
-        }
-    }
-
-    /// Advances the persisted provider index by `delta` (positive or negative),
-    /// wrapping cleanly modulo `providerCount`.
-    @discardableResult
-    public func step(delta: Int, providerCount: Int, now: Date = Date()) -> Int {
-        lock.withLock {
-            let existing = loadStateUnlocked()
-            var slotMap = existing?.selectedAccountKeysBySlot ?? [:]
-            slotMap.removeValue(forKey: WidgetProviderSwitcherSlot.defaultSlot.rawValue)
-            guard providerCount > 0 else {
-                _ = saveStateUnlocked(
-                    WidgetProviderSwitcherState(
-                        selectedIndex: 0,
-                        selectedAccountKeysBySlot: slotMap,
-                        updatedAt: now
-                    )
-                )
-                return 0
-            }
-            let current = existing?.selectedIndex ?? 0
-            let normalizedCurrent = Self.normalizedIndex(current, count: providerCount)
-            let nextIndex = Self.normalizedIndex(normalizedCurrent + delta, count: providerCount)
-            _ = saveStateUnlocked(
-                WidgetProviderSwitcherState(
-                    selectedIndex: nextIndex,
-                    selectedAccountKeysBySlot: slotMap,
-                    updatedAt: now
-                )
-            )
-            return nextIndex
-        }
-    }
-
     /// Advances the persisted account selection for `slot` by `delta`, keeping other slots intact
     /// and persisting the newly selected account key.
     @discardableResult
@@ -299,13 +212,6 @@ public final class WidgetProviderSwitcherStore: @unchecked Sendable {
         guard count > 0 else { return 0 }
         let remainder = rawIndex % count
         return remainder >= 0 ? remainder : remainder + count
-    }
-
-    public func clear() {
-        lock.withLock {
-            guard let targetURL = stateFileURL else { return }
-            try? FileManager.default.removeItem(at: targetURL)
-        }
     }
 
     private func loadStateUnlocked() -> WidgetProviderSwitcherState? {

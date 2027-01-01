@@ -957,7 +957,17 @@ private let zhMap: [String: String] = [
     "Used Path (optional)": "已用路径（可选）",
     "Allow local HTTP (localhost / 127.0.0.1)": "允许本地 HTTP（localhost / 127.0.0.1）",
     "Invalid HTTPS endpoint URL": "无效的 HTTPS 端点 URL",
-    "Disallowed HTTP redirect": "不允许的 HTTP 重定向"
+    "Disallowed HTTP redirect": "不允许的 HTTP 重定向",
+    "Models & Extra Usage": "模型限额与额外用量",
+    "Additional Limits & Credits": "附加限额与额度余额",
+    "Model Limits": "模型限额",
+    "Additional Quotas": "附加配额",
+    "Extra Usage": "额外用量",
+    "Extra": "额外",
+    "Credits": "额度",
+    "Unlimited": "无限制",
+    "Show extended quota details": "展开附加配额明细",
+    "Hide extended quota details": "收起附加配额明细"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

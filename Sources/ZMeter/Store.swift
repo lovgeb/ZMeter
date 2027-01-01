@@ -1918,10 +1918,10 @@ final class Store: ObservableObject {
         return true
     }
 
-    func clearSavedAPIKey(forProvider providerKey: String = "z.ai") {
-        let canonical = SubscriptionAttribution.canonicalKey(for: providerKey)
-        let targetKey = canonical.isEmpty ? providerKey : canonical
-        clearProviderKeyDraft(forProvider: targetKey)
+    func clearKeychainCredential<Value>(
+        delete: (@escaping (Value) -> Void) -> Void,
+        applyClearedState: @escaping @MainActor (Store, Value) -> Void
+    ) {
         apiKeyStateRevision &+= 1
         let revision = apiKeyStateRevision
         quotaFetchGeneration &+= 1
@@ -1929,23 +1929,39 @@ final class Store: ObservableObject {
         isQuotaRefreshing = false
         isTestingAPIKey = false
         testingKeyTargetID = nil
-        providerStatusNotices.removeValue(forKey: targetKey)
-        if targetKey == "z.ai" {
-            quotaStatusNotice = nil
-        }
-        service.deleteAPIKeyFromKeychain(forProvider: targetKey) { [weak self] _, state in
+        delete { [weak self] value in
             DispatchQueue.main.async {
                 guard let self, revision == self.apiKeyStateRevision else { return }
-                self.providerKeySources[targetKey] = state.source
-                self.providerKeychainPresence[targetKey] = state.hasKeychainKey
-                self.updateWebCredentialPresence(for: targetKey, hasAPIKey: state.hasKeychainKey)
-                if targetKey == "z.ai" {
-                    self.applyAPIKeyState(state)
-                }
+                applyClearedState(self, value)
                 self.maybeFetchQuota(force: true, immediateWidgetReload: true)
                 self.onUpdate?()
             }
         }
+    }
+
+    func clearSavedAPIKey(forProvider providerKey: String = "z.ai") {
+        let canonical = SubscriptionAttribution.canonicalKey(for: providerKey)
+        let targetKey = canonical.isEmpty ? providerKey : canonical
+        clearProviderKeyDraft(forProvider: targetKey)
+        providerStatusNotices.removeValue(forKey: targetKey)
+        if targetKey == "z.ai" {
+            quotaStatusNotice = nil
+        }
+        clearKeychainCredential(
+            delete: { completion in
+                service.deleteAPIKeyFromKeychain(forProvider: targetKey) { _, state in
+                    completion(state)
+                }
+            },
+            applyClearedState: { store, state in
+                store.providerKeySources[targetKey] = state.source
+                store.providerKeychainPresence[targetKey] = state.hasKeychainKey
+                store.updateWebCredentialPresence(for: targetKey, hasAPIKey: state.hasKeychainKey)
+                if targetKey == "z.ai" {
+                    store.applyAPIKeyState(state)
+                }
+            }
+        )
     }
 
     @discardableResult
@@ -3469,30 +3485,7 @@ final class Store: ObservableObject {
         stagedPortablePreferencesImport = nil
         do {
             _ = try PortablePreferencesStore.applyBundle(previous, into: defaults)
-            let reloadedSettings = QuotaDisplayPersistence.load(from: defaults)
-            let languageChanged = reloadedSettings.appLanguage != quotaSettings.appLanguage
-            let keychainAccessChanged = reloadedSettings.disableKeychainAccess != quotaSettings.disableKeychainAccess
-            AppLanguage.setUserPreference(reloadedSettings.appLanguage)
-            KeychainAccessPolicy.setUserPreferenceDisabled(reloadedSettings.disableKeychainAccess)
-            if languageChanged {
-                SharedDateFormatter.invalidateFormatterCache()
-            }
-            quotaSettings = reloadedSettings
-            subscriptions = SubscriptionPersistence.load(from: defaults)
-            if keychainAccessChanged {
-                refreshAllKeychainBackedStates()
-            }
-            syncKeepAwake()
-            scheduleNextRefresh()
-            updateReadoutCountdownTimer()
-            if let onGlobalHotkeyCommit {
-                _ = onGlobalHotkeyCommit(quotaSettings.globalHotkey)
-            } else {
-                onGlobalHotkeyChange?(quotaSettings.globalHotkey)
-            }
-            persistSnapshotCache()
-            syncWidgetSnapshot()
-            onUpdate?()
+            reloadAfterPortablePreferencesChange()
             setPortablePreferencesNotice(
                 kind: .success,
                 message: L("Previous preferences restored"),
@@ -3512,6 +3505,33 @@ final class Store: ObservableObject {
         portablePreferencesNotice = nil
     }
 
+    private func reloadAfterPortablePreferencesChange() {
+        let reloadedSettings = QuotaDisplayPersistence.load(from: defaults)
+        let languageChanged = reloadedSettings.appLanguage != quotaSettings.appLanguage
+        let keychainAccessChanged = reloadedSettings.disableKeychainAccess != quotaSettings.disableKeychainAccess
+        AppLanguage.setUserPreference(reloadedSettings.appLanguage)
+        KeychainAccessPolicy.setUserPreferenceDisabled(reloadedSettings.disableKeychainAccess)
+        if languageChanged {
+            SharedDateFormatter.invalidateFormatterCache()
+        }
+        quotaSettings = reloadedSettings
+        subscriptions = SubscriptionPersistence.load(from: defaults)
+        if keychainAccessChanged {
+            refreshAllKeychainBackedStates()
+        }
+        syncKeepAwake()
+        scheduleNextRefresh()
+        updateReadoutCountdownTimer()
+        if let onGlobalHotkeyCommit {
+            _ = onGlobalHotkeyCommit(quotaSettings.globalHotkey)
+        } else {
+            onGlobalHotkeyChange?(quotaSettings.globalHotkey)
+        }
+        persistSnapshotCache()
+        syncWidgetSnapshot()
+        onUpdate?()
+    }
+
     private func commitPortablePreferencesBundle(
         _ bundle: PortablePreferencesBundle,
         fileName: String
@@ -3524,26 +3544,7 @@ final class Store: ObservableObject {
             let applied = try PortablePreferencesStore.applyBundle(bundle, into: defaults)
             lastImportUndoSnapshot = previousBundle
             stagedPortablePreferencesImport = nil
-            let reloadedSettings = QuotaDisplayPersistence.load(from: defaults)
-            let languageChanged = reloadedSettings.appLanguage != quotaSettings.appLanguage
-            let keychainAccessChanged = reloadedSettings.disableKeychainAccess != quotaSettings.disableKeychainAccess
-            AppLanguage.setUserPreference(reloadedSettings.appLanguage)
-            KeychainAccessPolicy.setUserPreferenceDisabled(reloadedSettings.disableKeychainAccess)
-            if languageChanged {
-                SharedDateFormatter.invalidateFormatterCache()
-            }
-            quotaSettings = reloadedSettings
-            subscriptions = SubscriptionPersistence.load(from: defaults)
-            if keychainAccessChanged {
-                refreshAllKeychainBackedStates()
-            }
-            syncKeepAwake()
-            scheduleNextRefresh()
-            updateReadoutCountdownTimer()
-            onGlobalHotkeyChange?(quotaSettings.globalHotkey)
-            persistSnapshotCache()
-            syncWidgetSnapshot()
-            onUpdate?()
+            reloadAfterPortablePreferencesChange()
             setPortablePreferencesNotice(
                 kind: .success,
                 message: String(format: L("Imported from %@"), fileName),

@@ -9,19 +9,22 @@ struct ZMeterWidgetEntry: TimelineEntry {
     let isPlaceholder: Bool
     let selectedProviderKey: String?
     let switcherSlot: WidgetProviderSwitcherSlot
+    let showExtendedQuotaDetails: Bool
 
     init(
         date: Date,
         snapshot: WidgetSnapshot?,
         isPlaceholder: Bool,
         selectedProviderKey: String? = nil,
-        switcherSlot: WidgetProviderSwitcherSlot = .defaultSlot
+        switcherSlot: WidgetProviderSwitcherSlot = .defaultSlot,
+        showExtendedQuotaDetails: Bool = false
     ) {
         self.date = date
         self.snapshot = snapshot
         self.isPlaceholder = isPlaceholder
         self.selectedProviderKey = selectedProviderKey
         self.switcherSlot = switcherSlot
+        self.showExtendedQuotaDetails = showExtendedQuotaDetails
     }
 }
 
@@ -35,6 +38,7 @@ struct ZMeterWidgetTimelineLoader {
     func placeholder(
         selectedProviderKey: String? = nil,
         switcherSlot: WidgetProviderSwitcherSlot = .defaultSlot,
+        showExtendedQuotaDetails: Bool = false,
         now: Date = Date()
     ) -> ZMeterWidgetEntry {
         ZMeterWidgetEntry(
@@ -42,7 +46,8 @@ struct ZMeterWidgetTimelineLoader {
             snapshot: WidgetSnapshot.placeholder(now: now),
             isPlaceholder: true,
             selectedProviderKey: selectedProviderKey,
-            switcherSlot: switcherSlot
+            switcherSlot: switcherSlot,
+            showExtendedQuotaDetails: showExtendedQuotaDetails
         )
     }
 
@@ -50,6 +55,7 @@ struct ZMeterWidgetTimelineLoader {
         isPreview: Bool,
         selectedProviderKey: String? = nil,
         switcherSlot: WidgetProviderSwitcherSlot = .defaultSlot,
+        showExtendedQuotaDetails: Bool = false,
         now: Date = Date()
     ) -> ZMeterWidgetEntry {
         if let stored = store.load() {
@@ -59,13 +65,15 @@ struct ZMeterWidgetTimelineLoader {
                 snapshot: stored,
                 isPlaceholder: false,
                 selectedProviderKey: selectedProviderKey,
-                switcherSlot: switcherSlot
+                switcherSlot: switcherSlot,
+                showExtendedQuotaDetails: showExtendedQuotaDetails
             )
         }
         if isPreview {
             return placeholder(
                 selectedProviderKey: selectedProviderKey,
                 switcherSlot: switcherSlot,
+                showExtendedQuotaDetails: showExtendedQuotaDetails,
                 now: now
             )
         }
@@ -74,7 +82,8 @@ struct ZMeterWidgetTimelineLoader {
             snapshot: nil,
             isPlaceholder: false,
             selectedProviderKey: selectedProviderKey,
-            switcherSlot: switcherSlot
+            switcherSlot: switcherSlot,
+            showExtendedQuotaDetails: showExtendedQuotaDetails
         )
     }
 
@@ -82,6 +91,7 @@ struct ZMeterWidgetTimelineLoader {
         family: WidgetFamily,
         selectedProviderKey: String? = nil,
         switcherSlot: WidgetProviderSwitcherSlot = .defaultSlot,
+        showExtendedQuotaDetails: Bool = false,
         now: Date = Date()
     ) -> Timeline<ZMeterWidgetEntry> {
         let stored = store.load()
@@ -92,6 +102,7 @@ struct ZMeterWidgetTimelineLoader {
             for: stored,
             selectedProviderKey: selectedProviderKey,
             switcherSlot: switcherSlot,
+            showExtendedQuotaDetails: showExtendedQuotaDetails,
             now: now
         )
         let nextRefresh = ZMeterWidgetTimelineProvider.nextRefreshDate(
@@ -127,6 +138,7 @@ struct ZMeterWidgetTimelineProvider: TimelineProvider {
         for snapshot: WidgetSnapshot?,
         selectedProviderKey: String? = nil,
         switcherSlot: WidgetProviderSwitcherSlot = .defaultSlot,
+        showExtendedQuotaDetails: Bool = false,
         now: Date = Date(),
         maxAge: TimeInterval = WidgetSnapshot.defaultMaxAge,
         calendar: Calendar = .current
@@ -142,7 +154,8 @@ struct ZMeterWidgetTimelineProvider: TimelineProvider {
                 snapshot: snapshot,
                 isPlaceholder: false,
                 selectedProviderKey: selectedProviderKey,
-                switcherSlot: switcherSlot
+                switcherSlot: switcherSlot,
+                showExtendedQuotaDetails: showExtendedQuotaDetails
             )
         }
     }
@@ -285,7 +298,8 @@ struct ZMeterBurnDownWidget: Widget {
         ) async -> ZMeterWidgetEntry {
             loader.snapshotEntry(
                 isPreview: context.isPreview,
-                selectedProviderKey: configuration.provider?.canonicalProviderKey
+                selectedProviderKey: configuration.provider?.canonicalProviderKey,
+                showExtendedQuotaDetails: configuration.showExtendedQuotaDetails
             )
         }
 
@@ -295,7 +309,8 @@ struct ZMeterBurnDownWidget: Widget {
         ) async -> Timeline<ZMeterWidgetEntry> {
             loader.timeline(
                 family: context.family,
-                selectedProviderKey: configuration.provider?.canonicalProviderKey
+                selectedProviderKey: configuration.provider?.canonicalProviderKey,
+                showExtendedQuotaDetails: configuration.showExtendedQuotaDetails
             )
         }
     }

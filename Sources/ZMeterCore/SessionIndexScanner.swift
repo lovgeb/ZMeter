@@ -19,20 +19,6 @@ public final class SessionIndexScanner: @unchecked Sendable {
     public static let defaultColdReconciliationInterval: TimeInterval = SessionFileDiscovery
         .defaultColdReconciliationInterval
 
-    enum SourceKind: String, Codable, Equatable {
-        case claude
-        case omp
-        case codex
-
-        var agentID: String {
-            switch self {
-            case .claude: "claude"
-            case .omp: OmpReader.clientID
-            case .codex: "codex"
-            }
-        }
-    }
-
     struct CachedSessionFile: IncrementalSessionCacheEntry, Codable, Equatable {
         var mtime: Double
         var size: Int
@@ -47,7 +33,7 @@ public final class SessionIndexScanner: @unchecked Sendable {
         var activityTimestamp: Double? { lastActivitySec }
     }
 
-    typealias DiscoveredFile = DiscoveredSessionFile<SourceKind>
+    typealias DiscoveredFile = DiscoveredSessionFile<JSONLSessionSourceKind>
 
     private struct T3LoadResult {
         let sessions: [IndexedSession]
@@ -209,9 +195,9 @@ public final class SessionIndexScanner: @unchecked Sendable {
         )
         return store.sync(
             sources: [
-                (SessionFileDiscovery.claudeRoots(custom: customClaudeRoots), SourceKind.claude),
-                (SessionFileDiscovery.ompRoots(custom: customOmpRoots), SourceKind.omp),
-                (SessionFileDiscovery.codexRoots(custom: customCodexRoots), SourceKind.codex)
+                (SessionFileDiscovery.claudeRoots(custom: customClaudeRoots), JSONLSessionSourceKind.claude),
+                (SessionFileDiscovery.ompRoots(custom: customOmpRoots), JSONLSessionSourceKind.omp),
+                (SessionFileDiscovery.codexRoots(custom: customCodexRoots), JSONLSessionSourceKind.codex)
             ],
             request: request,
             canReuse: { $0.pricingFingerprint == pricingFingerprint },

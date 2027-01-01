@@ -212,42 +212,18 @@ extension AppDelegate {
                 [:]
             }
             let limitingSelection = item.limitingWindow != nil ? store.limitingQuotaSelection : nil
-            let fingerprint = makeStatusTooltipFingerprint(
-                statusBarQuotas: [item.quota],
-                activeQuotas: [item.quota],
-                providerStatuses: scopedStatuses,
-                limitingSelection: limitingSelection,
-                now: currentNow
+            applyStatusTooltip(
+                to: button,
+                scope: StatusTooltipScope(
+                    statusBarQuotas: [item.quota],
+                    activeQuotas: [item.quota],
+                    providerStatuses: scopedStatuses,
+                    limitingSelection: limitingSelection
+                ),
+                now: currentNow,
+                lastFingerprint: &controller.lastTooltipFingerprint,
+                sharedUsageHeader: &sharedUsageHeader
             )
-            guard fingerprint != controller.lastTooltipFingerprint else { continue }
-            let usageHeader = resolveSharedTooltipUsageHeader(cache: &sharedUsageHeader)
-            statusTooltipBuildCount += 1
-            let tooltip = Self.statusTooltip(
-                snapshot: store.snapshot,
-                installedInventory: store.installedAgentInventory,
-                statusBarQuotas: [item.quota],
-                activeQuotas: [item.quota],
-                statusBarStyle: store.quotaSettings.statusBarStyle,
-                ringStyle: store.quotaSettings.ringStyle,
-                providerStyles: store.quotaSettings.providerStyles,
-                quotaOrientation: store.quotaSettings.quotaOrientation,
-                resetTimeDisplayStyle: store.quotaSettings.resetTimeDisplayStyle,
-                paceSchedule: store.quotaSettings.paceSchedule,
-                lastError: store.lastError,
-                errorMessage: store.errorMessage,
-                quotaHealth: store.quotaHealth,
-                lastSuccessfulQuotaFetch: store.lastSuccessfulQuotaFetch,
-                providerStatuses: scopedStatuses,
-                limitingSelection: limitingSelection,
-                usageHeaderLines: usageHeader,
-                allQuotas: store.quotas,
-                hidePersonalInfo: store.quotaSettings.hidePersonalInfo,
-                now: currentNow
-            )
-            controller.lastTooltipFingerprint = fingerprint
-            if button.toolTip != tooltip {
-                button.toolTip = tooltip
-            }
         }
     }
 }

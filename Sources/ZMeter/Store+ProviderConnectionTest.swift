@@ -70,26 +70,22 @@ extension Store {
             || hasOAuthTokenInKeychain(forProvider: targetKey)
         guard hadAnyKeychain else { return }
 
-        apiKeyStateRevision &+= 1
-        let revision = apiKeyStateRevision
-        quotaFetchGeneration &+= 1
-        quotaNoticeGeneration &+= 1
-        isQuotaRefreshing = false
-        isTestingAPIKey = false
-        testingKeyTargetID = nil
-        service.deleteAllProviderCredentialsFromKeychain(forProvider: targetKey) { [weak self] state, presence in
-            DispatchQueue.main.async {
-                guard let self, revision == self.apiKeyStateRevision else { return }
-                self.providerKeySources[targetKey] = state.source
-                self.providerKeychainPresence[targetKey] = presence.hasAPIKey
-                self.providerWebCredentialPresence[targetKey] = presence
-                if targetKey == "z.ai" {
-                    self.applyAPIKeyState(state)
+        clearKeychainCredential(
+            delete: { completion in
+                service.deleteAllProviderCredentialsFromKeychain(forProvider: targetKey) { state, presence in
+                    completion((state, presence))
                 }
-                self.maybeFetchQuota(force: true, immediateWidgetReload: true)
-                self.onUpdate?()
+            },
+            applyClearedState: { store, result in
+                let (state, presence) = result
+                store.providerKeySources[targetKey] = state.source
+                store.providerKeychainPresence[targetKey] = presence.hasAPIKey
+                store.providerWebCredentialPresence[targetKey] = presence
+                if targetKey == "z.ai" {
+                    store.applyAPIKeyState(state)
+                }
             }
-        }
+        )
     }
 
     func testProviderConnection(

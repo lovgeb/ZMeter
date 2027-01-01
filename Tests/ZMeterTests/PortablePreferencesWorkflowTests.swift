@@ -255,3 +255,96 @@ final class PortablePreferencesWorkflowTests: XCTestCase {
         XCTAssertEqual(QuotaDisplayPersistence.load(from: defaults).localAPIPort, 21234)
     }
 }
+
+@MainActor
+extension PortablePreferencesWorkflowTests {
+    func testApplyStagedImportAndUndoInvokeGlobalHotkeyCommit() throws {
+        let dir = try makeTempDir()
+        let defaults = try makeIsolatedDefaults()
+        let originalHotkey = GlobalHotkey.defaultToggle
+        let incomingHotkey = GlobalHotkey(
+            keyCode: 0x31,
+            carbonModifiers: GlobalHotkey.commandModifier | GlobalHotkey.shiftModifier
+        )
+
+        var originalSettings = PortablePreferencesTests.makeSampleBundle().quotaSettings
+        originalSettings.globalHotkey = originalHotkey
+        QuotaDisplayPersistence.save(originalSettings, to: defaults)
+        SubscriptionPersistence.save(PortablePreferencesTests.makeSampleBundle().subscriptions, to: defaults)
+
+        let incoming = PortablePreferencesBundle(
+            quotaSettings: QuotaDisplaySettings(globalHotkey: incomingHotkey),
+            subscriptions: [:]
+        )
+        let importURL = dir.appending(component: "hotkey-commit.json")
+        try PortablePreferencesStore.encode(incoming).write(to: importURL)
+
+        let store = Store(
+            defaults: defaults,
+            snapshotCache: SnapshotCache(cacheURL: dir.appending(component: "snap.json"))
+        )
+
+        var committedHotkeys: [GlobalHotkey?] = []
+        var fallbackHotkeys: [GlobalHotkey?] = []
+        store.onGlobalHotkeyCommit = { hotkey in
+            committedHotkeys.append(hotkey)
+            return true
+        }
+        store.onGlobalHotkeyChange = { hotkey in
+            fallbackHotkeys.append(hotkey)
+        }
+
+        _ = try store.stagePortablePreferencesImport(from: importURL).get()
+        _ = try store.applyStagedPortablePreferencesImport().get()
+
+        XCTAssertEqual(store.quotaSettings.globalHotkey, incomingHotkey)
+        XCTAssertEqual(committedHotkeys, [incomingHotkey])
+        XCTAssertTrue(fallbackHotkeys.isEmpty)
+
+        store.undoLastPortablePreferencesImport()
+
+        XCTAssertEqual(store.quotaSettings.globalHotkey, originalHotkey)
+        XCTAssertEqual(committedHotkeys, [incomingHotkey, originalHotkey])
+        XCTAssertTrue(fallbackHotkeys.isEmpty)
+    }
+
+    func testApplyStagedImportAndUndoFallbackToGlobalHotkeyChangeWhenCommitUnset() throws {
+        let dir = try makeTempDir()
+        let defaults = try makeIsolatedDefaults()
+        let originalHotkey = GlobalHotkey.defaultToggle
+        let incomingHotkey = GlobalHotkey(
+            keyCode: 0x31,
+            carbonModifiers: GlobalHotkey.commandModifier | GlobalHotkey.shiftModifier
+        )
+
+        var originalSettings = PortablePreferencesTests.makeSampleBundle().quotaSettings
+        originalSettings.globalHotkey = originalHotkey
+        QuotaDisplayPersistence.save(originalSettings, to: defaults)
+        SubscriptionPersistence.save(PortablePreferencesTests.makeSampleBundle().subscriptions, to: defaults)
+
+        let incoming = PortablePreferencesBundle(
+            quotaSettings: QuotaDisplaySettings(globalHotkey: incomingHotkey),
+            subscriptions: [:]
+        )
+        let importURL = dir.appending(component: "hotkey-fallback.json")
+        try PortablePreferencesStore.encode(incoming).write(to: importURL)
+
+        let store = Store(
+            defaults: defaults,
+            snapshotCache: SnapshotCache(cacheURL: dir.appending(component: "snap.json"))
+        )
+
+        var fallbackHotkeys: [GlobalHotkey?] = []
+        store.onGlobalHotkeyCommit = nil
+        store.onGlobalHotkeyChange = { hotkey in
+            fallbackHotkeys.append(hotkey)
+        }
+
+        _ = try store.stagePortablePreferencesImport(from: importURL).get()
+        _ = try store.applyStagedPortablePreferencesImport().get()
+        XCTAssertEqual(fallbackHotkeys, [incomingHotkey])
+
+        store.undoLastPortablePreferencesImport()
+        XCTAssertEqual(fallbackHotkeys, [incomingHotkey, originalHotkey])
+    }
+}

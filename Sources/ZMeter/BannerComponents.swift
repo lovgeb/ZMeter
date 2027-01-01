@@ -13,12 +13,7 @@ struct BannerDismissButton: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 18, height: 18)
         }
-        .buttonStyle(HoverPillButtonStyle(
-            horizontalPadding: 0,
-            verticalPadding: 0,
-            cornerRadius: 4,
-            baseOpacity: 0
-        ))
+        .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 4, baseOpacity: 0))
         .accessibleIconButton(L("Dismiss"))
     }
 }
@@ -91,15 +86,9 @@ struct BannerSecondaryPillButton: View {
                 .foregroundStyle(Color.primary.opacity(0.86))
                 .padding(.horizontal, 9)
                 .padding(.vertical, 3)
-                .background(
-                    Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06),
-                    in: Capsule()
-                )
+                .background(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06), in: Capsule())
                 .overlay {
-                    Capsule().strokeBorder(
-                        Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10),
-                        lineWidth: 0.5
-                    )
+                    Capsule().strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10), lineWidth: 0.5)
                 }
         }
         .buttonStyle(.plain)
@@ -206,15 +195,9 @@ struct ErrorLogWell: View {
                 measuredHeight = height
             }
         }
-        .background(
-            colorScheme == .dark ? Color.black.opacity(0.36) : Color.black.opacity(0.045),
-            in: shape
-        )
+        .background(colorScheme == .dark ? Color.black.opacity(0.36) : Color.black.opacity(0.045), in: shape)
         .overlay {
-            shape.strokeBorder(
-                Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08),
-                lineWidth: 0.5
-            )
+            shape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08), lineWidth: 0.5)
         }
     }
 }
@@ -222,6 +205,10 @@ struct ErrorLogWell: View {
 /// Compact pill button showing Copy / Copied state.
 struct CopyPillButton: View {
     let copied: Bool
+    var showIcon = true
+    var verticalPadding: CGFloat = 3
+    var cornerRadius: CGFloat = 999
+    var baseOpacity: Double = 0.10
     let action: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -229,18 +216,21 @@ struct CopyPillButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 3.5) {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 9.5, weight: .semibold))
+                if showIcon {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 9.5, weight: .semibold))
+                }
                 Text(copied ? L("Copied") : L("Copy"))
                     .font(ZType.microSemibold)
+                    .lineLimit(1)
             }
             .foregroundStyle(copied ? ZColor.positive(for: colorScheme) : Color.primary)
         }
         .buttonStyle(HoverPillButtonStyle(
             horizontalPadding: 7,
-            verticalPadding: 3,
-            cornerRadius: 999,
-            baseOpacity: 0.10
+            verticalPadding: verticalPadding,
+            cornerRadius: cornerRadius,
+            baseOpacity: baseOpacity
         ))
         .accessibilityLabel(copied ? L("Copied") : L("Copy"))
     }
@@ -253,13 +243,23 @@ struct TimedCopyPillButton<ResetKey: Equatable>: View {
 
     let text: String
     let resetKey: ResetKey
+    var showIcon = true
+    var verticalPadding: CGFloat = 3
+    var cornerRadius: CGFloat = 999
+    var baseOpacity: Double = 0.10
     var onCopy: (String) -> Void = RedactedPasteboard.copy
 
     @State private var copied = false
     @State private var resetWorkItem: DispatchWorkItem?
 
     var body: some View {
-        CopyPillButton(copied: copied) {
+        CopyPillButton(
+            copied: copied,
+            showIcon: showIcon,
+            verticalPadding: verticalPadding,
+            cornerRadius: cornerRadius,
+            baseOpacity: baseOpacity
+        ) {
             onCopy(text)
             copied = true
             scheduleReset()
@@ -360,15 +360,9 @@ struct RemediationCommandView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
-                .background(
-                    colorScheme == .dark ? Color.black.opacity(0.36) : Color.black.opacity(0.045),
-                    in: shape
-                )
+                .background(colorScheme == .dark ? Color.black.opacity(0.36) : Color.black.opacity(0.045), in: shape)
                 .overlay {
-                    shape.strokeBorder(
-                        Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08),
-                        lineWidth: 0.5
-                    )
+                    shape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08), lineWidth: 0.5)
                 }
         }
     }

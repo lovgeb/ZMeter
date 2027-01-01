@@ -390,16 +390,41 @@ struct StatusBarView: View {
     ) -> String? {
         switch readoutMode {
         case .iconOnly:
-            return nil
+            nil
         case .tokens:
-            return tokens
+            tokens
         case .spend:
-            return spend
+            spend
+        case .percent, .resetCountdown, .percentAndReset:
+            quotaItemReadout(
+                for: mode.items.first,
+                readoutMode: readoutMode,
+                quotaOrientation: quotaOrientation,
+                resetTimeDisplayStyle: resetTimeDisplayStyle,
+                now: now,
+                calendar: calendar,
+                locale: locale,
+                chinese: chinese
+            )
+        }
+    }
+
+    static func quotaItemReadout(
+        for item: StatusBarQuotaItem?,
+        readoutMode: StatusBarReadoutMode,
+        quotaOrientation: StatusBarQuotaOrientation = .remaining,
+        resetTimeDisplayStyle: ResetTimeDisplayStyle = .countdown,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        locale: Locale? = nil,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        switch readoutMode {
         case .percent:
-            return primaryPercentText(for: mode.items.first, quotaOrientation: quotaOrientation) ?? "—"
+            return primaryPercentText(for: item, quotaOrientation: quotaOrientation) ?? "—"
         case .resetCountdown:
             return primaryResetText(
-                for: mode.items.first,
+                for: item,
                 style: resetTimeDisplayStyle,
                 now: now,
                 calendar: calendar,
@@ -407,10 +432,9 @@ struct StatusBarView: View {
                 chinese: chinese
             ) ?? "—"
         case .percentAndReset:
-            let primary = mode.items.first
-            let percentPart = primaryPercentText(for: primary, quotaOrientation: quotaOrientation)
+            let percentPart = primaryPercentText(for: item, quotaOrientation: quotaOrientation)
             let resetPart = primaryResetText(
-                for: primary,
+                for: item,
                 style: resetTimeDisplayStyle,
                 now: now,
                 calendar: calendar,
@@ -427,6 +451,8 @@ struct StatusBarView: View {
             case (nil, nil):
                 return "—"
             }
+        case .iconOnly, .tokens, .spend:
+            return "—"
         }
     }
 

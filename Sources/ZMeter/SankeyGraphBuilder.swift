@@ -124,62 +124,60 @@ enum SankeyGraphBuilder {
                 visibleModelCount: modelTotals.count
             )
         }
-        return extractModelOnlyFallback(period: period)
-            ?? extractAgentOnlyFallback(period: period, isAgentInstalled: isAgentInstalled)
+        return extractSingleAxisFallback(
+            side: .model,
+            segments: period.modelTotals,
+            placeholderID: SankeyGraph.unattributedAgentID
+        )
+            ?? extractSingleAxisFallback(
+                side: .agent,
+                segments: period.agentTotals.filter { isAgentInstalled($0.model) },
+                placeholderID: SankeyGraph.otherModelID
+            )
             ?? RawExtraction(edges: [], agentTotals: [:], modelTotals: [:], visibleAgentCount: 0, visibleModelCount: 0)
     }
 
-    private static func extractModelOnlyFallback(period: PeriodSnapshot) -> RawExtraction? {
-        let positiveModels = period.modelTotals.filter { $0.tokens > 0 }
-        guard !positiveModels.isEmpty else { return nil }
-        var edges: [RawFlowEdge] = []
-        var modelTotals: [String: Int] = [:]
-        var total = 0
-        for seg in positiveModels {
-            edges.append(RawFlowEdge(
-                agentID: SankeyGraph.unattributedAgentID,
-                modelID: seg.model,
-                tokens: seg.tokens,
-                breakdown: SankeyTokenBreakdown(segment: seg)
-            ))
-            modelTotals[seg.model, default: 0] = modelTotals[seg.model, default: 0].addingSaturating(seg.tokens)
-            total = total.addingSaturating(seg.tokens)
-        }
-        return RawExtraction(
-            edges: edges,
-            agentTotals: [SankeyGraph.unattributedAgentID: total],
-            modelTotals: modelTotals,
-            visibleAgentCount: 0,
-            visibleModelCount: modelTotals.count
-        )
-    }
-
-    private static func extractAgentOnlyFallback(
-        period: PeriodSnapshot,
-        isAgentInstalled: (String) -> Bool
+    private static func extractSingleAxisFallback(
+        side: SankeyNode.Side,
+        segments: [ModelSegment],
+        placeholderID: String
     ) -> RawExtraction? {
-        let positiveAgents = period.agentTotals.filter { $0.tokens > 0 && isAgentInstalled($0.model) }
-        guard !positiveAgents.isEmpty else { return nil }
+        let positiveSegments = segments.filter { $0.tokens > 0 }
+        guard !positiveSegments.isEmpty else { return nil }
         var edges: [RawFlowEdge] = []
-        var agentTotals: [String: Int] = [:]
+        var totals: [String: Int] = [:]
         var total = 0
-        for seg in positiveAgents {
+        for seg in positiveSegments {
+            let agentID = side == .agent ? seg.model : placeholderID
+            let modelID = side == .model ? seg.model : placeholderID
             edges.append(RawFlowEdge(
-                agentID: seg.model,
-                modelID: SankeyGraph.otherModelID,
+                agentID: agentID,
+                modelID: modelID,
                 tokens: seg.tokens,
                 breakdown: SankeyTokenBreakdown(segment: seg)
             ))
-            agentTotals[seg.model, default: 0] = agentTotals[seg.model, default: 0].addingSaturating(seg.tokens)
+            totals[seg.model, default: 0] = totals[seg.model, default: 0].addingSaturating(seg.tokens)
             total = total.addingSaturating(seg.tokens)
         }
-        return RawExtraction(
-            edges: edges,
-            agentTotals: agentTotals,
-            modelTotals: [SankeyGraph.otherModelID: total],
-            visibleAgentCount: agentTotals.count,
-            visibleModelCount: 0
-        )
+        let syntheticTotals = [placeholderID: total]
+        switch side {
+        case .model:
+            return RawExtraction(
+                edges: edges,
+                agentTotals: syntheticTotals,
+                modelTotals: totals,
+                visibleAgentCount: 0,
+                visibleModelCount: totals.count
+            )
+        case .agent:
+            return RawExtraction(
+                edges: edges,
+                agentTotals: totals,
+                modelTotals: syntheticTotals,
+                visibleAgentCount: totals.count,
+                visibleModelCount: 0
+            )
+        }
     }
 
     private static func bucketIDs(

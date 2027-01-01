@@ -433,70 +433,34 @@ struct QuotaSettingsView: View {
     }
 
     private func languageSection() -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .center, spacing: 8) {
-                Text(L("Language"))
-                    .font(ZType.rowTitle)
-                    .foregroundStyle(.primary)
-                Spacer(minLength: 6)
-                Picker(
-                    L("Language"),
-                    selection: Binding(
-                        get: { store.quotaSettings.appLanguage },
-                        set: { store.setAppLanguage($0) }
-                    )
-                ) {
-                    ForEach(AppLanguagePreference.allCases) { option in
-                        Text(option.displayTitle()).tag(option)
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .controlSize(.small)
-                .fixedSize()
-            }
-            .hoverRowHighlight()
-            .accessibilityElement(children: .combine)
-
-            if AppLanguage.hasEnvironmentOverride {
-                Text(L("Overridden by ZMETER_LANG environment variable"))
-                    .font(ZType.micro)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+        SettingsMenuPickerRow(
+            title: L("Language"),
+            selection: Binding(
+                get: { store.quotaSettings.appLanguage },
+                set: { store.setAppLanguage($0) }
+            ),
+            footnote: AppLanguage.hasEnvironmentOverride
+                ? L("Overridden by ZMETER_LANG environment variable")
+                : nil
+        ) {
+            ForEach(AppLanguagePreference.allCases) { option in
+                Text(option.displayTitle()).tag(option)
             }
         }
     }
 
     private func refreshCadenceSection() -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .center, spacing: 8) {
-                Text(L("Refresh"))
-                    .font(ZType.rowTitle)
-                    .foregroundStyle(.primary)
-                Spacer(minLength: 6)
-                Picker(
-                    L("Refresh"),
-                    selection: Binding(
-                        get: { store.quotaSettings.refreshInterval },
-                        set: { store.setRefreshInterval($0) }
-                    )
-                ) {
-                    ForEach(RefreshInterval.allCases) { interval in
-                        Text(interval.displayTitle()).tag(interval)
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .controlSize(.small)
-                .fixedSize()
+        SettingsMenuPickerRow(
+            title: L("Refresh"),
+            selection: Binding(
+                get: { store.quotaSettings.refreshInterval },
+                set: { store.setRefreshInterval($0) }
+            ),
+            footnote: L("Auto: 1 min on power, 3 min on battery (3× slower when idle)")
+        ) {
+            ForEach(RefreshInterval.allCases) { interval in
+                Text(interval.displayTitle()).tag(interval)
             }
-            .hoverRowHighlight()
-            .accessibilityElement(children: .combine)
-
-            Text(L("Auto: 1 min on power, 3 min on battery (3× slower when idle)"))
-                .font(ZType.micro)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -1878,16 +1842,16 @@ struct QuotaSettingsView: View {
         orientation: StatusBarQuotaOrientation,
         chinese: Bool = prefersChinese
     ) -> String {
-        quota.metrics.prefix(3).compactMap { metric in
+        quota.metrics.compactMap { metric in
+            if let label = metric.remainingLabel, !label.isEmpty {
+                return "\(metric.label) \(label)"
+            }
             if let labeled = QuotaOrientationFormatter.labeledPercent(
                 fromRemaining: metric.remainingPercent,
                 orientation: orientation,
                 chinese: chinese
             ) {
                 return "\(metric.label) \(labeled)"
-            }
-            if let label = metric.remainingLabel, !label.isEmpty {
-                return "\(metric.label) \(label)"
             }
             return nil
         }.joined(separator: " · ")

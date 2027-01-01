@@ -141,8 +141,6 @@ public struct ProviderKeychainPresence: Equatable, Sendable {
     public let hasSessionKey: Bool
     public let hasOAuthToken: Bool
 
-    public var hasAny: Bool { hasAPIKey || hasSessionKey || hasOAuthToken }
-
     public init(hasAPIKey: Bool = false, hasSessionKey: Bool = false, hasOAuthToken: Bool = false) {
         self.hasAPIKey = hasAPIKey
         self.hasSessionKey = hasSessionKey

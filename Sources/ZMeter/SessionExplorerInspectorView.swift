@@ -1,6 +1,27 @@
 import SwiftUI
 import ZMeterCore
 
+struct SessionExplorerInspectorPalette: Equatable {
+    let cacheSavingsAccent: Color
+    let cacheSavingsText: Color
+    let cacheSavingsFill: Color
+    let cacheSavingsBorder: Color
+    let tokenInput = ModelColor.input
+    let tokenOutput = ModelColor.output
+    let tokenCache = ModelColor.cacheRead
+    let tokenTrack: Color
+
+    init(colorScheme: ColorScheme) {
+        let isDark = colorScheme == .dark
+        let accent = ZColor.positive(for: colorScheme)
+        cacheSavingsAccent = accent
+        cacheSavingsText = isDark ? accent : .primary
+        cacheSavingsFill = accent.opacity(isDark ? 0.14 : 0.10)
+        cacheSavingsBorder = accent.opacity(isDark ? 0.32 : 0.24)
+        tokenTrack = Color.primary.opacity(isDark ? 0.10 : 0.08)
+    }
+}
+
 /// Persistent right-hand Session Inspector pane displaying primary cost/token metrics,
 /// cache savings strip, Input/Output/Cache distribution bar, model switches, and
 /// scrollable per-turn cost breakdown.
@@ -8,6 +29,8 @@ struct SessionExplorerInspectorView: View {
     let session: IndexedSession?
     let currencyContext: CurrencyDisplayContext
     @Environment(\.colorScheme) var colorScheme
+
+    private var palette: SessionExplorerInspectorPalette { SessionExplorerInspectorPalette(colorScheme: colorScheme) }
 
     var body: some View {
         Group {
@@ -161,24 +184,23 @@ struct SessionExplorerInspectorView: View {
         } else {
             "\(pct)% \(L("cached"))"
         }
-        let accent = Color(red: 1.0, green: 0.624, blue: 0.039)
         return HStack(spacing: 6) {
             Image(systemName: "bolt.fill")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(accent)
+                .foregroundStyle(palette.cacheSavingsAccent)
             Text(text)
                 .font(.system(size: 12, weight: .medium).monospacedDigit())
-                .foregroundStyle(accent)
+                .foregroundStyle(palette.cacheSavingsText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(palette.cacheSavingsFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(accent.opacity(0.32), lineWidth: 0.6)
+                .strokeBorder(palette.cacheSavingsBorder, lineWidth: 0.6)
         }
     }
 
@@ -190,10 +212,6 @@ struct SessionExplorerInspectorView: View {
         let inputRatio = Double(inputCount) / Double(total)
         let outputRatio = Double(outputCount) / Double(total)
         let cacheRatio = Double(cacheCount) / Double(total)
-
-        let inputColor = Color(red: 0.76, green: 0.757, blue: 1.0)
-        let outputColor = Color(red: 0.325, green: 0.925, blue: 0.435)
-        let cacheColor = Color(red: 1.0, green: 0.624, blue: 0.039)
 
         return VStack(alignment: .leading, spacing: 5) {
             HStack {
@@ -209,21 +227,21 @@ struct SessionExplorerInspectorView: View {
             }
             GeometryReader { geo in
                 HStack(spacing: 0) {
-                    Rectangle().fill(inputColor).frame(width: geo.size.width * inputRatio)
-                    Rectangle().fill(outputColor).frame(width: geo.size.width * outputRatio)
-                    Rectangle().fill(cacheColor).frame(width: geo.size.width * cacheRatio)
+                    Rectangle().fill(palette.tokenInput).frame(width: geo.size.width * inputRatio)
+                    Rectangle().fill(palette.tokenOutput).frame(width: geo.size.width * outputRatio)
+                    Rectangle().fill(palette.tokenCache).frame(width: geo.size.width * cacheRatio)
                 }
             }
             .frame(height: 7)
-            .background(Color.black.opacity(0.28), in: Capsule())
+            .background(palette.tokenTrack, in: Capsule())
             .clipShape(Capsule())
 
             HStack {
-                legendDot(color: inputColor, label: "\(L("Input")) \(Int((inputRatio * 100).rounded()))%")
+                legendDot(color: palette.tokenInput, label: "\(L("Input")) \(Int((inputRatio * 100).rounded()))%")
                 Spacer(minLength: 4)
-                legendDot(color: outputColor, label: "\(L("Output")) \(Int((outputRatio * 100).rounded()))%")
+                legendDot(color: palette.tokenOutput, label: "\(L("Output")) \(Int((outputRatio * 100).rounded()))%")
                 Spacer(minLength: 4)
-                legendDot(color: cacheColor, label: "\(L("Cache")) \(Int((cacheRatio * 100).rounded()))%")
+                legendDot(color: palette.tokenCache, label: "\(L("Cache")) \(Int((cacheRatio * 100).rounded()))%")
             }
         }
     }
