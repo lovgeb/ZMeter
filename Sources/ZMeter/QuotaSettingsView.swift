@@ -843,7 +843,7 @@ struct QuotaSettingsView: View {
         let tint: Color = switch notice.kind {
         case .success:
             ZColor.positive(for: colorScheme)
-        case .warning:
+        case .info, .warning:
             ZColor.warning(for: colorScheme)
         case .error:
             ZColor.critical(for: colorScheme)
@@ -851,6 +851,8 @@ struct QuotaSettingsView: View {
         let iconName = switch notice.kind {
         case .success:
             "checkmark.circle.fill"
+        case .info:
+            "info.circle.fill"
         case .warning:
             "exclamationmark.triangle.fill"
         case .error:

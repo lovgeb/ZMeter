@@ -53,5 +53,48 @@ let zhMapExtended: [String: String] = [
     "Visible rows for %@": "%@ 的可见配额行",
     "Restore defaults": "恢复默认",
     "All rows hidden": "所有配额行已隐藏",
-    "Drag to reorder": "拖动以调整顺序"
+    "Drag to reorder": "拖动以调整顺序",
+    "Use uppercase letters, digits, and underscores (e.g. MY_API_KEY)":
+        "请使用大写字母、数字和下划线（例如 MY_API_KEY）",
+    "%@ is a reserved system variable and cannot be used":
+        "%@ 为系统保留环境变量，不可使用",
+    "%@ is already used by %@": "%@ 已被 %@ 使用",
+    "%@ is already assigned to %@": "%@ 已分配给 %@",
+    "e.g. %@": "例如 %@",
+    "Live Quota": "实时配额",
+    "Balance API": "余额 API",
+    "Endpoint": "端点",
+    "Custom Endpoint": "自定义端点",
+    "Probe + Env": "探测 + 环境变量",
+    "Tokscale Env": "Tokscale 环境变量",
+    "Reference Only": "仅参考",
+    "Supports live quota polling via web session, OAuth, or API key":
+        "支持通过网页会话、OAuth 或 API 密钥轮询实时配额",
+    "Supports live quota polling and tokscale environment injection":
+        "支持实时配额轮询与 tokscale 环境变量注入",
+    "Polls live credit balance directly via provider API":
+        "直接通过提供方 API 轮询实时余额",
+    "Polls custom JSON endpoint and injects %@ into tokscale":
+        "轮询自定义 JSON 端点并将 %@ 注入 tokscale",
+    "Polls live balance from your custom HTTPS JSON endpoint":
+        "从自定义 HTTPS JSON 端点轮询实时余额",
+    "Supports connection probing and injects %@ into tokscale":
+        "支持连通性探测并将 %@ 注入 tokscale",
+    "Injects %@ into tokscale subprocess runs":
+        "在 tokscale 子进程运行时注入 %@",
+    "Injects Keychain secret as %@ into tokscale runs":
+        "将钥匙串密钥作为 %@ 注入 tokscale 运行环境",
+    "Not wired to runtime. Configure a Runtime Env Var to inject this key into tokscale.":
+        "未接入运行时。请配置运行时环境变量以将此密钥注入 tokscale。",
+    "Runtime Env Var": "运行时环境变量",
+    "Runtime Env Var (optional)": "运行时环境变量（可选）",
+    "Valid": "有效",
+    "Invalid": "无效",
+    "Saved in Keychain and wired to %@.": "已保存至钥匙串并绑定到 %@。",
+    "Saved in Keychain (not wired to runtime. Add an env var to inject into tokscale).":
+        "已保存至钥匙串（未接入运行时。请添加环境变量以注入 tokscale）。",
+    "Not wired to runtime. Add an env var above to inject a Keychain key into tokscale.":
+        "未接入运行时。在上方添加环境变量即可将钥匙串密钥注入 tokscale。",
+    "Runtime env var set to %@.": "运行时环境变量已设为 %@。",
+    "Runtime env var cleared.": "已清除运行时环境变量。"
 ]

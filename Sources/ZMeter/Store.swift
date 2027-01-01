@@ -94,6 +94,7 @@ final class Store: ObservableObject {
     struct QuotaStatusNotice: Equatable {
         enum Kind: Equatable {
             case success
+            case info
             case warning
             case error
         }
@@ -1998,7 +1999,7 @@ final class Store: ObservableObject {
             if providerKeyDraft(forProvider: targetKey).trimmingCharacters(in: .whitespacesAndNewlines) == trimmed {
                 clearProviderKeyDraft(forProvider: targetKey)
             }
-            providerStatusNotices[targetKey] = QuotaStatusNotice(kind: .success, message: L("Saved in Keychain"))
+            providerStatusNotices[targetKey] = saveNoticeForSavedAPIKey(forProvider: targetKey)
         } else {
             providerStatusNotices[targetKey] = QuotaStatusNotice(
                 kind: .error,
@@ -2192,7 +2193,8 @@ final class Store: ObservableObject {
         isQuotaRefreshing = true
         service.fetchQuota(
             profiles: accountProfiles,
-            customProviders: quotaSettings.customProviders
+            customProviders: quotaSettings.customProviders,
+            customProviderEnvVars: quotaSettings.customProviderEnvVars
         ) { [weak self] result, fetchedKeyState in
             DispatchQueue.main.async {
                 guard let self,
@@ -3507,6 +3509,7 @@ final class Store: ObservableObject {
         service.fetchQuota(
             profiles: accountProfiles,
             customProviders: quotaSettings.customProviders,
+            customProviderEnvVars: quotaSettings.customProviderEnvVars,
             ignoreBackoff: ignoreBackoff
         ) { [weak self] result, keyState in
             DispatchQueue.main.async {

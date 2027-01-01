@@ -55,6 +55,7 @@ extension Store {
         clearProviderKeyDraft(forProvider: targetKey)
         clearSessionKeyDraft(forProvider: targetKey)
         clearCustomEndpointDraft(forProvider: targetKey)
+        clearProviderEnvVarDraft(forProvider: targetKey)
         oauthCallbackURLDrafts.removeValue(forKey: targetKey)
         if activeOAuthProviderKey == targetKey {
             cancelBrowserOAuthSignIn(forProvider: targetKey, clearNotice: true)

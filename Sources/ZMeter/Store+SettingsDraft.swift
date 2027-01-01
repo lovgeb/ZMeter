@@ -8,6 +8,7 @@ extension Store {
             || hasUnsavedProviderOrExtensionDrafts
             || hasUnsavedWebSessionDrafts
             || hasUnsavedCustomEndpointDrafts
+            || hasUnsavedProviderEnvVarDrafts
             || stagedPortablePreferencesImport != nil
     }
 }

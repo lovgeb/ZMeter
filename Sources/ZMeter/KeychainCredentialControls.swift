@@ -565,21 +565,25 @@ struct CredentialStatusNoticeView: View {
     let notice: Store.QuotaStatusNotice
 
     var body: some View {
-        let noticeColor: Color = switch notice.kind {
-        case .success: ZColor.positive(for: colorScheme)
-        case .warning: ZColor.warning(for: colorScheme)
-        case .error: ZColor.critical(for: colorScheme)
-        }
-        let noticeIcon = notice.kind == .success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
-        HStack(alignment: .top, spacing: 4) {
-            Image(systemName: noticeIcon)
-                .font(.system(size: 10))
-                .foregroundStyle(noticeColor)
-                .padding(.top, 1)
-            Text(notice.message)
-                .font(ZType.micro)
-                .foregroundStyle(noticeColor)
-                .fixedSize(horizontal: false, vertical: true)
+        if notice.kind == .info {
+            ProviderInfoCalloutView(message: notice.message)
+        } else {
+            let noticeColor: Color = switch notice.kind {
+            case .success: ZColor.positive(for: colorScheme)
+            case .info, .warning: ZColor.warning(for: colorScheme)
+            case .error: ZColor.critical(for: colorScheme)
+            }
+            let noticeIcon = notice.kind == .success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+            HStack(alignment: .top, spacing: 4) {
+                Image(systemName: noticeIcon)
+                    .font(.system(size: 10))
+                    .foregroundStyle(noticeColor)
+                    .padding(.top, 1)
+                Text(notice.message)
+                    .font(ZType.micro)
+                    .foregroundStyle(noticeColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }

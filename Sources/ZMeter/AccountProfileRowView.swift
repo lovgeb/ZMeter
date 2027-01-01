@@ -334,7 +334,7 @@ private extension AccountProfileRowView {
     func profileNoticeView(_ notice: Store.QuotaStatusNotice) -> some View {
         let tint: Color = switch notice.kind {
         case .success: ZColor.positive(for: colorScheme)
-        case .warning: ZColor.warning(for: colorScheme)
+        case .info, .warning: ZColor.warning(for: colorScheme)
         case .error: ZColor.critical(for: colorScheme)
         }
         return Text(notice.message)
