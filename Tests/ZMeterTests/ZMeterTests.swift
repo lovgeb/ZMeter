@@ -12017,7 +12017,8 @@ final class ZMeterTests: XCTestCase {
             ringStyle: .rainbowSegments,
             statusBarProviderKeys: ["z.ai"],
             todayCardProviderKeys: [],
-            hasCustomized: true
+            hasCustomized: true,
+            providerStatusChecksEnabled: false
         )
 
         var onUpdateCount = 0

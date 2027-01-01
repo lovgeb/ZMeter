@@ -3667,7 +3667,7 @@
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
         "line": 11
       },
-      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 12868 lines",
+      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 12869 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -6830,9 +6830,9 @@
       "location": {
         "character": 1,
         "file": "Tests/ZMeterTests/ZMeterTests.swift",
-        "line": 14510
+        "line": 14511
       },
-      "reason": "File should contain 1000 lines or less: currently contains 14510",
+      "reason": "File should contain 1000 lines or less: currently contains 14511",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
