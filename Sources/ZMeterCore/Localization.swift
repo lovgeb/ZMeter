@@ -943,7 +943,15 @@ private let zhMap: [String: String] = [
     "Credits": "额度",
     "Unlimited": "无限制",
     "Show extended quota details": "展开附加配额明细",
-    "Hide extended quota details": "收起附加配额明细"
+    "Hide extended quota details": "收起附加配额明细",
+    "Restore default order": "恢复默认顺序",
+    "Provider order updated": "提供方顺序已更新",
+    "Provider order restored": "已恢复默认顺序",
+    "Visible rows": "可见配额行",
+    "Visible rows for %@": "%@ 的可见配额行",
+    "Restore defaults": "恢复默认",
+    "All rows hidden": "所有配额行已隐藏",
+    "Drag to reorder": "拖动以调整顺序"
 ]
 
 /// Typed errors surfaced when rendering, encoding, or copying an exported report fails.

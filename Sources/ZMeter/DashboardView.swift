@@ -997,15 +997,16 @@ struct DashboardView: View {
     }
 
     private var resolvedExtraQuotas: [ProviderQuota] {
+        let settings = store.quotaSettings
         if let overrideQuotas {
             let shownKeys = Set(store.statusBarQuotas.map(\.accountKey))
             return overrideQuotas.filter {
                 !shownKeys.contains($0.accountKey)
-                    && !store.quotaSettings.isProviderHidden($0.accountKey)
-                    && !$0.metrics.isEmpty
+                    && !settings.isProviderHidden($0.accountKey)
+                    && !settings.visibleMetrics(for: $0).isEmpty
             }
         }
-        return store.todayCardQuotas
+        return store.todayCardQuotas.filter { !settings.visibleMetrics(for: $0).isEmpty }
     }
 
     static func quotaStaleTitle(
@@ -1554,7 +1555,8 @@ struct DashboardView: View {
         let orientation = store.quotaSettings.quotaOrientation
         let paceSchedule = store.quotaSettings.paceSchedule
         let now = Date()
-        let items: [QuotaRowMetricItem] = quota.metrics.compactMap { metric in
+        let visibleMetrics = store.quotaSettings.visibleMetrics(for: quota)
+        let items: [QuotaRowMetricItem] = visibleMetrics.compactMap { metric in
             Self.quotaRowMetricItem(
                 for: metric,
                 orientation: orientation,
@@ -1569,6 +1571,7 @@ struct DashboardView: View {
                 quota,
                 allQuotas: store.quotas,
                 hidePersonalInfo: store.quotaSettings.hidePersonalInfo,
+                hiddenMetricLabels: store.quotaSettings.hiddenMetricLabels,
                 orientation: orientation,
                 paceSchedule: paceSchedule,
                 resetTimeDisplayStyle: resetStyle,
@@ -2038,6 +2041,7 @@ struct DashboardView: View {
         _ quota: ProviderQuota,
         allQuotas: [ProviderQuota] = [],
         hidePersonalInfo: Bool = false,
+        hiddenMetricLabels: [String: [String]] = [:],
         orientation: StatusBarQuotaOrientation = .remaining,
         paceSchedule: QuotaPaceSchedule = .default,
         resetTimeDisplayStyle: ResetTimeDisplayStyle = .clockTime,
@@ -2046,10 +2050,15 @@ struct DashboardView: View {
         calendar: Calendar = .current,
         locale: Locale? = nil
     ) -> String {
+        let visibleMetrics = QuotaDisplaySettings.visibleMetrics(
+            for: quota,
+            hiddenMetricLabels: hiddenMetricLabels
+        )
+        guard !visibleMetrics.isEmpty else { return "" }
         let resolvedAllQuotas = allQuotas.isEmpty ? [quota] : allQuotas
         var lines = [quota.headerTitle(in: resolvedAllQuotas, hidePersonalInfo: hidePersonalInfo)]
         var usedSchedule = false
-        for metric in quota.metrics {
+        for metric in visibleMetrics {
             var pieces: [String] = [metric.label]
             if let pctText = QuotaOrientationFormatter.labeledPercent(
                 fromRemaining: metric.remainingPercent,

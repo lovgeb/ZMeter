@@ -44,6 +44,7 @@ struct StatusTooltipFingerprint: Equatable {
     let providerStatuses: [String: ProviderServiceStatus]
     let limitingSelection: LimitingQuotaSelection?
     let hidePersonalInfo: Bool
+    let hiddenMetricLabels: [String: [String]]
     let redactedAccountOrder: [String]
     let chinese: Bool
     let timeZoneIdentifier: String
@@ -119,6 +120,7 @@ extension AppDelegate {
             providerStatuses: providerStatuses,
             limitingSelection: limitingSelection,
             hidePersonalInfo: settings.hidePersonalInfo,
+            hiddenMetricLabels: settings.hiddenMetricLabels,
             redactedAccountOrder: settings.hidePersonalInfo
                 ? store.quotas.map { "\($0.canonicalKey)|\($0.accountKey)" }
                 : [],
@@ -193,6 +195,7 @@ extension AppDelegate {
             usageHeaderLines: usageHeader,
             allQuotas: store.quotas,
             hidePersonalInfo: settings.hidePersonalInfo,
+            hiddenMetricLabels: settings.hiddenMetricLabels,
             now: currentNow
         )
         lastFingerprint = fingerprint

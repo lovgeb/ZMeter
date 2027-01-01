@@ -1038,6 +1038,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         usageHeaderLines: [String]? = nil,
         allQuotas: [ProviderQuota] = [],
         hidePersonalInfo: Bool = false,
+        hiddenMetricLabels: [String: [String]] = [:],
         chinese: Bool = prefersChinese,
         calendar: Calendar = .current,
         now: Date = Date()
@@ -1086,6 +1087,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
             paceSchedule: paceSchedule,
             allQuotas: resolvedAllQuotas,
             hidePersonalInfo: hidePersonalInfo,
+            hiddenMetricLabels: hiddenMetricLabels,
             chinese: chinese,
             calendar: calendar,
             now: now
@@ -1127,6 +1129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         let paceSchedule: QuotaPaceSchedule
         let allQuotas: [ProviderQuota]
         let hidePersonalInfo: Bool
+        let hiddenMetricLabels: [String: [String]]
         let chinese: Bool
         let calendar: Calendar
         let now: Date
@@ -1199,15 +1202,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Mod
         context: TooltipSectionContext,
         to lines: inout [String]
     ) {
-        guard !quotas.isEmpty else { return }
+        let entries = quotas.compactMap { quota -> (ProviderQuota, [QuotaMetricItem])? in
+            let visible = QuotaDisplaySettings.visibleMetrics(
+                for: quota,
+                hiddenMetricLabels: context.hiddenMetricLabels
+            )
+            return visible.isEmpty ? nil : (quota, visible)
+        }
+        guard !entries.isEmpty else { return }
         lines.append("")
         lines.append(title)
-        for (index, quota) in quotas.enumerated() {
-            if index > 0 {
-                lines.append("")
-            }
+        for (index, entry) in entries.enumerated() {
+            let (quota, metrics) = entry
+            if index > 0 { lines.append("") }
             lines.append(quota.headerTitle(in: context.allQuotas, hidePersonalInfo: context.hidePersonalInfo))
-            for metric in quota.metrics {
+            for metric in metrics {
                 let value = context.quotaOrientation.displayedPercent(fromRemaining: metric.remainingPercent)
                     .flatMap(SafeNumerics.clampedRoundedPercent)
                     .map { pct in
