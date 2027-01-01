@@ -212,7 +212,7 @@ struct PaceScheduleSettingsSection: View {
             }
         }
         .pickerStyle(.menu)
-        .labelsHidden()
+        .accessibleLabeledControl(L("Start time"))
         .controlSize(.small)
         .fixedSize()
     }
@@ -243,7 +243,7 @@ struct PaceScheduleSettingsSection: View {
             }
         }
         .pickerStyle(.menu)
-        .labelsHidden()
+        .accessibleLabeledControl(L("End time"))
         .controlSize(.small)
         .fixedSize()
     }

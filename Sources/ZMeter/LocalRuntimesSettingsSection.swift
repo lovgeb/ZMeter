@@ -78,7 +78,7 @@ struct LocalRuntimesSettingsSection: View {
                         }
                     }
                 ))
-                .labelsHidden()
+                .accessibleLabeledControl(kind.displayName)
                 .toggleStyle(ZSwitchStyle())
                 .fixedSize()
             }
@@ -134,7 +134,8 @@ struct LocalRuntimesSettingsSection: View {
                             ?? String(store.quotaSettings.localRuntimeSettings.port(for: kind))
                     },
                     set: { portInputs[kind] = $0 }
-                )
+                ),
+                accessibilityLabel: AccessibilityDescriptors.portFieldLabel(for: kind.displayName)
             ) {
                 if isDirty {
                     applyPort(for: kind)

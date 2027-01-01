@@ -1,6 +1,27 @@
 import SwiftUI
 import ZMeterCore
 
+struct SessionExplorerInspectorPalette: Equatable {
+    let cacheSavingsAccent: Color
+    let cacheSavingsText: Color
+    let cacheSavingsFill: Color
+    let cacheSavingsBorder: Color
+    let tokenInput = ModelColor.input
+    let tokenOutput = ModelColor.output
+    let tokenCache = ModelColor.cacheRead
+    let tokenTrack: Color
+
+    init(colorScheme: ColorScheme) {
+        let isDark = colorScheme == .dark
+        let accent = ZColor.positive(for: colorScheme)
+        cacheSavingsAccent = accent
+        cacheSavingsText = isDark ? accent : .primary
+        cacheSavingsFill = accent.opacity(isDark ? 0.14 : 0.10)
+        cacheSavingsBorder = accent.opacity(isDark ? 0.32 : 0.24)
+        tokenTrack = Color.primary.opacity(isDark ? 0.10 : 0.08)
+    }
+}
+
 struct SessionTurnBreakdownPresentation: Equatable {
     let headerLabel: String
     let truncationNotice: String?
@@ -40,6 +61,17 @@ struct SessionTurnBreakdownPresentation: Equatable {
 }
 
 extension SessionExplorerInspectorView {
+    func legendDot(color: Color, label: String) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(label)
+                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+    }
+
     func turnTruncationNotice(_ message: String) -> some View {
         let accent = Color(red: 1.0, green: 0.624, blue: 0.039)
         return HStack(alignment: .top, spacing: 6) {

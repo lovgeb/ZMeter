@@ -112,5 +112,22 @@ let zhMapExtended: [String: String] = [
     "Not wired to runtime. Add an env var above to inject a Keychain key into tokscale.":
         "未接入运行时。在上方添加环境变量即可将钥匙串密钥注入 tokscale。",
     "Runtime env var set to %@.": "运行时环境变量已设为 %@。",
-    "Runtime env var cleared.": "已清除运行时环境变量。"
+    "Runtime env var cleared.": "已清除运行时环境变量。",
+    "Expanded": "已展开",
+    "Collapsed": "已收起",
+    "Sorted ascending": "升序排列",
+    "Sorted descending": "降序排列",
+    "Not sorted": "未排序",
+    "Select to sort ascending": "选择以按升序排列",
+    "Select to sort descending": "选择以按降序排列",
+    "Project share breakdown": "项目占比分布",
+    "No attributed projects": "暂无归属项目",
+    "Expand other projects": "展开其他项目",
+    "Collapse other projects": "收起其他项目",
+    "Dismiss %@": "关闭 %@",
+    "Clear %@": "清除 %@",
+    "%@ port": "%@ 端口",
+    "%@ monthly cap": "%@ 月上限",
+    "Select to inspect session": "选择以查看会话",
+    "Selected": "已选中"
 ]

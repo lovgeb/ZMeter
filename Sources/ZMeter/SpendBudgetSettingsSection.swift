@@ -131,7 +131,12 @@ private extension SpendBudgetSettingsSection {
             }
             Spacer(minLength: 6)
             HStack(spacing: 6) {
-                SettingsMonospacedTextField(placeholder: L("No limit"), text: text, onSubmit: onApply)
+                SettingsMonospacedTextField(
+                    placeholder: L("No limit"),
+                    text: text,
+                    accessibilityLabel: title,
+                    onSubmit: onApply
+                )
                 applyPillButton(action: onApply)
                 if hasValue {
                     Button(action: onClear) {
@@ -145,6 +150,7 @@ private extension SpendBudgetSettingsSection {
                         cornerRadius: 999,
                         baseOpacity: 0.06
                     ))
+                    .accessibilityLabel(AccessibilityDescriptors.clearCapLabel(for: title))
                 }
             }
         }
@@ -172,12 +178,19 @@ private extension SpendBudgetSettingsSection {
                     }
                 }
                 .pickerStyle(.menu)
-                .labelsHidden()
+                .accessibleLabeledControl(L("Agent"))
                 .controlSize(.small)
                 .frame(maxWidth: 130, alignment: .leading)
 
                 Spacer(minLength: 4)
-                SettingsMonospacedTextField(placeholder: "$50", text: $agentCapInput, onSubmit: applyAgentCap)
+                SettingsMonospacedTextField(
+                    placeholder: "$50",
+                    text: $agentCapInput,
+                    accessibilityLabel: AccessibilityDescriptors.agentCapFieldLabel(
+                        for: AgentStyle.displayName(for: selectedAgentKey)
+                    ),
+                    onSubmit: applyAgentCap
+                )
                 applyPillButton(action: applyAgentCap)
             }
 
@@ -235,7 +248,9 @@ private extension SpendBudgetSettingsSection {
                 cornerRadius: 999,
                 baseOpacity: 0.06
             ))
-            .accessibilityLabel(L("Clear"))
+            .accessibleIconButton(
+                AccessibilityDescriptors.clearCapLabel(for: AgentStyle.displayName(for: agentKey))
+            )
         }
         .hoverRowHighlight()
     }

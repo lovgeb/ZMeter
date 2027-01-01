@@ -5,12 +5,14 @@ struct SettingsMonospacedTextField: View {
     @Environment(\.colorScheme) private var colorScheme
     let placeholder: String
     @Binding var text: String
+    var accessibilityLabel: String?
     let onSubmit: () -> Void
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         TextField(placeholder, text: $text)
             .textFieldStyle(.plain)
+            .accessibilityLabel(accessibilityLabel ?? placeholder)
             .font(.system(size: 11.5, weight: .regular, design: .monospaced).monospacedDigit())
             .multilineTextAlignment(.trailing)
             .frame(width: 72)
@@ -115,7 +117,7 @@ struct KeepAwakePreventDisplaySleepRow: View {
                 .foregroundStyle(isDisabled ? .secondary : .primary)
             Spacer(minLength: 6)
             Toggle("", isOn: $isOn)
-                .labelsHidden()
+                .accessibleLabeledControl(L("Prevent display sleep"))
                 .toggleStyle(ZSwitchStyle())
                 .fixedSize()
                 .disabled(isDisabled)

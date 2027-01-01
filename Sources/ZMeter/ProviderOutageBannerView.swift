@@ -41,6 +41,7 @@ struct ProviderOutageBannerCard: View {
             title: bannerTitle,
             detail: status.summary,
             accentColor: accent,
+            dismissLabel: AccessibilityDescriptors.dismissBannerLabel(subject: status.providerName),
             onDismiss: onDismiss
         ) {
             HStack(spacing: 6) {
@@ -50,6 +51,7 @@ struct ProviderOutageBannerCard: View {
                             .font(ZType.microSemibold)
                         Image(systemName: "arrow.up.right")
                             .font(.system(size: 8.5, weight: .bold))
+                            .accessibilityHidden(true)
                     }
                     .foregroundStyle(accent)
                     .padding(.horizontal, 9)
