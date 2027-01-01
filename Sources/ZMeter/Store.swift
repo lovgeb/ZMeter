@@ -420,6 +420,16 @@ final class Store: ObservableObject {
         set { settingsStore.activeOAuthPort = newValue }
     }
 
+    var activeOAuthAuthorizeURL: URL? {
+        get { settingsStore.activeOAuthAuthorizeURL }
+        set { settingsStore.activeOAuthAuthorizeURL = newValue }
+    }
+
+    var activeOAuthBrowserLaunchFailed: Bool {
+        get { settingsStore.activeOAuthBrowserLaunchFailed }
+        set { settingsStore.activeOAuthBrowserLaunchFailed = newValue }
+    }
+
     var isExchangingOAuthToken: Bool {
         get { settingsStore.isExchangingOAuthToken }
         set { settingsStore.isExchangingOAuthToken = newValue }

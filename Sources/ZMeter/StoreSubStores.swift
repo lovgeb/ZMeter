@@ -179,6 +179,8 @@ final class SettingsStore: ObservableObject {
     @Published var oauthCallbackURLDrafts: [String: String] = [:]
     @Published var activeOAuthProviderKey: String?
     @Published var activeOAuthPort: Int?
+    @Published var activeOAuthAuthorizeURL: URL?
+    @Published var activeOAuthBrowserLaunchFailed = false
     @Published var isExchangingOAuthToken = false
     @Published var providerStatusNotices: [String: Store.QuotaStatusNotice] = [:]
     @Published var testingKeyTargetID: String?
