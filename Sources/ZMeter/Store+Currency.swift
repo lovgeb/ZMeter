@@ -13,12 +13,25 @@ extension Store {
         CurrencyDisplayContext(currency: activeDisplayCurrency, exchangeRates: exchangeRates)
     }
 
+    /// Last manual exchange-rate refresh failure, surfaced inline in Preferred Currency settings.
+    var exchangeRateRefreshError: ExchangeRateRefreshFailure? {
+        get { usageStore.exchangeRateRefreshError }
+        set { usageStore.exchangeRateRefreshError = newValue }
+    }
+
     func setPreferredCurrency(_ currency: PreferredCurrency) {
         var next = quotaSettings
         next.setPreferredCurrency(currency)
         applyQuotaSettings(next)
+        if exchangeRateRefreshError != nil {
+            exchangeRateRefreshError = nil
+        }
         periodSubscriptionSummaryCache.invalidate()
         onUpdate?()
+    }
+
+    func dismissExchangeRateRefreshError() {
+        exchangeRateRefreshError = nil
     }
 
     /// Refreshes daily USD-base FX rates off the main actor when stale or forced.
@@ -29,20 +42,37 @@ extension Store {
         if !force, !exchangeRates.isStale(now: currentNow) {
             return
         }
+        if force {
+            exchangeRateRefreshError = nil
+        }
         isRefreshingExchangeRates = true
-        let store = exchangeRateStore
+        let rateStore = exchangeRateStore
         exchangeRateTask?.cancel()
         exchangeRateTask = Task { [weak self] in
-            let updated = await store.refreshIfNeeded(force: force, now: currentNow)
+            let result = await rateStore.refreshIfNeeded(force: force, now: currentNow)
             guard !Task.isCancelled else { return }
-            self?.applyRefreshedExchangeRates(updated)
+            self?.applyRefreshedExchangeRates(result, surfaceFailure: force)
         }
     }
 
     func applyRefreshedExchangeRates(_ updated: ExchangeRateTable) {
+        applyRefreshedExchangeRates(ExchangeRateRefreshResult(table: updated), surfaceFailure: false)
+    }
+
+    func applyRefreshedExchangeRates(
+        _ result: ExchangeRateRefreshResult,
+        surfaceFailure: Bool = false
+    ) {
         isRefreshingExchangeRates = false
-        if updated != exchangeRates {
-            exchangeRates = updated
+        if let failure = result.failure {
+            if surfaceFailure {
+                exchangeRateRefreshError = failure
+            }
+        } else if exchangeRateRefreshError != nil {
+            exchangeRateRefreshError = nil
+        }
+        if result.table != exchangeRates {
+            exchangeRates = result.table
             periodSubscriptionSummaryCache.invalidate()
             _ = syncStatusBarState()
             syncWidgetSnapshot()
