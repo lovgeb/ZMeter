@@ -186,7 +186,8 @@ public extension TokscaleService {
 
 extension TokscaleService {
     func pollWebSessionQuotasAsync(
-        profiles: [AccountProfile]
+        profiles: [AccountProfile],
+        ignoreBackoff: Bool = false
     ) async -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
         let pausedProviders = Set(
             profiles
@@ -197,18 +198,22 @@ extension TokscaleService {
             keychain: keychain.nonInteractive,
             pausedProviderKeys: pausedProviders,
             runner: resolvedAsyncDirectAPIRunner,
-            cursorStateDBURL: cursorStateDBURL
+            cursorStateDBURL: cursorStateDBURL,
+            backoffStore: backoffStore,
+            ignoreBackoff: ignoreBackoff,
+            now: now()
         )
     }
 
     func pollWebSessionQuotas(
         profiles: [AccountProfile],
+        ignoreBackoff: Bool = false,
         queue: DispatchQueue
     ) -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
         let group = DispatchGroup()
         let lock = NSLock()
         var results: [(provider: String, result: Result<[ProviderQuota], Error>)] = []
-        enqueueWebSessionQuotas(profiles: profiles, into: group, on: queue) { snapshot in
+        enqueueWebSessionQuotas(profiles: profiles, ignoreBackoff: ignoreBackoff, into: group, on: queue) { snapshot in
             lock.lock()
             results = snapshot
             lock.unlock()
