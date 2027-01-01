@@ -7,8 +7,8 @@ struct DashboardView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var usageStore: UsageStore
     @ObservedObject var state: DashboardViewState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.colorScheme) var colorScheme
     @State private var scrollToAgentTrigger: Int = 0
     @State private var scrollToSubscriptionsTrigger: Int = 0
     @State private var highlightedSettingsAnchor: SettingsSectionAnchor?
@@ -618,6 +618,9 @@ struct DashboardView: View {
                 if store.quotaHealth.isDegraded, !store.quotaHealth.isDismissed {
                     quotaHealthBanner()
                 }
+            }
+            DualStoreObserverView<UsageStore, QuotaStore, _> {
+                spendBudgetBanner()
             }
             if let snapshot = usageStore.snapshot {
                 UsageFlowCardView(

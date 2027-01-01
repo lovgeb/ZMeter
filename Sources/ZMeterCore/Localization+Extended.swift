@@ -129,5 +129,12 @@ let zhMapExtended: [String: String] = [
     "%@ port": "%@ 端口",
     "%@ monthly cap": "%@ 月上限",
     "Select to inspect session": "选择以查看会话",
-    "Selected": "已选中"
+    "Selected": "已选中",
+    "Review caps": "查看预算上限",
+    "Budget notifications": "预算通知",
+    "Stored in USD": "以美元存储",
+    "Daily budget exceeded": "每日预算已超出",
+    "Daily budget near cap": "每日预算接近上限",
+    "Monthly budget exceeded": "本月预算已超出",
+    "Monthly budget near cap": "本月预算接近上限"
 ]

@@ -87,6 +87,8 @@ final class QuotaStore: ObservableObject {
 
     @Published var providerStatusFailureCounts: [String: Int] = [:]
     @Published var dismissedProviderIncidents: [String: DismissedProviderIncident]
+    @Published var dismissedSpendBudgetAlerts: Set<String>
+    @Published var spendBudgetNotificationsEnabled: Bool
     @Published var quotaHistory: QuotaHistorySnapshot {
         didSet { onQuotaHistoryDidSet?() }
     }
@@ -110,10 +112,14 @@ final class QuotaStore: ObservableObject {
     init(
         quotaSettings: QuotaDisplaySettings,
         dismissedProviderIncidents: [String: DismissedProviderIncident] = [:],
+        dismissedSpendBudgetAlerts: Set<String> = [],
+        spendBudgetNotificationsEnabled: Bool = true,
         quotaHistory: QuotaHistorySnapshot
     ) {
         self.quotaSettings = quotaSettings
         self.dismissedProviderIncidents = dismissedProviderIncidents
+        self.dismissedSpendBudgetAlerts = dismissedSpendBudgetAlerts
+        self.spendBudgetNotificationsEnabled = spendBudgetNotificationsEnabled
         self.quotaHistory = quotaHistory
     }
 }

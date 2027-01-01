@@ -220,6 +220,16 @@ final class Store: ObservableObject {
         set { quotaStore.dismissedProviderIncidents = newValue }
     }
 
+    var dismissedSpendBudgetAlerts: Set<String> {
+        get { quotaStore.dismissedSpendBudgetAlerts }
+        set { quotaStore.dismissedSpendBudgetAlerts = newValue }
+    }
+
+    var spendBudgetNotificationsEnabled: Bool {
+        get { quotaStore.spendBudgetNotificationsEnabled }
+        set { quotaStore.spendBudgetNotificationsEnabled = newValue }
+    }
+
     private(set) var quotaHistory: QuotaHistorySnapshot {
         get { quotaStore.quotaHistory }
         set { quotaStore.quotaHistory = newValue }
@@ -847,6 +857,7 @@ final class Store: ObservableObject {
     var pendingProviderStatusKeys: Set<String> = []
     var pendingProviderStatusForceAll = false
     let exchangeRateStore: ExchangeRateStore
+    let spendBudgetAlertCoordinator: SpendBudgetAlertCoordinator
     var exchangeRateTask: Task<Void, Never>?
     var localAPIServerStatusGeneration: UInt64 = 0
     private(set) var hourlyInflight = false
@@ -936,6 +947,7 @@ final class Store: ObservableObject {
         launchAtLoginManager: LaunchAtLoginManaging = SystemLaunchAtLoginManager(),
         powerAssertionManager: PowerAssertionManaging? = nil,
         exchangeRateStore: ExchangeRateStore? = nil,
+        spendBudgetAlertCoordinator: SpendBudgetAlertCoordinator? = nil,
         customPricingFileURL: URL? = nil,
         customPricingDirectoryURL: URL? = nil,
         customPricingLoader: (@Sendable (URL, URL, Bool) -> LocalPricingResolver)? = nil,
@@ -957,6 +969,8 @@ final class Store: ObservableObject {
         self.customPricingFileURL = resolvedPricingFile
         self.customPricingLoader = customPricingLoader ?? Store.defaultLoadCustomPricing
         self.exchangeRateStore = exchangeRateStore ?? ExchangeRateStore(defaults: defaults)
+        self.spendBudgetAlertCoordinator = spendBudgetAlertCoordinator
+            ?? SpendBudgetAlertCoordinator(defaults: defaults)
         let loadedSettings = QuotaDisplayPersistence.load(from: defaults)
         Self.applyInitialGlobalPreferences(loadedSettings)
         self.installedAgentDetector = installedAgentDetector
@@ -991,6 +1005,8 @@ final class Store: ObservableObject {
         QuotaStore(
             quotaSettings: settings,
             dismissedProviderIncidents: DismissedProviderIncidentPersistence.load(from: defaults),
+            dismissedSpendBudgetAlerts: SpendBudgetAlertCoordinator.loadDismissedBannerKeys(from: defaults),
+            spendBudgetNotificationsEnabled: SpendBudgetAlertCoordinator.loadNotificationsEnabled(from: defaults),
             quotaHistory: QuotaHistorySnapshot()
         )
     }
@@ -1034,6 +1050,7 @@ final class Store: ObservableObject {
         usageStore.onSnapshotDidSet = { [weak self] in
             self?.scopedQuotaDefaultContext = nil
             _ = self?.syncStatusBarState()
+            self?.evaluateSpendBudgetAlerts()
         }
         quotaStore.onQuotasDidSet = { [weak self] in
             self?.handleQuotasDidSet()
@@ -1104,6 +1121,12 @@ final class Store: ObservableObject {
         }
         _ = syncStatusBarState()
         scheduleReadoutCountdownTimer(at: _statusBarNow)
+        let capsChanged = oldValue.dailySpendCapUSD != quotaSettings.dailySpendCapUSD
+            || oldValue.monthlySpendCapUSD != quotaSettings.monthlySpendCapUSD
+            || oldValue.agentMonthlySpendCapsUSD != quotaSettings.agentMonthlySpendCapsUSD
+        if capsChanged {
+            evaluateSpendBudgetAlerts()
+        }
     }
 
     private func handleSubscriptionsDidSet() {
