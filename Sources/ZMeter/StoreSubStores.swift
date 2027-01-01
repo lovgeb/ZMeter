@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 import ZMeterCore
@@ -43,11 +44,13 @@ final class UsageStore: ObservableObject {
     }
 
     @Published var localPricingResolver: LocalPricingResolver
+    @Published var customPricingFileNotice: Store.CustomPricingFileNotice?
     @Published var exchangeRates: ExchangeRateTable
     @Published var isRefreshingExchangeRates = false
     @Published var exportNotice: Store.ExportNotice?
     @Published var isExporting = false
 
+    var customPricingFileRevealer: ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }
     var onSnapshotDidSet: (() -> Void)?
     private var isSyncingError = false
 
@@ -161,6 +164,7 @@ final class SettingsStore: ObservableObject {
     @Published var prerequisites: PrerequisiteStatus?
     @Published var isCheckingPrerequisites = false
     @Published var setupNotice: String?
+    @Published var terminalLaunchNotice: Store.TerminalLaunchNotice?
     @Published var isOnboardingDismissed: Bool
     @Published var apiKeySource: APIKeySource = .none
     @Published var hasKeychainAPIKey = false
@@ -225,6 +229,13 @@ final class SettingsStore: ObservableObject {
     @Published var settingsCustomEndpointDrafts: [String: CustomProviderEndpointDraft] = [:]
     @Published var settingsExpandedProviderKey: String?
     @Published var localAPIServerStatus: LocalAPIServerStatus = .stopped
+
+    var terminalScriptRunner: @Sendable (String) -> Store.TerminalCommandOutput = { script in
+        Store.defaultRunAppleScript(script)
+    }
+
+    var automationSettingsOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    var pasteboardCopier: ((String) -> Void)?
 
     private var isSyncingSettingsAPIKeyDraft = false
 

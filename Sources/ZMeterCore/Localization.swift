@@ -44,7 +44,7 @@ public var prefersChinese: Bool {
 /// Exposes localization maps for verification and glossary consistency checks.
 public enum LocalizationCatalog {
     public static var chineseTranslations: [String: String] {
-        zhMap
+        zhMap.merging(diagnosticsZhMap) { _, new in new }
     }
 }
 
@@ -54,7 +54,7 @@ public func L(_ en: String) -> String {
 
 public func L(_ en: String, chinese: Bool) -> String {
     if chinese {
-        return zhMap[en] ?? enMap[en] ?? en
+        return zhMap[en] ?? diagnosticsZhMap[en] ?? enMap[en] ?? en
     }
     return enMap[en] ?? en
 }

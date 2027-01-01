@@ -1169,6 +1169,7 @@ struct DashboardView: View {
                             authExpiredCommandChip(command: command)
                         }
                     }
+                    TerminalRecoveryNoticeSlot(commands: commands)
                 }
 
                 if !providerRecoveries.isEmpty {
@@ -1418,6 +1419,7 @@ struct DashboardView: View {
                         style: .card,
                         onRunInTerminal: onRunInTerminal
                     )
+                    TerminalRecoveryNoticeSlot(commands: [command])
                 }
 
                 if let details = error.technicalDetails, !details.isEmpty {
@@ -1571,6 +1573,7 @@ struct DashboardView: View {
                             style: .compact,
                             onRunInTerminal: onRunInTerminal
                         )
+                        TerminalRecoveryNoticeSlot(commands: [command])
                     }
 
                     if let details = error.technicalDetails, !details.isEmpty {
@@ -1714,7 +1717,7 @@ struct DashboardView: View {
         } ?? false
         if window == nil, let label = metric.remainingLabel, !label.isEmpty {
             return QuotaRowMetricItem(
-                label: metric.label,
+                label: DirectAPIMetricLabel.localizedLabel(for: metric.label),
                 value: label,
                 percent: clampedPercent,
                 resetsAt: metric.resetsAt,
@@ -1731,7 +1734,7 @@ struct DashboardView: View {
            )
         {
             return QuotaRowMetricItem(
-                label: metric.label,
+                label: DirectAPIMetricLabel.localizedLabel(for: metric.label),
                 value: displayedText,
                 percent: pct,
                 resetsAt: metric.resetsAt,
@@ -1743,7 +1746,7 @@ struct DashboardView: View {
         }
         if let label = metric.remainingLabel, !label.isEmpty {
             return QuotaRowMetricItem(
-                label: metric.label,
+                label: DirectAPIMetricLabel.localizedLabel(for: metric.label),
                 value: label,
                 percent: nil,
                 resetsAt: metric.resetsAt,
@@ -2166,7 +2169,7 @@ struct DashboardView: View {
         var lines = [quota.headerTitle(in: resolvedAllQuotas, hidePersonalInfo: hidePersonalInfo)]
         var usedSchedule = false
         for metric in quota.metrics {
-            var pieces: [String] = [metric.label]
+            var pieces: [String] = [DirectAPIMetricLabel.localizedLabel(for: metric.label, chinese: chinese)]
             if let pctText = QuotaOrientationFormatter.labeledPercent(
                 fromRemaining: metric.remainingPercent,
                 orientation: orientation,

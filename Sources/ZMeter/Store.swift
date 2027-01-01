@@ -439,8 +439,8 @@ final class Store: ObservableObject {
     var oauthLoopbackListener: OAuthLoopbackListener?
     var browserURLOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     var customPricingFileOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
-    var customPricingFilePreparer: @Sendable (URL, URL) -> Bool = { fileURL, directoryURL in
-        Store.defaultPrepareCustomPricingFile(fileURL: fileURL, directoryURL: directoryURL)
+    var customPricingFilePreparer: @Sendable (URL, URL) throws -> Bool = { fileURL, directoryURL in
+        try Store.prepareCustomPricingFileThrowing(fileURL: fileURL, directoryURL: directoryURL)
     }
 
     let customPricingLoader: @Sendable (URL, URL, Bool) -> LocalPricingResolver
@@ -2313,7 +2313,7 @@ final class Store: ObservableObject {
                 )
             }
         }
-        return L("Quota check failed", chinese: chinese)
+        return Self.fallbackQuotaErrorMessage(from: error, chinese: chinese)
     }
 
     func dismissQuotaWarning() {
@@ -3982,18 +3982,6 @@ final class Store: ObservableObject {
     }
 
     private func runInTerminal(_ command: String) {
-        let escaped = command
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        let script = """
-        tell application "Terminal"
-            do script "\(escaped)"
-            activate
-        end tell
-        """
-        let process = Process()
-        process.executableURL = URL(filePath: "/usr/bin/osascript")
-        process.arguments = ["-e", script]
-        try? process.run()
+        executeRunInTerminal(command)
     }
 }
