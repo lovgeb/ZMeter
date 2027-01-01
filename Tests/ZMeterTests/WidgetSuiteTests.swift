@@ -258,26 +258,40 @@ final class WidgetSwitcherAndFingerprintTests: XCTestCase {
         let dir = try makeTempDir()
         let fileURL = dir.appending(component: "widget-switcher-state.json", directoryHint: .notDirectory)
         let store = WidgetProviderSwitcherStore(fileURL: fileURL)
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let snapshot = WidgetSnapshot.placeholder(now: now)
 
-        XCTAssertEqual(store.loadSelectedIndex(), 0)
+        let initial = try XCTUnwrap(store.resolveSelection(from: snapshot))
+        XCTAssertEqual(initial.index, 0)
+        XCTAssertEqual(initial.total, 4)
 
-        XCTAssertEqual(store.step(delta: 1, providerCount: 4), 1)
-        XCTAssertEqual(store.loadSelectedIndex(), 1)
+        let steppedForward = try XCTUnwrap(store.step(delta: 1, snapshot: snapshot, now: now))
+        XCTAssertEqual(steppedForward.index, 1)
+        XCTAssertEqual(store.resolveSelection(from: snapshot)?.index, 1)
 
-        XCTAssertEqual(store.step(delta: 3, providerCount: 4), 0)
-        XCTAssertEqual(store.step(delta: -1, providerCount: 4), 3)
-        XCTAssertEqual(store.loadSelectedIndex(), 3)
+        let wrappedForward = try XCTUnwrap(store.step(delta: 3, snapshot: snapshot, now: now))
+        XCTAssertEqual(wrappedForward.index, 0)
 
-        let snapshot = WidgetSnapshot.placeholder(now: Date(timeIntervalSince1970: 1_760_000_000))
+        let wrappedBackward = try XCTUnwrap(store.step(delta: -1, snapshot: snapshot, now: now))
+        XCTAssertEqual(wrappedBackward.index, 3)
+
         let selection = try XCTUnwrap(store.resolveSelection(from: snapshot))
         XCTAssertEqual(selection.index, 3)
         XCTAssertEqual(selection.total, 4)
         XCTAssertEqual(selection.item.quota.canonicalKey, "codex")
 
         try Data("{corrupt".utf8).write(to: fileURL)
-        XCTAssertEqual(store.loadSelectedIndex(), 0)
+        XCTAssertEqual(store.resolveSelection(from: snapshot)?.index, 0)
 
-        XCTAssertEqual(store.step(delta: 1, providerCount: 0), 0)
+        let emptySnapshot = WidgetSnapshot(
+            generatedAt: now,
+            tokenTotals: nil,
+            quotas: [],
+            displaySettings: .default
+        )
+        XCTAssertNil(store.resolveSelection(from: emptySnapshot))
+        XCTAssertNil(store.step(delta: 1, snapshot: emptySnapshot, now: now))
+        XCTAssertNil(store.step(delta: 1, snapshot: nil, now: now))
 
         let entries = try FileManager.default.contentsOfDirectory(atPath: dir.path(percentEncoded: false))
         XCTAssertEqual(entries, ["widget-switcher-state.json"])
