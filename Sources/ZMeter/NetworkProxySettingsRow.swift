@@ -48,7 +48,7 @@ struct NetworkProxySettingsRow: View {
 
             HStack(alignment: .center, spacing: 6) {
                 proxyTextField()
-                applyButton()
+                SettingsApplyButton(isDirty: hasPendingChanges, action: applyProxyInput)
                 clearButton()
             }
 
@@ -113,26 +113,6 @@ struct NetworkProxySettingsRow: View {
                 applyProxyInput()
             }
             .accessibilityLabel(L("Network proxy"))
-    }
-
-    private func applyButton() -> some View {
-        let isDirty = hasPendingChanges
-        let fill: Color = isDirty
-            ? Color.accentColor
-            : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06)
-        return Button {
-            applyProxyInput()
-        } label: {
-            Text(L("Apply"))
-                .font(ZType.microSemibold)
-                .foregroundStyle(isDirty ? Color.white : Color.secondary)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(fill, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(!isDirty)
-        .opacity(isDirty ? 1.0 : 0.6)
     }
 
     private func clearButton() -> some View {
