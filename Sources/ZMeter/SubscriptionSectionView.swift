@@ -1455,7 +1455,7 @@ struct SubscriptionEntryComposerView: View {
                         displayedComponents: .date
                     )
                     .datePickerStyle(.graphical)
-                    .labelsHidden()
+                    .accessibleLabeledControl(L("Date"))
                     .padding(.top, 2)
                 }
 

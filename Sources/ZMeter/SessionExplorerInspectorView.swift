@@ -1,27 +1,6 @@
 import SwiftUI
 import ZMeterCore
 
-struct SessionExplorerInspectorPalette: Equatable {
-    let cacheSavingsAccent: Color
-    let cacheSavingsText: Color
-    let cacheSavingsFill: Color
-    let cacheSavingsBorder: Color
-    let tokenInput = ModelColor.input
-    let tokenOutput = ModelColor.output
-    let tokenCache = ModelColor.cacheRead
-    let tokenTrack: Color
-
-    init(colorScheme: ColorScheme) {
-        let isDark = colorScheme == .dark
-        let accent = ZColor.positive(for: colorScheme)
-        cacheSavingsAccent = accent
-        cacheSavingsText = isDark ? accent : .primary
-        cacheSavingsFill = accent.opacity(isDark ? 0.14 : 0.10)
-        cacheSavingsBorder = accent.opacity(isDark ? 0.32 : 0.24)
-        tokenTrack = Color.primary.opacity(isDark ? 0.10 : 0.08)
-    }
-}
-
 /// Persistent right-hand Session Inspector pane displaying primary cost/token metrics,
 /// cache savings strip, Input/Output/Cache distribution bar, model switches, and
 /// scrollable per-turn cost breakdown.
@@ -170,6 +149,8 @@ struct SessionExplorerInspectorView: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(paneBorder, lineWidth: 0.6)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityDescriptor(AccessibilityDescriptors.inspectorMetricCard(title: title, value: value))
     }
 
     private func cacheSavingsStrip(_ session: IndexedSession, cacheShare: Double) -> some View {
@@ -179,15 +160,21 @@ struct SessionExplorerInspectorView: View {
             currency: currencyContext.currency,
             exchangeRates: currencyContext.exchangeRates
         )
-        let text = if session.estimatedCacheSavingsUSD > 0.005 {
+        let hasSavings = session.estimatedCacheSavingsUSD > 0.005
+        let text = if hasSavings {
             "\(pct)% \(L("cached")) · \(L("saved")) \(savedAmount)"
         } else {
             "\(pct)% \(L("cached"))"
         }
+        let descriptor = AccessibilityDescriptors.cacheSavingsStrip(
+            cachePercent: pct,
+            savedAmount: hasSavings ? savedAmount : nil
+        )
         return HStack(spacing: 6) {
             Image(systemName: "bolt.fill")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(palette.cacheSavingsAccent)
+                .accessibilityHidden(true)
             Text(text)
                 .font(.system(size: 12, weight: .medium).monospacedDigit())
                 .foregroundStyle(palette.cacheSavingsText)
@@ -202,6 +189,8 @@ struct SessionExplorerInspectorView: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(palette.cacheSavingsBorder, lineWidth: 0.6)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityDescriptor(descriptor)
     }
 
     private func tokenDistributionSection(_ session: IndexedSession) -> some View {
@@ -212,6 +201,16 @@ struct SessionExplorerInspectorView: View {
         let inputRatio = Double(inputCount) / Double(total)
         let outputRatio = Double(outputCount) / Double(total)
         let cacheRatio = Double(cacheCount) / Double(total)
+        let inputPct = Int((inputRatio * 100).rounded())
+        let outputPct = Int((outputRatio * 100).rounded())
+        let cachePct = Int((cacheRatio * 100).rounded())
+        let totalText = Fmt.tokens(session.totalTokens)
+        let descriptor = AccessibilityDescriptors.tokenDistribution(
+            totalTokensText: totalText,
+            inputPercent: inputPct,
+            outputPercent: outputPct,
+            cachePercent: cachePct
+        )
 
         return VStack(alignment: .leading, spacing: 5) {
             HStack {
@@ -220,7 +219,7 @@ struct SessionExplorerInspectorView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Text("\(Fmt.tokens(session.totalTokens)) \(L("total"))")
+                Text("\(totalText) \(L("total"))")
                     .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -235,26 +234,18 @@ struct SessionExplorerInspectorView: View {
             .frame(height: 7)
             .background(palette.tokenTrack, in: Capsule())
             .clipShape(Capsule())
+            .accessibilityHidden(true)
 
             HStack {
-                legendDot(color: palette.tokenInput, label: "\(L("Input")) \(Int((inputRatio * 100).rounded()))%")
+                legendDot(color: palette.tokenInput, label: "\(L("Input")) \(inputPct)%")
                 Spacer(minLength: 4)
-                legendDot(color: palette.tokenOutput, label: "\(L("Output")) \(Int((outputRatio * 100).rounded()))%")
+                legendDot(color: palette.tokenOutput, label: "\(L("Output")) \(outputPct)%")
                 Spacer(minLength: 4)
-                legendDot(color: palette.tokenCache, label: "\(L("Cache")) \(Int((cacheRatio * 100).rounded()))%")
+                legendDot(color: palette.tokenCache, label: "\(L("Cache")) \(cachePct)%")
             }
         }
-    }
-
-    private func legendDot(color: Color, label: String) -> some View {
-        HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(label)
-                .font(.system(size: 10, weight: .medium).monospacedDigit())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityDescriptor(descriptor)
     }
 
     private func modelSwitchesSection(_ session: IndexedSession) -> some View {

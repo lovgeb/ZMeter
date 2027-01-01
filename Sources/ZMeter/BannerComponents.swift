@@ -4,6 +4,7 @@ import ZMeterCore
 
 /// Shared icon-only dismiss button used across dashboard and ledger banners.
 struct BannerDismissButton: View {
+    var label: String = L("Dismiss")
     let action: () -> Void
 
     var body: some View {
@@ -14,7 +15,7 @@ struct BannerDismissButton: View {
                 .frame(width: 18, height: 18)
         }
         .buttonStyle(HoverPillButtonStyle(horizontalPadding: 0, verticalPadding: 0, cornerRadius: 4, baseOpacity: 0))
-        .accessibleIconButton(L("Dismiss"))
+        .accessibleIconButton(label)
     }
 }
 
@@ -25,6 +26,7 @@ struct PopoverAlertBannerCard<Content: View>: View {
     let title: String
     let detail: String
     let accentColor: Color
+    var dismissLabel: String?
     let onDismiss: () -> Void
     @ViewBuilder let content: () -> Content
 
@@ -37,6 +39,7 @@ struct PopoverAlertBannerCard<Content: View>: View {
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(accentColor)
                     .padding(.top, 1)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(ZType.captionSemibold.monospacedDigit())
@@ -50,7 +53,7 @@ struct PopoverAlertBannerCard<Content: View>: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
-                BannerDismissButton(action: onDismiss)
+                BannerDismissButton(label: dismissLabel ?? L("Dismiss"), action: onDismiss)
             }
 
             VStack(alignment: .leading, spacing: 7) {

@@ -1874,7 +1874,7 @@ struct DashboardView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(isExpanded ? L("Hide burndown chart") : L("Show burndown chart"))
+            .accessibleQuotaHeader(provider: provider, isExpanded: isExpanded)
         } else {
             Text(provider)
                 .font(ZType.rowTitleBold)

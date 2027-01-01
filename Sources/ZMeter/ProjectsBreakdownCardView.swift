@@ -139,7 +139,7 @@ struct ProjectsBreakdownCardView: View {
         VStack(alignment: .leading, spacing: 9) {
             headerRow(attributedCount: model.attributedCount)
             if model.attributedCount > 0 {
-                shareBar(segments: model.segments)
+                shareBar(model: model)
             }
             projectRows(model: model)
         }
@@ -183,9 +183,27 @@ private extension ProjectsBreakdownCardView {
         }
     }
 
-    private func shareBar(segments: [ProjectCardDisplayModel.Segment]) -> some View {
-        GeometryReader { proxy in
-            let visible = segments.filter { $0.share > 0 }
+    private func shareBar(model: ProjectCardDisplayModel) -> some View {
+        let primarySummaries = model.primaryProjects.enumerated().map { index, project in
+            (
+                name: PersonalInfoRedaction.projectDisplayTitle(
+                    for: project,
+                    position: index + 1,
+                    hidePersonalInfo: hidePersonalInfo,
+                    chinese: chinese
+                ),
+                share: project.share
+            )
+        }
+        let descriptor = AccessibilityDescriptors.projectShareBar(
+            attributedCount: model.attributedCount,
+            primaryProjects: primarySummaries,
+            otherShare: model.otherSummary?.share,
+            unattributedShare: model.unattributed?.share,
+            chinese: chinese
+        )
+        return GeometryReader { proxy in
+            let visible = model.segments.filter { $0.share > 0 }
             let spacing: CGFloat = 1.5
             let totalSpacing = CGFloat(max(0, visible.count - 1)) * spacing
             let availableWidth = max(0, proxy.size.width - totalSpacing)
@@ -207,6 +225,8 @@ private extension ProjectsBreakdownCardView {
         .background {
             Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06))
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityDescriptor(descriptor)
     }
 
     private func projectRows(model: ProjectCardDisplayModel) -> some View {
@@ -231,18 +251,15 @@ private extension ProjectsBreakdownCardView {
         }
     }
 
-    private struct RowPresentation {
-        let title: String
-        let dotColor: Color
-        let metrics: String
-        let isMuted: Bool
-        let isExpandable: Bool
-        let isExpanded: Bool
-        let tooltip: String?
-    }
-
     @ViewBuilder
     private func otherRow(summary: ProjectPeriodUsage, overflow: [ProjectPeriodUsage]) -> some View {
+        let metrics = metricsText(for: summary)
+        let descriptor = AccessibilityDescriptors.otherProjectsRow(
+            count: overflow.count,
+            metrics: metrics,
+            isExpanded: isOtherExpanded,
+            chinese: chinese
+        )
         Button {
             withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
                 isOtherExpanded.toggle()
@@ -255,7 +272,7 @@ private extension ProjectsBreakdownCardView {
                 RowPresentation(
                     title: label,
                     dotColor: mutedDotColor,
-                    metrics: metricsText(for: summary),
+                    metrics: metrics,
                     isMuted: true,
                     isExpandable: true,
                     isExpanded: isOtherExpanded,
@@ -264,6 +281,8 @@ private extension ProjectsBreakdownCardView {
             )
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibleDisclosureButton(descriptor: descriptor)
 
         if isOtherExpanded {
             VStack(alignment: .leading, spacing: 3) {
@@ -293,6 +312,13 @@ private extension ProjectsBreakdownCardView {
         let tooltip = project.isUnattributed
             ? L("Usage from agents that do not write local project directory logs.", chinese: chinese)
             : "\(title) · \(metrics)"
+        let descriptor = AccessibilityDescriptors.projectRow(
+            title: title,
+            metrics: metrics,
+            isExpandable: isExpandable,
+            isExpanded: isExpanded,
+            chinese: chinese
+        )
         let presentation = RowPresentation(
             title: title,
             dotColor: dotColor,
@@ -314,51 +340,19 @@ private extension ProjectsBreakdownCardView {
                 }
                 .buttonStyle(.plain)
                 .help(tooltip)
+                .accessibilityElement(children: .ignore)
+                .accessibleDisclosureButton(descriptor: descriptor)
             } else {
                 rowContent(presentation)
                     .help(tooltip)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityDescriptor(descriptor)
             }
 
             if isExpanded, isExpandable {
                 breakdownPanel(for: project, displayTitle: title)
             }
         }
-    }
-
-    private func rowContent(_ presentation: RowPresentation) -> some View {
-        let split = ProjectCardDisplayModel.splitDisambiguator(from: presentation.title)
-        return HStack(alignment: .center, spacing: 7) {
-            Circle()
-                .fill(presentation.dotColor)
-                .frame(width: 7, height: 7)
-            HStack(spacing: 0) {
-                Text(split.base)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if let suffix = split.suffix {
-                    Text(suffix)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-            }
-            .font(presentation.isExpanded ? ZType.rowTitleBold : ZType.rowTitle)
-            .foregroundStyle(presentation.isMuted ? .secondary : .primary)
-            if presentation.isExpandable {
-                Image(systemName: presentation.isExpanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            Spacer(minLength: 6)
-            Text(presentation.metrics)
-                .font(ZType.captionMedium.monospacedDigit())
-                .foregroundStyle(presentation.isMuted ? .tertiary : .secondary)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-        }
-        .padding(.vertical, 3)
-        .padding(.horizontal, 4)
-        .contentShape(Rectangle())
-        .hoverRowHighlight()
     }
 
     private func toggleProject(_ id: String) {

@@ -112,6 +112,7 @@ struct SessionExplorerTableView: View {
     ) -> some View {
         let isActive = state.sortField == field
         let suffix = isActive ? (state.sortAscending ? " ↑" : " ↓") : ""
+        let direction = AccessibilitySortDirection(isActive: isActive, ascending: state.sortAscending)
         return Button {
             state.toggleSort(field)
         } label: {
@@ -124,10 +125,30 @@ struct SessionExplorerTableView: View {
                 .frame(maxWidth: width == nil ? .infinity : nil, alignment: alignment)
         }
         .buttonStyle(.plain)
+        .accessibleSortableHeader(title, direction: direction)
     }
 
     private func sessionRow(session: IndexedSession, isSelected: Bool) -> some View {
         let selectionFill = rowSelectionFill(isSelected: isSelected)
+        let costText = Fmt.currency(
+            session.estimatedCostUSD,
+            currency: currencyContext.currency,
+            exchangeRates: currencyContext.exchangeRates
+        )
+        let cachePct = session.cacheShare.map { Int(($0 * 100).rounded()) }
+        let cacheText = cachePct.map { "\($0)%" } ?? "—"
+        let descriptor = AccessibilityDescriptors.sessionRow(
+            AccessibilityDescriptors.SessionRowInput(
+                timeText: formattedStartTime(session),
+                agentName: session.agentDisplayName,
+                modelName: showsModelColumn ? session.primaryModel : nil,
+                tokensText: Fmt.tokens(session.totalTokens),
+                cacheText: cacheText,
+                turnCount: session.turnCount,
+                costText: costText,
+                isSelected: isSelected
+            )
+        )
         return Button {
             state.selectedSessionID = session.id
         } label: {
@@ -143,6 +164,10 @@ struct SessionExplorerTableView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityDescriptor(descriptor)
+        .accessibilityAddTraits(.isButton)
+        .accessibleSelectablePill(isSelected: isSelected)
     }
 
     private func sessionRowColumns(session: IndexedSession, isSelected: Bool) -> some View {

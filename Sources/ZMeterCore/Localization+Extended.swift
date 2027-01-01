@@ -53,5 +53,22 @@ let zhMapExtended: [String: String] = [
     "Visible rows for %@": "%@ 的可见配额行",
     "Restore defaults": "恢复默认",
     "All rows hidden": "所有配额行已隐藏",
-    "Drag to reorder": "拖动以调整顺序"
+    "Drag to reorder": "拖动以调整顺序",
+    "Expanded": "已展开",
+    "Collapsed": "已收起",
+    "Sorted ascending": "升序排列",
+    "Sorted descending": "降序排列",
+    "Not sorted": "未排序",
+    "Select to sort ascending": "选择以按升序排列",
+    "Select to sort descending": "选择以按降序排列",
+    "Project share breakdown": "项目占比分布",
+    "No attributed projects": "暂无归属项目",
+    "Expand other projects": "展开其他项目",
+    "Collapse other projects": "收起其他项目",
+    "Dismiss %@": "关闭 %@",
+    "Clear %@": "清除 %@",
+    "%@ port": "%@ 端口",
+    "%@ monthly cap": "%@ 月上限",
+    "Select to inspect session": "选择以查看会话",
+    "Selected": "已选中"
 ]

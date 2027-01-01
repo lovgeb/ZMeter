@@ -26,7 +26,7 @@ struct LocalExtensionsSectionView: View {
                         baseOpacity: 0.07
                     )
                 )
-                .help(L("Reload local extensions"))
+                .accessibleIconButton(L("Reload local extensions"))
 
                 Button {
                     store.openExtensionsFolder()
@@ -117,7 +117,7 @@ struct LocalExtensionsSectionView: View {
                 get: { ext.isEnabled },
                 set: { store.setExtensionEnabled($0, extensionID: ext.id) }
             ))
-            .labelsHidden()
+            .accessibleLabeledControl(ext.displayName)
             .toggleStyle(ZSwitchStyle())
             .disabled(!ext.isValid)
             .fixedSize()

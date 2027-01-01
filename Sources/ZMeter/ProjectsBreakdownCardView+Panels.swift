@@ -27,6 +27,16 @@ extension ProjectCardDisplayModel {
 }
 
 extension ProjectsBreakdownCardView {
+    struct RowPresentation {
+        let title: String
+        let dotColor: Color
+        let metrics: String
+        let isMuted: Bool
+        let isExpandable: Bool
+        let isExpanded: Bool
+        let tooltip: String?
+    }
+
     func breakdownPanel(for project: ProjectPeriodUsage, displayTitle: String? = nil) -> some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         let hasBranches = !project.isUnattributed && !project.branchBreakdown.isEmpty
@@ -124,6 +134,45 @@ extension ProjectsBreakdownCardView {
                 )
         }
         .buttonStyle(.plain)
+        .accessibleSelectablePill(isSelected: isSelected)
+    }
+
+    func rowContent(_ presentation: RowPresentation) -> some View {
+        let split = ProjectCardDisplayModel.splitDisambiguator(from: presentation.title)
+        return HStack(alignment: .center, spacing: 7) {
+            Circle()
+                .fill(presentation.dotColor)
+                .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
+            HStack(spacing: 0) {
+                Text(split.base)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if let suffix = split.suffix {
+                    Text(suffix)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+            .font(presentation.isExpanded ? ZType.rowTitleBold : ZType.rowTitle)
+            .foregroundStyle(presentation.isMuted ? .secondary : .primary)
+            if presentation.isExpandable {
+                Image(systemName: presentation.isExpanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            Spacer(minLength: 6)
+            Text(presentation.metrics)
+                .font(ZType.captionMedium.monospacedDigit())
+                .foregroundStyle(presentation.isMuted ? .tertiary : .secondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .padding(.vertical, 3)
+        .padding(.horizontal, 4)
+        .contentShape(Rectangle())
+        .hoverRowHighlight()
     }
 
     private func agentModelBreakdownRows(items: [ProjectAgentModelUsage]) -> some View {

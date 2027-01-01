@@ -49,7 +49,7 @@ struct CustomProviderEndpointEditorView: View {
                     Text(preset.displayTitle()).tag(preset)
                 }
             }
-            .labelsHidden()
+            .accessibleLabeledControl(L("Preset"))
             .pickerStyle(.menu)
             .controlSize(.small)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -80,7 +80,7 @@ struct CustomProviderEndpointEditorView: View {
                         Text(option.displayTitle()).tag(option)
                     }
                 }
-                .labelsHidden()
+                .accessibleLabeledControl(L("Auth Header"))
                 .pickerStyle(.menu)
                 .controlSize(.small)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -99,7 +99,7 @@ struct CustomProviderEndpointEditorView: View {
                         Text(option.displayTitle()).tag(option)
                     }
                 }
-                .labelsHidden()
+                .accessibleLabeledControl(L("Currency"))
                 .pickerStyle(.menu)
                 .controlSize(.small)
                 .frame(maxWidth: .infinity, alignment: .leading)
