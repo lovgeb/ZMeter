@@ -1,57 +1,82 @@
 import SwiftUI
 import ZMeterCore
 
-/// Discovered local extensions list and Keychain-backed secret editor for Settings.
+/// Discovered local extensions list and Keychain-backed secret editor for Settings (`Advanced` tab).
 struct LocalExtensionsSectionView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var settingsStore: SettingsStore
+    @EnvironmentObject var quotaStore: QuotaStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    var body: some View {
-        SettingsGroupCard(L("LOCAL EXTENSIONS")) {
-            HStack(spacing: 5) {
-                Button {
-                    store.reloadExtensions()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(
-                    HoverPillButtonStyle(
-                        horizontalPadding: 5,
-                        verticalPadding: 2.5,
-                        cornerRadius: 999,
-                        baseOpacity: 0.07
-                    )
-                )
-                .help(L("Reload local extensions"))
+    var isHighlighted: Bool = false
 
-                Button {
-                    store.openExtensionsFolder()
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "folder")
-                            .font(.system(size: 9.5, weight: .medium))
-                        Text(L("Extensions"))
-                            .font(ZType.microMedium)
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(.primary)
+    @State private var userExpandedOverride: Bool?
+
+    nonisolated static func collapsedSummaryTitle(count: Int, chinese: Bool = prefersChinese) -> String {
+        if chinese {
+            return "\(count) 个扩展"
+        }
+        return count == 1 ? "1 extension" : "\(count) extensions"
+    }
+
+    private var hasActiveError: Bool {
+        store.discoveredExtensions.contains { ext in
+            if ext.validationError != nil {
+                return true
+            }
+            if ext.isEnabled, store.extensionHealth(for: ext.id)?.status == .failed {
+                return true
+            }
+            if store.extensionStatusNotices[ext.id]?.kind == .error {
+                return true
+            }
+            return false
+        }
+    }
+
+    private var hasUnsavedDraft: Bool {
+        store.hasUnsavedExtensionSecretDrafts
+    }
+
+    private var defaultExpanded: Bool {
+        store.discoveredExtensions.contains(where: \.isEnabled)
+            || hasActiveError
+            || hasUnsavedDraft
+            || isHighlighted
+    }
+
+    private var isExpanded: Bool {
+        userExpandedOverride ?? defaultExpanded
+    }
+
+    private var shouldAutoExpand: Bool {
+        hasActiveError || hasUnsavedDraft || isHighlighted
+    }
+
+    var body: some View {
+        let expandedBinding = Binding<Bool>(
+            get: { isExpanded },
+            set: { userExpandedOverride = $0 }
+        )
+        SettingsGroupCard(
+            L("LOCAL EXTENSIONS"),
+            isHighlighted: isHighlighted,
+            isExpanded: expandedBinding
+        ) {
+            HStack(spacing: 5) {
+                if hasUnsavedDraft {
+                    unsavedDraftDot
                 }
-                .buttonStyle(
-                    HoverPillButtonStyle(
-                        horizontalPadding: 7,
-                        verticalPadding: 2.5,
-                        cornerRadius: 999,
-                        baseOpacity: 0.08
-                    )
-                )
-                .help(L("Open Extensions Folder"))
+                Text(Self.collapsedSummaryTitle(count: store.discoveredExtensions.count))
+                    .font(ZType.micro.monospacedDigit())
+                    .foregroundStyle(hasActiveError ? ZColor.warning(for: colorScheme) : .secondary)
+                    .lineLimit(1)
             }
         } content: {
+            extensionsActionRow
             if store.discoveredExtensions.isEmpty {
+                CardHairline()
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L("No local extensions found"))
                         .font(ZType.captionMedium)
@@ -63,6 +88,7 @@ struct LocalExtensionsSectionView: View {
                 }
                 .padding(.vertical, 2)
             } else {
+                CardHairline()
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(store.discoveredExtensions.enumerated()), id: \.element.id) { index, ext in
                         if index > 0 { CardHairline() }
@@ -70,6 +96,61 @@ struct LocalExtensionsSectionView: View {
                     }
                 }
             }
+        }
+        .onChange(of: shouldAutoExpand) { autoExpand in
+            if autoExpand {
+                userExpandedOverride = true
+            }
+        }
+    }
+}
+
+private extension LocalExtensionsSectionView {
+    var extensionsActionRow: some View {
+        HStack(alignment: .center, spacing: 6) {
+            Text(L("Manage local manifest plugins"))
+                .font(ZType.micro)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Button {
+                store.reloadExtensions()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(
+                HoverPillButtonStyle(
+                    horizontalPadding: 5,
+                    verticalPadding: 2.5,
+                    cornerRadius: 999,
+                    baseOpacity: 0.07
+                )
+            )
+            .help(L("Reload local extensions"))
+
+            Button {
+                store.openExtensionsFolder()
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 9.5, weight: .medium))
+                    Text(L("Extensions"))
+                        .font(ZType.microMedium)
+                        .lineLimit(1)
+                }
+                .foregroundStyle(.primary)
+            }
+            .buttonStyle(
+                HoverPillButtonStyle(
+                    horizontalPadding: 7,
+                    verticalPadding: 2.5,
+                    cornerRadius: 999,
+                    baseOpacity: 0.08
+                )
+            )
+            .help(L("Open Extensions Folder"))
         }
     }
 

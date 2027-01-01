@@ -159,16 +159,6 @@ private extension SettingsSearchIndex {
                 anchor: .keepAwake,
                 title: L("Keep Awake", chinese: chinese),
                 keywords: ["Keep Awake", L("Keep Awake", chinese: true), "sleep", "caffeinate", "display sleep"]
-            ),
-            SectionSpec(
-                anchor: .localAPI,
-                title: L("LOCAL API & MCP", chinese: chinese),
-                keywords: ["Local API", "MCP", "HTTP", "port", L("LOCAL API & MCP", chinese: true)]
-            ),
-            SectionSpec(
-                anchor: .portablePreferences,
-                title: L("PORTABLE PREFERENCES", chinese: chinese),
-                keywords: ["Portable Preferences", L("PORTABLE PREFERENCES", chinese: true), "export", "import", "json"]
             )
         ]
     }
@@ -223,6 +213,21 @@ private extension SettingsSearchIndex {
                 anchor: .localRuntimes,
                 title: L("LOCAL RUNTIMES", chinese: chinese),
                 keywords: ["Local Runtimes", L("LOCAL RUNTIMES", chinese: true), "local llm", "endpoint"]
+            )
+        ]
+    }
+
+    static func advancedSectionSpecs(chinese: Bool) -> [SectionSpec] {
+        [
+            SectionSpec(
+                anchor: .localAPI,
+                title: L("LOCAL API & MCP", chinese: chinese),
+                keywords: ["Local API", "MCP", "HTTP", "port", L("LOCAL API & MCP", chinese: true)]
+            ),
+            SectionSpec(
+                anchor: .portablePreferences,
+                title: L("PORTABLE PREFERENCES", chinese: chinese),
+                keywords: ["Portable Preferences", L("PORTABLE PREFERENCES", chinese: true), "export", "import", "json"]
             ),
             SectionSpec(
                 anchor: .localExtensions,
@@ -241,6 +246,7 @@ private extension SettingsSearchIndex {
         let specs = generalSectionSpecs(chinese: chinese)
             + menuBarSectionSpecs(hasHiddenProviders: hasHiddenProviders, chinese: chinese)
             + providerSectionSpecs(chinese: chinese)
+            + advancedSectionSpecs(chinese: chinese)
         return specs.map { spec in
             let tab = spec.anchor.tab
             let tokens = ([

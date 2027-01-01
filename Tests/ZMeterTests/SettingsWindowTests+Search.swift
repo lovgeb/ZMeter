@@ -2,30 +2,62 @@ import Foundation
 import XCTest
 @testable import ZMeter
 @testable import ZMeterCore
+import ZMeterShared
 
 extension SettingsWindowTests {
-    func testSettingsSectionAnchorsCoverAllThreeTabs() {
+    func testWidgetDeepLinkAdvancedTabConstructionAndParsing() throws {
+        let advancedSettingsURL = try XCTUnwrap(WidgetDeepLink.settingsURL(tab: .advanced))
+        XCTAssertEqual(advancedSettingsURL.absoluteString, "zmeter://settings/advanced")
+        XCTAssertEqual(WidgetDeepLink.parse(advancedSettingsURL), .settings(tab: .advanced))
+
+        let cases: [(String, WidgetDeepLink?)] = [
+            ("zmeter://settings/advanced", .settings(tab: .advanced)),
+            ("zmeter://settings?tab=advanced", .settings(tab: .advanced)),
+            ("zmeter://settings/developer", .settings(tab: .advanced)),
+            ("zmeter://settings?tab=dev", .settings(tab: .advanced))
+        ]
+        for (raw, expected) in cases {
+            let url = try XCTUnwrap(URL(string: raw))
+            XCTAssertEqual(WidgetDeepLink.parse(url), expected, "Route mismatch for \(raw)")
+        }
+    }
+
+    func testSettingsSectionAnchorsCoverAllFourTabs() {
         let generalAnchors = SettingsSectionAnchor.allCases.filter { $0.tab == .general }
         let menuBarAnchors = SettingsSectionAnchor.allCases.filter { $0.tab == .menuBar }
         let providerAnchors = SettingsSectionAnchor.allCases.filter { $0.tab == .providers }
+        let advancedAnchors = SettingsSectionAnchor.allCases.filter { $0.tab == .advanced }
 
-        XCTAssertTrue(generalAnchors.contains(.general))
-        XCTAssertTrue(generalAnchors.contains(.paceSchedule))
-        XCTAssertTrue(generalAnchors.contains(.spendBudget))
-        XCTAssertTrue(generalAnchors.contains(.keepAwake))
-        XCTAssertTrue(generalAnchors.contains(.localAPI))
-        XCTAssertTrue(generalAnchors.contains(.portablePreferences))
+        XCTAssertEqual(Set(generalAnchors), [.general, .paceSchedule, .spendBudget, .keepAwake])
 
         XCTAssertTrue(menuBarAnchors.contains(.menuBar))
         XCTAssertTrue(menuBarAnchors.contains(.popoverHeader))
         XCTAssertTrue(menuBarAnchors.contains(.hiddenProviders))
 
-        XCTAssertTrue(providerAnchors.contains(.keychainAccess))
-        XCTAssertTrue(providerAnchors.contains(.providersAndKeys))
-        XCTAssertTrue(providerAnchors.contains(.accountProfiles))
-        XCTAssertTrue(providerAnchors.contains(.localRuntimes))
-        XCTAssertTrue(providerAnchors.contains(.localExtensions))
-        XCTAssertTrue(providerAnchors.contains(.customPricing))
+        XCTAssertEqual(Set(providerAnchors), [.keychainAccess, .providersAndKeys, .accountProfiles, .localRuntimes])
+
+        XCTAssertEqual(
+            Set(advancedAnchors),
+            [.localAPI, .portablePreferences, .localExtensions, .customPricing]
+        )
+    }
+
+    func testSettingsSearchMatchesAdvancedSections() {
+        let mcpResults = SettingsSearchIndex.search(query: "mcp", chinese: false)
+        XCTAssertEqual(mcpResults.first?.anchor, .localAPI)
+        XCTAssertEqual(mcpResults.first?.tab, .advanced)
+
+        let portableResults = SettingsSearchIndex.search(query: "portable preferences", chinese: false)
+        XCTAssertEqual(portableResults.first?.anchor, .portablePreferences)
+        XCTAssertEqual(portableResults.first?.tab, .advanced)
+
+        let extResults = SettingsSearchIndex.search(query: "local extensions", chinese: false)
+        XCTAssertEqual(extResults.first?.anchor, .localExtensions)
+        XCTAssertEqual(extResults.first?.tab, .advanced)
+
+        let pricingResults = SettingsSearchIndex.search(query: "custom pricing", chinese: false)
+        XCTAssertEqual(pricingResults.first?.anchor, .customPricing)
+        XCTAssertEqual(pricingResults.first?.tab, .advanced)
     }
 
     func testSettingsSearchMatchesTabsSectionsProvidersIDsAndAliasesIgnoringCaseAndAccents() {

@@ -81,6 +81,23 @@ extension CustomPricingSectionView {
         return L("Default", chinese: chinese)
     }
 
+    static func collapsedSummaryTitle(
+        for status: LocalPricingOverlayStatus,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        switch status {
+        case let .loaded(count, _) where count > 0:
+            if chinese {
+                return "\(count) 条自定义"
+            }
+            return count == 1 ? "1 override" : "\(count) overrides"
+        case .invalid:
+            return L("Fallback", chinese: chinese)
+        case .loaded, .missing:
+            return L("Default pricing", chinese: chinese)
+        }
+    }
+
     static func statusSubtitle(
         for status: LocalPricingOverlayStatus,
         chinese: Bool = prefersChinese

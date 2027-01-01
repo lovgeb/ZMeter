@@ -3,7 +3,7 @@ import SwiftUI
 import ZMeterCore
 
 /// Tabbed settings content rendered inside the popover Settings view.
-/// Organizes General, Menu Bar, and Providers
+/// Organizes General, Menu Bar, Providers, and Advanced
 /// while preserving live `Store` reactivity and existing layout helpers.
 struct QuotaSettingsView: View {
     @EnvironmentObject var store: Store
@@ -22,6 +22,7 @@ struct QuotaSettingsView: View {
     @State private var showHiddenProviders = false
     @State private var dropTargetMenuBarKey: String?
     @State private var dropTargetTodayCardKey: String?
+    @State private var portablePreferencesExpandedOverride: Bool?
 
     static let maxInlineUnselectedMenuBarCandidates = 2
 
@@ -78,6 +79,10 @@ struct QuotaSettingsView: View {
                     StoreObserverView<SettingsStore, _> {
                         providersTabContent
                     }
+                case .advanced:
+                    StoreObserverView<SettingsStore, _> {
+                        advancedTabContent
+                    }
                 }
             }
         }
@@ -111,10 +116,6 @@ struct QuotaSettingsView: View {
                 .id(SettingsSectionAnchor.spendBudget.id)
             KeepAwakeSettingsSection(isHighlighted: highlightedSection == .keepAwake)
                 .id(SettingsSectionAnchor.keepAwake.id)
-            LocalAPISettingsSection()
-                .id(SettingsSectionAnchor.localAPI.id)
-            portablePreferencesSection()
-                .id(SettingsSectionAnchor.portablePreferences.id)
         }
     }
 
@@ -130,10 +131,6 @@ struct QuotaSettingsView: View {
                 .id(SettingsSectionAnchor.accountProfiles.id)
             LocalRuntimesSettingsSection(isHighlighted: highlightedSection == .localRuntimes)
                 .id(SettingsSectionAnchor.localRuntimes.id)
-            LocalExtensionsSectionView()
-                .id(SettingsSectionAnchor.localExtensions.id)
-            CustomPricingSectionView()
-                .id(SettingsSectionAnchor.customPricing.id)
             StoreObserverView<QuotaStore, _> {
                 let settings = store.quotaSettings
                 let visibleUnavailable = store.unavailableQuotaProviders.filter { !settings.isProviderHidden($0) }
@@ -157,6 +154,19 @@ struct QuotaSettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 4)
+        }
+    }
+
+    private var advancedTabContent: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            LocalAPISettingsSection(isHighlighted: highlightedSection == .localAPI)
+                .id(SettingsSectionAnchor.localAPI.id)
+            portablePreferencesSection()
+                .id(SettingsSectionAnchor.portablePreferences.id)
+            LocalExtensionsSectionView(isHighlighted: highlightedSection == .localExtensions)
+                .id(SettingsSectionAnchor.localExtensions.id)
+            CustomPricingSectionView(isHighlighted: highlightedSection == .customPricing)
+                .id(SettingsSectionAnchor.customPricing.id)
         }
     }
 
@@ -647,10 +657,24 @@ struct QuotaSettingsView: View {
     }
 
     private func portablePreferencesSection() -> some View {
-        SettingsGroupCard(L("PORTABLE PREFERENCES"), isHighlighted: highlightedSection == .portablePreferences) {
+        let hasStagedImport = store.stagedPortablePreferencesImport != nil
+        let hasErrorNotice = store.portablePreferencesNotice?.kind == .error
+        let isHighlighted = highlightedSection == .portablePreferences
+        let shouldAutoExpand = hasStagedImport || hasErrorNotice || isHighlighted
+        let expandedBinding = Binding<Bool>(
+            get: { portablePreferencesExpandedOverride ?? shouldAutoExpand },
+            set: { portablePreferencesExpandedOverride = $0 }
+        )
+
+        return SettingsGroupCard(
+            L("PORTABLE PREFERENCES"),
+            isHighlighted: isHighlighted,
+            isExpanded: expandedBinding
+        ) {
             Text(L("Versioned JSON"))
                 .font(ZType.micro)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(hasErrorNotice ? ZColor.warning(for: colorScheme) : .secondary)
+                .lineLimit(1)
         } content: {
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -680,6 +704,11 @@ struct QuotaSettingsView: View {
         }
         .animation(ZMotion.state(reduceMotion: reduceMotion), value: store.stagedPortablePreferencesImport)
         .animation(ZMotion.state(reduceMotion: reduceMotion), value: store.portablePreferencesNotice)
+        .onChange(of: shouldAutoExpand) { autoExpand in
+            if autoExpand {
+                portablePreferencesExpandedOverride = true
+            }
+        }
     }
 
     private func portablePreferencesPreviewCard(

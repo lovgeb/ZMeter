@@ -1851,11 +1851,18 @@ final class Store: ObservableObject {
             .isEmpty
     }
 
-    var hasUnsavedProviderOrExtensionDrafts: Bool {
+    var hasUnsavedProviderKeyDrafts: Bool {
         settingsProviderKeyDrafts.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            || settingsExtensionSecretDrafts.values.contains {
-                !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            }
+    }
+
+    var hasUnsavedExtensionSecretDrafts: Bool {
+        settingsExtensionSecretDrafts.values.contains {
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    var hasUnsavedProviderOrExtensionDrafts: Bool {
+        hasUnsavedProviderKeyDrafts || hasUnsavedExtensionSecretDrafts
     }
 
     func isTestingKeyTarget(_ targetID: String) -> Bool {

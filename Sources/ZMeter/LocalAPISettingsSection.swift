@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import ZMeterCore
 
-/// `LOCAL API & MCP` section rendered inside Settings (`General` tab) allowing users to opt in
+/// `LOCAL API & MCP` section rendered inside Settings (`Advanced` tab) allowing users to opt in
 /// to the read-only `127.0.0.1` HTTP API and stateless Streamable HTTP MCP server.
 struct LocalAPISettingsSection: View {
     enum SnippetMode: String, CaseIterable, Identifiable {
@@ -18,13 +18,40 @@ struct LocalAPISettingsSection: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    var isHighlighted: Bool = false
+
     @State private var portInput = ""
     @State private var portValidationError: String?
     @State private var snippetMode: SnippetMode = .mcp
     @State private var copiedSnippet = false
+    @State private var userExpandedOverride: Bool?
 
     private var hasUnsavedPortChanges: Bool {
         Self.hasPendingPortChange(portInput: portInput, savedPort: store.quotaSettings.localAPIPort)
+    }
+
+    private var hasActiveError: Bool {
+        if portValidationError != nil {
+            return true
+        }
+        switch store.localAPIServerStatus {
+        case .portConflict, .failed:
+            return true
+        case .stopped, .starting, .listening:
+            return false
+        }
+    }
+
+    private var defaultExpanded: Bool {
+        store.quotaSettings.localAPIEnabled || hasActiveError || isHighlighted
+    }
+
+    private var isExpanded: Bool {
+        userExpandedOverride ?? defaultExpanded
+    }
+
+    private var shouldAutoExpand: Bool {
+        hasActiveError || isHighlighted
     }
 
     private var canCopySnippet: Bool {
@@ -50,7 +77,15 @@ struct LocalAPISettingsSection: View {
             for: store.localAPIServerStatus,
             colorScheme: colorScheme
         )
-        SettingsGroupCard(L("LOCAL API & MCP")) {
+        let expandedBinding = Binding<Bool>(
+            get: { isExpanded },
+            set: { userExpandedOverride = $0 }
+        )
+        SettingsGroupCard(
+            L("LOCAL API & MCP"),
+            isHighlighted: isHighlighted,
+            isExpanded: expandedBinding
+        ) {
             HStack(spacing: 5) {
                 Circle()
                     .fill(presentation.dotColor)
@@ -91,6 +126,11 @@ struct LocalAPISettingsSection: View {
         .onChange(of: store.localAPIServerStatus) { newStatus in
             if !Self.isSnippetCopyAvailable(for: newStatus) {
                 copiedSnippet = false
+            }
+        }
+        .onChange(of: shouldAutoExpand) { autoExpand in
+            if autoExpand {
+                userExpandedOverride = true
             }
         }
     }
