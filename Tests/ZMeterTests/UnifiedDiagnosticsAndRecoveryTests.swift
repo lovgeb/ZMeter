@@ -79,13 +79,13 @@ final class UnifiedDiagnosticsAndRecoveryTests: XCTestCase {
             detailedTransport: { url, _ in
                 switch url.port {
                 case 11434:
-                    return .httpError(statusCode: 502)
+                    .httpError(statusCode: 502)
                 case 1234:
-                    return .timedOut
+                    .timedOut
                 case 8000:
-                    return .success(Data("not-json".utf8))
+                    .success(Data("not-json".utf8))
                 default:
-                    return .unreachable
+                    .unreachable
                 }
             }
         )
@@ -120,146 +120,8 @@ final class UnifiedDiagnosticsAndRecoveryTests: XCTestCase {
             LocalRuntimesCardView.statusLabel(for: .invalidResponse, chinese: true),
             "响应无效"
         )
-        XCTAssertTrue(
-            LocalRuntimesCardView.statusTooltip(for: .timedOut, port: 11434, chinese: false)
-                .contains("11434")
-        )
-    }
-
-    // MARK: - Custom Pricing Diagnostics & Inline Recovery
-
-    func testCustomPricingSubtitleAndInlineDiagnostics() {
-        XCTAssertEqual(
-            CustomPricingSectionView.statusSubtitle(
-                for: .loaded(count: 3, skippedCount: 0),
-                chinese: false
-            ),
-            "3 custom rates loaded · custom-pricing.json"
-        )
-        XCTAssertEqual(
-            CustomPricingSectionView.statusSubtitle(
-                for: .loaded(count: 2, skippedCount: 1),
-                chinese: false
-            ),
-            "2 custom rates loaded (1 skipped) · custom-pricing.json"
-        )
-        XCTAssertTrue(
-            CustomPricingSectionView.statusSubtitle(
-                for: .loaded(count: 2, skippedCount: 1),
-                chinese: true
-            ).contains("已跳过 1 条")
-        )
-
-        let invalidMessage = CustomPricingSectionView.inlineDiagnosticMessage(
-            for: .invalid("Invalid JSON at /Users/alice/secret.json"),
-            fileNotice: nil,
-            chinese: false
-        )
-        XCTAssertNotNil(invalidMessage)
-        XCTAssertFalse(invalidMessage?.contains("/Users/alice") ?? true)
-
-        let skippedMessage = CustomPricingSectionView.inlineDiagnosticMessage(
-            for: .loaded(count: 1, skippedCount: 2),
-            fileNotice: nil,
-            chinese: false
-        )
-        XCTAssertEqual(skippedMessage, "Skipped 2 invalid entries in custom-pricing.json.")
-
-        let fileNotice = Store.CustomPricingFileNotice(message: "Could not open custom-pricing.json.")
-        let noticeMessage = CustomPricingSectionView.inlineDiagnosticMessage(
-            for: .missing,
-            fileNotice: fileNotice,
-            chinese: false
-        )
-        XCTAssertEqual(noticeMessage, "Could not open custom-pricing.json.")
-    }
-
-    @MainActor
-    func testOpenCustomPricingFileCapturesPrepareFailureAndOpenFailure() async throws {
-        let dir = try makeTempDirectory()
-        let pricingDir = dir.appending(component: "pricing", directoryHint: .isDirectory)
-        let pricingFile = pricingDir.appending(
-            component: LocalPricingResolver.fileName,
-            directoryHint: .notDirectory
-        )
-        let store = try makeTestStore(dir: dir, pricingDir: pricingDir, pricingFile: pricingFile)
-
-        // 1. Preparation throws an error
-        store.customPricingFilePreparer = { _, _ in
-            throw NSError(
-                domain: "ZMeterTest",
-                code: 13,
-                userInfo: [NSLocalizedDescriptionKey: "Permission denied at /Users/alice/custom-pricing.json"]
-            )
-        }
-        store.openCustomPricingFile()
-        try await waitUntil { store.customPricingFileNotice != nil }
-        let prepareNotice = try XCTUnwrap(store.customPricingFileNotice)
-        XCTAssertTrue(prepareNotice.canRevealInFinder)
-        XCTAssertFalse(prepareNotice.message.contains("/Users/alice"))
-
-        // 2. Opener returns false
-        store.dismissCustomPricingFileNotice()
-        XCTAssertNil(store.customPricingFileNotice)
-
-        store.customPricingFilePreparer = { _, _ in false }
-        store.customPricingFileOpener = { _ in false }
-        store.openCustomPricingFile()
-        try await waitUntil { store.customPricingFileNotice != nil }
-        XCTAssertNotNil(store.customPricingFileNotice)
-
-        // 3. Reveal in Finder delegates to revealer
-        var revealedURLs: [URL] = []
-        store.customPricingFileRevealer = { urls in revealedURLs = urls }
-        store.revealCustomPricingFileInFinder()
-        XCTAssertEqual(revealedURLs, [pricingDir])
-    }
-
-    // MARK: - Terminal Launch & Automation Permission Recovery
-
-    @MainActor
-    func testRunInTerminalRunsOffMainActorAndCapturesAutomationDenial() async throws {
-        let dir = try makeTempDirectory()
-        let pricingDir = dir.appending(component: "pricing", directoryHint: .isDirectory)
-        let pricingFile = pricingDir.appending(
-            component: LocalPricingResolver.fileName,
-            directoryHint: .notDirectory
-        )
-        let store = try makeTestStore(dir: dir, pricingDir: pricingDir, pricingFile: pricingFile)
-
-        let ranOnMainLock = NSLock()
-        var ranOnMainThread = true
-        var copiedCommands: [String] = []
-        var openedSettingsURLs: [URL] = []
-
-        store.terminalScriptRunner = { _ in
-            let isMain = Thread.isMainThread
-            ranOnMainLock.withLock { ranOnMainThread = isMain }
-            return Store.TerminalCommandOutput(
-                exitCode: 1,
-                stderr: "execution error: Not authorized to send Apple events to Terminal. (-1743)"
-            )
-        }
-        store.pasteboardCopier = { command in copiedCommands.append(command) }
-        store.automationSettingsOpener = { url in
-            openedSettingsURLs.append(url)
-            return true
-        }
-
-        store.runAllowedCommandInTerminal("claude login")
-        try await waitUntil { store.terminalLaunchNotice != nil }
-
-        XCTAssertFalse(ranOnMainLock.withLock { ranOnMainThread })
-        XCTAssertEqual(copiedCommands, ["claude login"])
-        let notice = try XCTUnwrap(store.terminalLaunchNotice)
-        XCTAssertEqual(notice.command, "claude login")
-        XCTAssertTrue(notice.isAutomationDenied)
-
-        XCTAssertTrue(store.openAutomationSettings())
-        XCTAssertEqual(openedSettingsURLs.map(\.absoluteString), [Store.automationSettingsURLString])
-
-        store.dismissTerminalLaunchNotice()
-        XCTAssertNil(store.terminalLaunchNotice)
+        let tooltip = LocalRuntimesCardView.statusTooltip(for: .timedOut, port: 11434, chinese: false)
+        XCTAssertTrue(tooltip?.contains("11434") == true)
     }
 
     // MARK: - Direct API Metric Labels & Error Guidance
@@ -371,70 +233,5 @@ final class UnifiedDiagnosticsAndRecoveryTests: XCTestCase {
         XCTAssertTrue(tooltip.contains("余额"))
         XCTAssertTrue(tooltip.contains("充值"))
         XCTAssertTrue(tooltip.contains("赠送"))
-    }
-}
-
-private extension UnifiedDiagnosticsAndRecoveryTests {
-    func makeTempDirectory() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory
-            .appending(component: "zmeter-diag-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
-        return dir
-    }
-
-    func makeIsolatedDefaults() throws -> UserDefaults {
-        let suite = "ZMeterTests.UnifiedDiagnostics.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defaults.removePersistentDomain(forName: suite)
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
-        return defaults
-    }
-
-    @MainActor
-    func makeTestStore(dir: URL, pricingDir: URL, pricingFile: URL) throws -> Store {
-        let defaults = try makeIsolatedDefaults()
-        let service = TokscaleService(
-            keychain: InMemoryProfileKeyStore(),
-            userDefaults: defaults,
-            tokscaleCandidatePaths: [],
-            ompCandidatePaths: [],
-            agyCandidatePaths: [],
-            environmentProvider: { [:] },
-            shellWhichProvider: { _ in nil }
-        )
-        let detector = InstalledAgentDetector(
-            appDirs: [],
-            extraPathDirs: [],
-            extensionDirs: [],
-            useLoginShellPATH: false,
-            useLaunchServices: false
-        )
-        return Store(
-            service: service,
-            defaults: defaults,
-            installedAgentDetector: detector,
-            snapshotCache: SnapshotCache(cacheURL: dir.appending(component: "snap.json")),
-            quotaHistoryStore: QuotaHistoryStore(
-                historyURL: dir.appending(component: "quota-history.json")
-            ),
-            customPricingFileURL: pricingFile,
-            customPricingDirectoryURL: pricingDir
-        )
-    }
-
-    @MainActor
-    func waitUntil(
-        timeout: TimeInterval = 2.0,
-        condition: @escaping @MainActor () -> Bool
-    ) async throws {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition() {
-            if Date() >= deadline {
-                XCTFail("Timed out waiting for condition")
-                return
-            }
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
     }
 }

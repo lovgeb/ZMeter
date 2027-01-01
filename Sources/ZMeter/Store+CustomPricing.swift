@@ -87,7 +87,7 @@ extension Store {
         utilityQueue.async { [weak self] in
             let prepareResult: Result<Bool, Error>
             do {
-                prepareResult = .success(try preparer(fileURL, directoryURL))
+                prepareResult = try .success(preparer(fileURL, directoryURL))
             } catch {
                 prepareResult = .failure(error)
             }

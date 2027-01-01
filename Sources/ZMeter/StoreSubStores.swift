@@ -230,6 +230,7 @@ final class SettingsStore: ObservableObject {
     var terminalScriptRunner: @Sendable (String) -> Store.TerminalCommandOutput = { script in
         Store.defaultRunAppleScript(script)
     }
+
     var automationSettingsOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     var pasteboardCopier: ((String) -> Void)?
 

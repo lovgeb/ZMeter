@@ -168,8 +168,18 @@ extension Store {
         ).data) ?? Data()
         try? stderrPipe.fileHandleForReading.close()
         process.waitUntilExit()
-        let stderrText = String(decoding: stderrData, as: UTF8.self)
+        let stderrText = (String(bytes: stderrData, encoding: .utf8) ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return TerminalCommandOutput(exitCode: process.terminationStatus, stderr: stderrText)
+    }
+
+    static func fallbackQuotaErrorMessage(
+        from error: Error,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        if let directError = error as? DirectAPIBalanceError {
+            return directError.localizedUserMessage(chinese: chinese)
+        }
+        return L("Quota check failed", chinese: chinese)
     }
 }

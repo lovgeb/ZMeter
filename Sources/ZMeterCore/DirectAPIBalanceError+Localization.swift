@@ -27,34 +27,34 @@ public extension DirectAPIBalanceError {
     func localizedUserMessage(chinese: Bool = prefersChinese) -> String {
         switch self {
         case .invalidURL:
-            return L("Invalid API endpoint URL", chinese: chinese)
+            L("Invalid API endpoint URL", chinese: chinese)
         case let .authenticationFailed(statusCode):
-            return String(
+            String(
                 format: L("API key rejected (HTTP %d) — check your key in Settings", chinese: chinese),
                 statusCode
             )
         case let .httpStatus(code) where code == 429:
-            return L("Rate limited by provider — try again shortly", chinese: chinese)
+            L("Rate limited by provider — try again shortly", chinese: chinese)
         case let .httpStatus(code) where (500 ... 599).contains(code):
-            return String(
+            String(
                 format: L("Provider service error (HTTP %d) — try again later", chinese: chinese),
                 code
             )
         case let .httpStatus(code):
-            return String(
+            String(
                 format: L("Provider returned HTTP %d", chinese: chinese),
                 code
             )
         case .timedOut:
-            return L("Request timed out — check network and retry", chinese: chinese)
+            L("Request timed out — check network and retry", chinese: chinese)
         case .disallowedRedirect:
-            return L("Blocked unexpected redirect from provider", chinese: chinese)
+            L("Blocked unexpected redirect from provider", chinese: chinese)
         case .responseTooLarge:
-            return L("Provider response exceeded safety size limit", chinese: chinese)
+            L("Provider response exceeded safety size limit", chinese: chinese)
         case .malformedResponse:
-            return L("Unexpected response format from provider", chinese: chinese)
+            L("Unexpected response format from provider", chinese: chinese)
         case .networkError:
-            return L("Network connection failed — check your connection", chinese: chinese)
+            L("Network connection failed — check your connection", chinese: chinese)
         }
     }
 }
@@ -67,26 +67,11 @@ public extension DirectAPIBalancePoller {
         message: String?,
         chinese: Bool = prefersChinese
     ) -> String {
-        if let exitCode {
-            let code = Int(exitCode)
-            if code == 401 || code == 403 {
-                return DirectAPIBalanceError.authenticationFailed(statusCode: code)
-                    .localizedUserMessage(chinese: chinese)
-            }
-            if code >= 400 {
-                return DirectAPIBalanceError.httpStatus(code).localizedUserMessage(chinese: chinese)
-            }
+        if let statusMessage = localizedExitCodeMessage(exitCode: exitCode, chinese: chinese) {
+            return statusMessage
         }
-
-        let lower = (message ?? "").lowercased()
-        if lower.contains("redirect") {
-            return DirectAPIBalanceError.disallowedRedirect.localizedUserMessage(chinese: chinese)
-        }
-        if lower.contains("invalid https endpoint") {
-            return DirectAPIBalanceError.invalidURL.localizedUserMessage(chinese: chinese)
-        }
-        if lower.contains("exceeded") {
-            return DirectAPIBalanceError.responseTooLarge(maxBytes: 0).localizedUserMessage(chinese: chinese)
+        if let hintMessage = localizedMessageHint(message, chinese: chinese) {
+            return hintMessage
         }
 
         switch errorCategory ?? .unknown {
@@ -103,5 +88,32 @@ public extension DirectAPIBalancePoller {
         case .unknown:
             return DirectAPIBalanceError.networkError("").localizedUserMessage(chinese: chinese)
         }
+    }
+
+    private static func localizedExitCodeMessage(exitCode: Int32?, chinese: Bool) -> String? {
+        guard let exitCode else { return nil }
+        let code = Int(exitCode)
+        if code == 401 || code == 403 {
+            return DirectAPIBalanceError.authenticationFailed(statusCode: code)
+                .localizedUserMessage(chinese: chinese)
+        }
+        if code >= 400 {
+            return DirectAPIBalanceError.httpStatus(code).localizedUserMessage(chinese: chinese)
+        }
+        return nil
+    }
+
+    private static func localizedMessageHint(_ message: String?, chinese: Bool) -> String? {
+        let lower = (message ?? "").lowercased()
+        if lower.contains("redirect") {
+            return DirectAPIBalanceError.disallowedRedirect.localizedUserMessage(chinese: chinese)
+        }
+        if lower.contains("invalid https endpoint") {
+            return DirectAPIBalanceError.invalidURL.localizedUserMessage(chinese: chinese)
+        }
+        if lower.contains("exceeded") {
+            return DirectAPIBalanceError.responseTooLarge(maxBytes: 0).localizedUserMessage(chinese: chinese)
+        }
+        return nil
     }
 }

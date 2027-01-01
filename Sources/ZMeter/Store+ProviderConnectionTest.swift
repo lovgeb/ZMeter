@@ -373,16 +373,6 @@ extension Store {
         return conciseQuotaErrorMessage(from: error, apiKeySource: apiKeySource, chinese: chinese)
     }
 
-    static func fallbackQuotaErrorMessage(
-        from error: Error,
-        chinese: Bool = prefersChinese
-    ) -> String {
-        if let directError = error as? DirectAPIBalanceError {
-            return directError.localizedUserMessage(chinese: chinese)
-        }
-        return L("Quota check failed", chinese: chinese)
-    }
-
     private static func missingCredentialMessage(for source: APIKeySource, chinese: Bool) -> String {
         switch source {
         case .sessionKey:
