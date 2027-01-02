@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// Per-million-token USD pricing rates for a single model or `provider/model` key.
-public struct TokenPricingRate: Equatable, Sendable {
+public struct TokenPricingRate: Codable, Equatable, Sendable {
     public let inputPerMillionUSD: Double
     public let outputPerMillionUSD: Double
     public let cacheReadPerMillionUSD: Double
@@ -83,6 +83,7 @@ public enum LocalPricingOverlayStatus: Equatable, Sendable {
 /// Persistence for local pricing preferences kept outside `PortablePreferencesBundle` v1.
 public enum LocalPricingPersistence {
     public static let autoPriceLocalModelsKey = "localPricingAutoZeroEnabled"
+    public static let autoSyncPricingCatalogKey = "remotePricingAutoSyncEnabled"
 
     public static func loadAutoPriceLocalModels(
         from defaults: UserDefaults = ZMeterDefaults.shared
@@ -101,10 +102,12 @@ public enum LocalPricingPersistence {
     }
 }
 
-/// Offline-first pricing engine with three precedence tiers:
+/// Offline-first pricing engine with strict precedence tiers:
 /// 1. User `custom-pricing.json` overlay (`provider/model` then bare `model`), overriding even `tokscale` rates.
-/// 2. Automatic `$0.00` local-model rules for local providers and open-weight model families.
-/// 3. Bundled fallback USD rate table for common cloud models when `tokscale` cost is absent.
+/// 2. Existing `tokscale` row cost when valid.
+/// 3. Automatic `$0.00` local-model rules for local providers and open-weight model families.
+/// 4. Cached `models.dev` live pricing catalog (`provider/model` then bare `model`).
+/// 5. Bundled fallback USD rate table for common cloud models when `tokscale` cost is absent.
 public struct LocalPricingResolver: Equatable, Sendable {
     public static let fileName = "custom-pricing.json"
     public static let maxCustomPricingBytes = BoundedFileReader.maxLocalConfigBytes
@@ -113,16 +116,22 @@ public struct LocalPricingResolver: Equatable, Sendable {
     public let autoPriceLocalModels: Bool
     public let overlayStatus: LocalPricingOverlayStatus
     public let useBundledFallback: Bool
+    public let remoteCatalog: ModelPricingCatalog?
 
     /// Deterministic SHA-256 fingerprint of all pricing inputs that affect cost resolution
-    /// (`customRates`, `autoPriceLocalModels`, and `useBundledFallback`).
+    /// (`customRates`, `autoPriceLocalModels`, `useBundledFallback`, and `remoteCatalog.contentHash`).
+    /// Intentionally excludes `remoteCatalog.fetchedAt` and `etag` so unchanged HTTP 304 checks
+    /// skip redundant session-index rescans.
     public var pricingFingerprint: String {
         var parts: [String] = [
             "v1",
             "auto=\(autoPriceLocalModels ? 1 : 0)",
             "bundled=\(useBundledFallback ? 1 : 0)"
         ]
-        parts.reserveCapacity(customRates.count + 3)
+        if let remoteHash = remoteCatalog?.contentHash, !remoteHash.isEmpty {
+            parts.append("remote=\(remoteHash)")
+        }
+        parts.reserveCapacity(customRates.count + 4)
         for key in customRates.keys.sorted() {
             guard let rate = customRates[key] else { continue }
             let inputBits = Self.canonicalRateBits(rate.inputPerMillionUSD)
@@ -167,7 +176,8 @@ public struct LocalPricingResolver: Equatable, Sendable {
         customRates: [String: TokenPricingRate] = [:],
         autoPriceLocalModels: Bool = true,
         overlayStatus: LocalPricingOverlayStatus = .missing,
-        useBundledFallback: Bool = true
+        useBundledFallback: Bool = true,
+        remoteCatalog: ModelPricingCatalog? = nil
     ) {
         var normalized: [String: TokenPricingRate] = [:]
         normalized.reserveCapacity(customRates.count)
@@ -180,6 +190,7 @@ public struct LocalPricingResolver: Equatable, Sendable {
         self.autoPriceLocalModels = autoPriceLocalModels
         self.overlayStatus = overlayStatus
         self.useBundledFallback = useBundledFallback
+        self.remoteCatalog = remoteCatalog
     }
 
     /// Loads `custom-pricing.json` through `BoundedFileReader` while enforcing directory
@@ -188,7 +199,8 @@ public struct LocalPricingResolver: Equatable, Sendable {
         from fileURL: URL = defaultFileURL,
         allowedDirectory: URL? = nil,
         autoPriceLocalModels: Bool = true,
-        useBundledFallback: Bool = true
+        useBundledFallback: Bool = true,
+        remoteCatalog: ModelPricingCatalog? = nil
     ) -> LocalPricingResolver {
         let expectedDirectory = allowedDirectory ?? defaultDirectoryURL
         let filePath = POSIXFileSecurity.trimmedTrailingSlash(fileURL.path(percentEncoded: false))
@@ -197,14 +209,16 @@ public struct LocalPricingResolver: Equatable, Sendable {
             return emptyResolver(
                 status: .invalid("Path outside allowed directory"),
                 autoPriceLocalModels: autoPriceLocalModels,
-                useBundledFallback: useBundledFallback
+                useBundledFallback: useBundledFallback,
+                remoteCatalog: remoteCatalog
             )
         }
         guard FileManager.default.fileExists(atPath: filePath) else {
             return emptyResolver(
                 status: .missing,
                 autoPriceLocalModels: autoPriceLocalModels,
-                useBundledFallback: useBundledFallback
+                useBundledFallback: useBundledFallback,
+                remoteCatalog: remoteCatalog
             )
         }
         guard let data = BoundedFileReader.readData(
@@ -216,7 +230,8 @@ public struct LocalPricingResolver: Equatable, Sendable {
             return emptyResolver(
                 status: .invalid("Unreadable or disallowed file"),
                 autoPriceLocalModels: autoPriceLocalModels,
-                useBundledFallback: useBundledFallback
+                useBundledFallback: useBundledFallback,
+                remoteCatalog: remoteCatalog
             )
         }
         let parsed = parseOverlay(from: data, sourcePath: filePath)
@@ -224,12 +239,14 @@ public struct LocalPricingResolver: Equatable, Sendable {
             customRates: parsed.rates,
             autoPriceLocalModels: autoPriceLocalModels,
             overlayStatus: parsed.status,
-            useBundledFallback: useBundledFallback
+            useBundledFallback: useBundledFallback,
+            remoteCatalog: remoteCatalog
         )
     }
 
     /// Resolves the final USD cost for a usage row, or `nil` when genuinely unpriced.
-    /// Precedence: custom overlay > existing `tokscale` cost > `$0` local rules > bundled fallback.
+    /// Precedence: custom overlay > existing `tokscale` cost > `$0` local rules > cached `models.dev` catalog
+    /// > bundled fallback.
     public func resolveCostUSD(
         for row: GraphJSON.ClientRow,
         canonicalModel: String? = nil
@@ -258,6 +275,15 @@ public struct LocalPricingResolver: Equatable, Sendable {
             return 0.0
         }
 
+        if let remoteRate = matchRemoteCatalogRate(
+            providerId: row.providerId,
+            client: row.client,
+            rawModelId: row.modelId,
+            canonicalModel: canonical
+        ) {
+            return remoteRate.costUSD(for: row.tokens)
+        }
+
         if useBundledFallback, let bundledRate = Self.bundledFallbackRate(forCanonicalModel: canonical) {
             return bundledRate.costUSD(for: row.tokens)
         }
@@ -275,6 +301,22 @@ public struct LocalPricingResolver: Equatable, Sendable {
         canonicalModel: String
     ) -> TokenPricingRate? {
         guard !customRates.isEmpty else { return nil }
+        return matchRate(
+            in: customRates,
+            providerId: providerId,
+            client: client,
+            rawModelId: rawModelId,
+            canonicalModel: canonicalModel
+        )
+    }
+
+    func matchRate(
+        in table: [String: TokenPricingRate],
+        providerId: String?,
+        client: String,
+        rawModelId: String,
+        canonicalModel: String
+    ) -> TokenPricingRate? {
         let normalizedRaw = Self.normalizeKey(rawModelId)
         let normalizedCanonical = Self.normalizeKey(canonicalModel)
         let normalizedProvider = Self.normalizeKey(providerId ?? "")
@@ -287,7 +329,7 @@ public struct LocalPricingResolver: Equatable, Sendable {
             canonicalModel: normalizedCanonical
         )
         for key in candidates {
-            if let rate = customRates[key] {
+            if let rate = table[key] {
                 return rate
             }
         }
@@ -325,36 +367,15 @@ public struct LocalPricingResolver: Equatable, Sendable {
     private static func emptyResolver(
         status: LocalPricingOverlayStatus,
         autoPriceLocalModels: Bool,
-        useBundledFallback: Bool
+        useBundledFallback: Bool,
+        remoteCatalog: ModelPricingCatalog?
     ) -> LocalPricingResolver {
         LocalPricingResolver(
             customRates: [:],
             autoPriceLocalModels: autoPriceLocalModels,
             overlayStatus: status,
-            useBundledFallback: useBundledFallback
+            useBundledFallback: useBundledFallback,
+            remoteCatalog: remoteCatalog
         )
-    }
-
-    private func candidateKeys(
-        provider: String,
-        client: String,
-        rawModel: String,
-        canonicalModel: String
-    ) -> [String] {
-        var keys: [String] = []
-        if !provider.isEmpty {
-            keys.append("\(provider)/\(rawModel)")
-            keys.append("\(provider)/\(canonicalModel)")
-        }
-        if rawModel.contains("/") {
-            keys.append(rawModel)
-        }
-        if !client.isEmpty {
-            keys.append("\(client)/\(rawModel)")
-            keys.append("\(client)/\(canonicalModel)")
-        }
-        keys.append(rawModel)
-        keys.append(canonicalModel)
-        return keys
     }
 }

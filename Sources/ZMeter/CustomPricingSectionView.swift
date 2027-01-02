@@ -14,26 +14,32 @@ struct CustomPricingSectionView: View {
     @State private var userExpandedOverride: Bool?
 
     var body: some View {
-        let resolver = store.localPricingResolver
+        let resolver = usageStore.localPricingResolver
         let status = resolver.overlayStatus
+        let catalog = usageStore.modelPricingCatalog
+        let isSyncing = usageStore.isSyncingPricingCatalog
+        let syncFailure = usageStore.pricingCatalogSyncFailure
+        let currentNow = store.now()
         let chinese = prefersChinese
         let hasActiveDiagnostic = status.isInvalid
-            || store.customPricingFileNotice != nil
+            || usageStore.customPricingFileNotice != nil
+            || syncFailure != nil
             || Self.inlineDiagnosticMessage(
                 for: status,
-                fileNotice: store.customPricingFileNotice,
+                fileNotice: usageStore.customPricingFileNotice,
                 chinese: chinese
             ) != nil
+        let isCatalogSynced = catalog != nil && !(catalog?.isStale(now: currentNow) ?? true) && syncFailure == nil
         let defaultExpanded = status.isActive || hasActiveDiagnostic || isHighlighted
         let shouldAutoExpand = hasActiveDiagnostic || isHighlighted
         let expandedBinding = Binding<Bool>(
             get: { userExpandedOverride ?? defaultExpanded },
             set: { userExpandedOverride = $0 }
         )
-        let summaryTint: Color = if status.isActive {
-            ZColor.positive(for: colorScheme)
-        } else if hasActiveDiagnostic {
+        let summaryTint: Color = if hasActiveDiagnostic {
             ZColor.warning(for: colorScheme)
+        } else if isCatalogSynced || status.isActive {
+            ZColor.positive(for: colorScheme)
         } else {
             .secondary
         }
@@ -43,11 +49,28 @@ struct CustomPricingSectionView: View {
             isHighlighted: isHighlighted,
             isExpanded: expandedBinding
         ) {
-            Text(Self.collapsedSummaryTitle(for: status, chinese: chinese))
-                .font(ZType.micro.monospacedDigit())
-                .foregroundStyle(summaryTint)
-                .lineLimit(1)
+            Text(Self.collapsedSummaryTitle(
+                for: status,
+                catalog: catalog,
+                isSyncing: isSyncing,
+                failure: syncFailure,
+                now: currentNow,
+                chinese: chinese
+            ))
+            .font(ZType.micro.monospacedDigit())
+            .foregroundStyle(summaryTint)
+            .lineLimit(1)
         } content: {
+            liveCatalogRow(
+                catalog: catalog,
+                isSyncing: isSyncing,
+                failure: syncFailure,
+                now: currentNow,
+                chinese: chinese
+            )
+            CardHairline()
+            autoSyncCatalogToggleRow(chinese: chinese)
+            CardHairline()
             statusRow(status: status, chinese: chinese)
             CardHairline()
             autoZeroToggleRow(chinese: chinese)
