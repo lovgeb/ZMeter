@@ -246,3 +246,69 @@ final class BannerComponentsTests: XCTestCase {
         }
     }
 }
+
+@MainActor
+extension BannerComponentsTests {
+    func testExportNoticeBannerMessageFormatsOptionalDetail() {
+        let fileURL = URL(filePath: "/tmp/zmeter-sessions-last-7d.csv")
+        let plainNotice = Store.ExportNotice(url: fileURL)
+        XCTAssertEqual(
+            ExportNoticeBanner.message(for: plainNotice, chinese: false),
+            "Saved zmeter-sessions-last-7d.csv"
+        )
+        XCTAssertEqual(
+            ExportNoticeBanner.message(for: plainNotice, chinese: true),
+            "已保存 zmeter-sessions-last-7d.csv"
+        )
+
+        let detailedNotice = Store.ExportNotice(url: fileURL, detail: "24 sessions")
+        XCTAssertEqual(
+            ExportNoticeBanner.message(for: detailedNotice, chinese: false),
+            "Saved zmeter-sessions-last-7d.csv · 24 sessions"
+        )
+
+        let emptyDetailNotice = Store.ExportNotice(url: fileURL, detail: "")
+        XCTAssertEqual(
+            ExportNoticeBanner.message(for: emptyDetailNotice, chinese: false),
+            "Saved zmeter-sessions-last-7d.csv"
+        )
+
+        let clipboardNotice = Store.ExportNotice(copiedLabel: "2026-12", detail: "PNG")
+        XCTAssertEqual(
+            ExportNoticeBanner.message(for: clipboardNotice, chinese: false),
+            "Copied 2026-12 to clipboard · PNG"
+        )
+    }
+
+    func testExportNoticeBannerWithDetailRendersInDarkAndLightModes() {
+        let notice = Store.ExportNotice(
+            url: URL(filePath: "/tmp/zmeter-sessions-last-7d.csv"),
+            detail: "24 sessions"
+        )
+        for (scheme, appearanceName) in [
+            (ColorScheme.dark, NSAppearance.Name.darkAqua),
+            (ColorScheme.light, NSAppearance.Name.aqua)
+        ] {
+            let root = ExportNoticeBanner(notice: notice) {}
+                .environment(\.colorScheme, scheme)
+                .padding(8)
+                .background(scheme == .dark ? Color(white: 0.14) : Color(white: 0.94))
+            let hosting = NSHostingView(rootView: root)
+            hosting.appearance = NSAppearance(named: appearanceName)
+            hosting.frame = NSRect(x: 0, y: 0, width: 520, height: 80)
+            hosting.layoutSubtreeIfNeeded()
+            let fit = hosting.fittingSize
+            let size = NSSize(width: 520, height: max(fit.height, 40))
+            hosting.frame = NSRect(origin: .zero, size: size)
+            hosting.layoutSubtreeIfNeeded()
+
+            guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
+                XCTFail("Failed to allocate bitmap rep for detailed ExportNoticeBanner (\(scheme))")
+                continue
+            }
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            XCTAssertGreaterThan(rep.pixelsWide, 200)
+            XCTAssertGreaterThan(rep.pixelsHigh, 30)
+        }
+    }
+}

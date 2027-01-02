@@ -10,6 +10,7 @@ struct SessionExplorerWindowView: View {
     @ObservedObject var state: SessionExplorerWindowState
     var onBodyEvaluation: (@MainActor () -> Void)?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var isSearchFocused: Bool
 
     var body: some View {
@@ -35,7 +36,10 @@ struct SessionExplorerWindowView: View {
                     availableWidth: geo.size.width,
                     referenceDate: viewModel.referenceDate,
                     calendar: viewModel.activeCalendar,
-                    onRefreshIndex: { viewModel.refreshSessionIndex(forceFullScan: true) }
+                    onRefreshIndex: { viewModel.refreshSessionIndex(forceFullScan: true) },
+                    onExported: { url, sessionCount in
+                        viewModel.notifyExported(url: url, sessionCount: sessionCount)
+                    }
                 )
                 CardHairline()
                 if state.mode == .compare {
@@ -71,6 +75,35 @@ struct SessionExplorerWindowView: View {
             minHeight: SessionExplorerWindowController.defaultMinSize.height
         )
         .background(windowBackground)
+        .overlay(alignment: .bottom) {
+            ZStack {
+                if let notice = viewModel.exportNotice {
+                    ExportNoticeBanner(notice: notice) {
+                        withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
+                            viewModel.dismissExportNotice()
+                        }
+                    }
+                    .background(
+                        .regularMaterial,
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
+                    .shadow(
+                        color: .black.opacity(colorScheme == .dark ? 0.36 : 0.14),
+                        radius: 8,
+                        y: 3
+                    )
+                    .frame(maxWidth: 520)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 16)
+                    .transition(
+                        ZMotion.shouldReduce(reduceMotion)
+                            ? .identity
+                            : .move(edge: .bottom).combined(with: .opacity)
+                    )
+                }
+            }
+            .animation(ZMotion.state(reduceMotion: reduceMotion), value: viewModel.exportNotice?.id)
+        }
         .onChange(of: state.focusSearchTrigger) { _ in
             isSearchFocused = true
         }
