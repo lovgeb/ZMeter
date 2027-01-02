@@ -20,6 +20,15 @@ public extension QuotaDisplaySettings {
         networkProxyURL = NetworkProxyConfiguration.sanitize(rawValue)
     }
 
+    static func sanitizeClaudeOrganizationID(_ rawValue: String?) -> String? {
+        let trimmed = rawValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (trimmed?.isEmpty == false) ? trimmed : nil
+    }
+
+    mutating func setClaudeOrganizationID(_ rawValue: String?) {
+        claudeOrganizationID = Self.sanitizeClaudeOrganizationID(rawValue)
+    }
+
     @discardableResult
     mutating func updateCustomProviderEndpoint(
         _ endpoint: CustomProviderEndpointConfig?,

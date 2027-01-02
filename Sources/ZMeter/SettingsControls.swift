@@ -88,13 +88,15 @@ struct SettingsApplyButton: View {
 }
 
 /// Titled menu `Picker` row with hover highlight, combined accessibility, optional disabled styling,
-/// and an optional micro footnote.
-struct SettingsMenuPickerRow<SelectionValue: Hashable, Content: View>: View {
+/// an optional trailing accessory, and an optional micro footnote.
+struct SettingsMenuPickerRow<SelectionValue: Hashable, Content: View, Trailing: View>: View {
     let title: String
     @Binding var selection: SelectionValue
     var footnote: String?
     var isDisabled: Bool
+    private let hasTrailingAccessory: Bool
     @ViewBuilder let content: () -> Content
+    @ViewBuilder let trailing: () -> Trailing
 
     init(
         title: String,
@@ -102,33 +104,58 @@ struct SettingsMenuPickerRow<SelectionValue: Hashable, Content: View>: View {
         footnote: String? = nil,
         isDisabled: Bool = false,
         @ViewBuilder content: @escaping () -> Content
+    ) where Trailing == EmptyView {
+        self.title = title
+        _selection = selection
+        self.footnote = footnote
+        self.isDisabled = isDisabled
+        hasTrailingAccessory = false
+        self.content = content
+        trailing = { EmptyView() }
+    }
+
+    init(
+        title: String,
+        selection: Binding<SelectionValue>,
+        footnote: String? = nil,
+        isDisabled: Bool = false,
+        @ViewBuilder content: @escaping () -> Content,
+        @ViewBuilder trailing: @escaping () -> Trailing
     ) {
         self.title = title
         _selection = selection
         self.footnote = footnote
         self.isDisabled = isDisabled
+        hasTrailingAccessory = true
         self.content = content
+        self.trailing = trailing
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .center, spacing: 8) {
-                Text(title)
-                    .font(ZType.rowTitle)
-                    .foregroundStyle(isDisabled ? .secondary : .primary)
-                Spacer(minLength: 6)
-                Picker(title, selection: $selection) {
-                    content()
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .controlSize(.small)
-                .fixedSize()
-                .disabled(isDisabled)
-                .opacity(isDisabled ? 0.45 : 1.0)
+        let row = HStack(alignment: .center, spacing: 8) {
+            Text(title)
+                .font(ZType.rowTitle)
+                .foregroundStyle(isDisabled ? .secondary : .primary)
+            Spacer(minLength: 6)
+            Picker(title, selection: $selection) {
+                content()
             }
-            .hoverRowHighlight()
-            .accessibilityElement(children: .combine)
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .controlSize(.small)
+            .fixedSize()
+            .disabled(isDisabled)
+            .opacity(isDisabled ? 0.45 : 1.0)
+            trailing()
+        }
+        .hoverRowHighlight()
+
+        VStack(alignment: .leading, spacing: 4) {
+            if hasTrailingAccessory {
+                row.accessibilityElement(children: .contain)
+            } else {
+                row.accessibilityElement(children: .combine)
+            }
 
             if let footnote, !footnote.isEmpty {
                 Text(footnote)

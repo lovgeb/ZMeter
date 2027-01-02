@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 #if canImport(FoundationNetworking)
     import FoundationNetworking
@@ -25,6 +26,14 @@ public enum DirectAPIBalancePoller {
     static let openRouterCreditsURLString = "https://openrouter.ai/api/v1/credits"
     static let openRouterAuthKeyURLString = "https://openrouter.ai/api/v1/auth/key"
     static let copilotUserURLString = "https://api.github.com/copilot_internal/user"
+
+    enum OpenRouterBalanceRoute: Equatable, Sendable {
+        case credits
+        case authKey
+    }
+
+    private static let openRouterRouteCacheLock = NSLock()
+    private static var openRouterRouteCache: [String: OpenRouterBalanceRoute] = [:]
 
     public static func supports(providerKey rawProviderKey: String) -> Bool {
         let key = ProviderCatalog.normalizeProviderKey(rawProviderKey)
@@ -190,53 +199,6 @@ extension DirectAPIBalancePoller {
         let customEntry: CustomProviderEntry?
     }
 
-    static func resolvePollTargets(
-        keychain: APIKeyStoring,
-        environment: [String: String],
-        localConfigURL: URL,
-        pausedProviderKeys: Set<String>,
-        customProviders: [CustomProviderEntry] = [],
-        ghAuthTokenProvider: (() -> String?)? = nil
-    ) -> [PollTarget] {
-        let backgroundKeychain = keychain.nonInteractive
-        let normalizedPaused = Set(pausedProviderKeys.map(ProviderCatalog.normalizeProviderKey))
-        var targets: [PollTarget] = []
-        var seenProviders = Set<String>()
-
-        for providerKey in supportedProviderKeys {
-            guard !normalizedPaused.contains(providerKey) else { continue }
-            let resolved = ProviderCredentialRegistry.resolveCredential(
-                for: providerKey,
-                keychain: backgroundKeychain,
-                environment: environment,
-                localConfigURL: localConfigURL,
-                ghAuthTokenProvider: ghAuthTokenProvider
-            )
-            if let key = resolved.key, !key.isEmpty {
-                seenProviders.insert(providerKey)
-                targets.append(PollTarget(provider: providerKey, apiKey: key, customEntry: nil))
-            }
-        }
-
-        for rawEntry in customProviders {
-            guard let entry = rawEntry.sanitized,
-                  !ProviderCatalog.isReservedProviderKey(entry.key),
-                  entry.hasConfiguredEndpoint,
-                  !normalizedPaused.contains(entry.key),
-                  !seenProviders.contains(entry.key) else { continue }
-            let account = KeychainStore.providerAccount(for: entry.key)
-            if let rawKey = backgroundKeychain.readKey(account: account) {
-                let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !key.isEmpty {
-                    ZMeterLogger.registerSensitiveValue(key, forKey: account)
-                    seenProviders.insert(entry.key)
-                    targets.append(PollTarget(provider: entry.key, apiKey: key, customEntry: entry))
-                }
-            }
-        }
-        return targets
-    }
-
     static func validateSuccessStatus(_ statusCode: Int, retryAfter: TimeInterval? = nil) throws {
         switch statusCode {
         case 200 ... 299:
@@ -248,6 +210,38 @@ extension DirectAPIBalancePoller {
         default:
             throw DirectAPIBalanceError.httpStatus(statusCode)
         }
+    }
+
+    static func cachedOpenRouterRoute(for apiKey: String) -> OpenRouterBalanceRoute? {
+        let cacheKey = openRouterRouteCacheKey(for: apiKey)
+        openRouterRouteCacheLock.lock()
+        defer { openRouterRouteCacheLock.unlock() }
+        return openRouterRouteCache[cacheKey]
+    }
+
+    static func storeCachedOpenRouterRoute(_ route: OpenRouterBalanceRoute, for apiKey: String) {
+        let cacheKey = openRouterRouteCacheKey(for: apiKey)
+        openRouterRouteCacheLock.lock()
+        openRouterRouteCache[cacheKey] = route
+        openRouterRouteCacheLock.unlock()
+    }
+
+    static func invalidateCachedOpenRouterRoute(for apiKey: String) {
+        let cacheKey = openRouterRouteCacheKey(for: apiKey)
+        openRouterRouteCacheLock.lock()
+        openRouterRouteCache.removeValue(forKey: cacheKey)
+        openRouterRouteCacheLock.unlock()
+    }
+
+    static func clearOpenRouterRouteCache() {
+        openRouterRouteCacheLock.lock()
+        openRouterRouteCache.removeAll()
+        openRouterRouteCacheLock.unlock()
+    }
+
+    private static func openRouterRouteCacheKey(for apiKey: String) -> String {
+        let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        return SHA256.hash(data: Data(trimmed.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 }
 

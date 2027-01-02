@@ -30,6 +30,42 @@ enum BoundedHTTPTransport {
     }
 
     static func executeAsync(
+        request: URLRequest,
+        timeout: TimeInterval,
+        maxResponseBytes: Int,
+        redirectPolicy: BoundedHTTPRedirectPolicy,
+        configuration: URLSessionConfiguration,
+        session: URLSession? = nil
+    ) async throws -> BoundedHTTPResponse {
+        let delegate = BoundedHTTPStreamingDelegate(
+            maxResponseBytes: maxResponseBytes,
+            redirectPolicy: redirectPolicy
+        )
+        #if canImport(FoundationNetworking)
+            _ = session
+            let activeSession = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+            defer { activeSession.invalidateAndCancel() }
+            let task = activeSession.dataTask(with: request)
+        #else
+            let ownedSession: URLSession?
+            let activeSession: URLSession
+            if let session {
+                ownedSession = nil
+                activeSession = session
+            } else {
+                let created = URLSession(configuration: configuration)
+                ownedSession = created
+                activeSession = created
+            }
+            defer { ownedSession?.finishTasksAndInvalidate() }
+            let task = activeSession.dataTask(with: request)
+            task.delegate = delegate
+        #endif
+
+        return try await executeAsync(task: task, delegate: delegate, timeout: timeout)
+    }
+
+    static func executeAsync(
         task: URLSessionDataTask,
         delegate: BoundedHTTPStreamingDelegate,
         timeout: TimeInterval? = nil

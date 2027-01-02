@@ -291,23 +291,6 @@ extension AutoClawReader {
         }
     }
 
-    func rebuildCachedSummary(nowHourStamp: String, stats: inout AutoClawScanStats) {
-        var merged = AutoClawSummary()
-        cache.forEachEntry { _, entry in
-            merged.merge(
-                entry,
-                mtime: Date(timeIntervalSince1970: entry.mtime),
-                nowHourStamp: nowHourStamp
-            )
-        }
-        dailyRevision &+= 1
-        merged.dailyRevision = dailyRevision
-        cachedSummary = merged
-        cachedSummaryHourStamp = nowHourStamp
-        stats.summaryMerges += 1
-        summaryMergeCount += 1
-    }
-
     func finalizeSummary(nowHourStamp: String, fallbackLastWrite: Date?) -> AutoClawSummary {
         var result = cachedSummary ?? AutoClawSummary(dailyRevision: dailyRevision)
         if cachedSummaryHourStamp != nowHourStamp {
@@ -319,16 +302,6 @@ extension AutoClawReader {
             result.lastWrite = fallbackLastWrite
         }
         return result
-    }
-
-    func computeCurrentHourStats(nowHourStamp: String) -> ReaderHourStats? {
-        var current: ReaderHourStats?
-        for entry in cache.hot.values where entry.hourStamp == nowHourStamp && entry.hourTokens > 0 {
-            var next = current ?? ReaderHourStats()
-            next.add(ReaderHourStats(tokens: entry.hourTokens, messages: entry.hourMessages))
-            current = next
-        }
-        return current
     }
 
     func statModificationDate(at url: URL) -> Date? {

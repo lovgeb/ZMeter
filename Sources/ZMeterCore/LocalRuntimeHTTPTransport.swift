@@ -46,36 +46,15 @@ public extension LocalRuntimeCollector {
             request.setValue(value, forHTTPHeaderField: header)
         }
 
-        let delegate = BoundedHTTPStreamingDelegate(
-            maxResponseBytes: maxResponseBytes,
-            redirectPolicy: .rejectAll
-        )
-        #if canImport(FoundationNetworking)
-            let config = session?.configuration ?? makeHardenedSessionConfiguration(timeout: timeout)
-            let activeSession = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
-            defer { activeSession.invalidateAndCancel() }
-            let task = activeSession.dataTask(with: request)
-        #else
-            let ownedSession: URLSession?
-            let activeSession: URLSession
-            if let session {
-                ownedSession = nil
-                activeSession = session
-            } else {
-                let created = URLSession(configuration: makeHardenedSessionConfiguration(timeout: timeout))
-                ownedSession = created
-                activeSession = created
-            }
-            defer { ownedSession?.finishTasksAndInvalidate() }
-            let task = activeSession.dataTask(with: request)
-            task.delegate = delegate
-        #endif
-
+        let configuration = session?.configuration ?? makeHardenedSessionConfiguration(timeout: timeout)
         do {
             let response = try await BoundedHTTPTransport.executeAsync(
-                task: task,
-                delegate: delegate,
-                timeout: timeout
+                request: request,
+                timeout: timeout,
+                maxResponseBytes: maxResponseBytes,
+                redirectPolicy: .rejectAll,
+                configuration: configuration,
+                session: session
             )
             return .response(response.body, response.statusCode)
         } catch {

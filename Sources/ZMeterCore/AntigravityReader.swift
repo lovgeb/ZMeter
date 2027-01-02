@@ -36,6 +36,20 @@ struct AntigravityModelReply {
     let model: String
 }
 
+struct ColdAntigravityAggregate {
+    let generation: UInt64
+    let hourStamp: String
+    let summary: AntigravitySummary
+    let sortedModelReplies: [AntigravityModelReply]
+    let coldHourStamps: Set<String>
+    let includedColdCurrentHour: Bool
+
+    func isValid(forHourStamp nowHourStamp: String) -> Bool {
+        hourStamp == nowHourStamp
+            || (!includedColdCurrentHour && !coldHourStamps.contains(nowHourStamp))
+    }
+}
+
 struct AntigravitySummariesProbe {
     let isActive: Bool
     let openedDatabase: Bool
@@ -163,10 +177,12 @@ public final class AntigravityReader {
     var retryIDs = Set<String>()
     var dailyRevision: UInt64 = 0
     var cachedBaseSummary: AntigravitySummary?
+    var cachedColdAggregate: ColdAntigravityAggregate?
     var cachedSummaryHourStamp: String?
-    var cachedModelReplies: [AntigravityModelReply] = []
+    var cachedHotModelReplies: [AntigravityModelReply] = []
     var storedLastScanStats = AntigravityScanStats()
     var storedSummaryMergeCount = 0
+    var storedColdSummaryRebuildCount = 0
 
     let dates = ReaderDateParsers()
 
@@ -185,6 +201,12 @@ public final class AntigravityReader {
         lock.lock()
         defer { lock.unlock() }
         return storedSummaryMergeCount
+    }
+
+    var coldSummaryRebuildCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedColdSummaryRebuildCount
     }
 
     public init(

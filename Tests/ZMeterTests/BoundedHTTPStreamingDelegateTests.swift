@@ -243,3 +243,75 @@ final class BoundedHTTPStreamingDelegateTests: XCTestCase {
         }
     }
 }
+
+extension BoundedHTTPStreamingDelegateTests {
+    func testRequestLevelExecuteAsyncHandlesOwnedSessionSuccessAndReusedSessionRedirect() async throws {
+        let url = try XCTUnwrap(URL(string: "https://api.example.com/async-unified"))
+
+        let okStubID = UUID().uuidString
+        defer { StubProviderStatusURLProtocol.unregister(id: okStubID) }
+        let payload = Data(#"{"ok":true}"#.utf8)
+        StubProviderStatusURLProtocol.register(id: okStubID) { _ in
+            .response(
+                statusCode: 200,
+                headers: ["Content-Length": "\(payload.count)", "ETag": "\"async-v1\""],
+                chunks: [payload]
+            )
+        }
+        let okResponse = try await BoundedHTTPTransport.executeAsync(
+            request: makeStubRequest(url: url, stubID: okStubID, timeout: 1.0),
+            timeout: 1.0,
+            maxResponseBytes: 1024,
+            redirectPolicy: .sameHostHTTPS(maxRedirects: 2),
+            configuration: makeStubConfiguration(timeout: 1.0)
+        )
+        XCTAssertEqual(okResponse.statusCode, 200)
+        XCTAssertEqual(okResponse.etag, "\"async-v1\"")
+        XCTAssertEqual(okResponse.body, payload)
+
+        let reusedSession = makeStubSession(timeout: 5.0)
+        let redirectStubID = UUID().uuidString
+        defer { StubProviderStatusURLProtocol.unregister(id: redirectStubID) }
+        let redirectTarget = try XCTUnwrap(URL(string: "https://evil.example.com/redirect"))
+        StubProviderStatusURLProtocol.register(id: redirectStubID) { _ in
+            .redirect(statusCode: 302, location: redirectTarget)
+        }
+        do {
+            _ = try await BoundedHTTPTransport.executeAsync(
+                request: makeStubRequest(url: url, stubID: redirectStubID, timeout: 1.0),
+                timeout: 1.0,
+                maxResponseBytes: 1024,
+                redirectPolicy: .sameHostHTTPS(maxRedirects: 2),
+                configuration: reusedSession.configuration,
+                session: reusedSession
+            )
+            XCTFail("Expected disallowedRedirect")
+        } catch let error as BoundedHTTPStreamingError {
+            XCTAssertEqual(error, .disallowedRedirect)
+        }
+    }
+
+    func testRequestLevelExecuteAsyncEnforcesExplicitTimeout() async throws {
+        let url = try XCTUnwrap(URL(string: "https://api.example.com/async-timeout"))
+        let reusedSession = makeStubSession(timeout: 5.0)
+        let hangStubID = UUID().uuidString
+        defer { StubProviderStatusURLProtocol.unregister(id: hangStubID) }
+        StubProviderStatusURLProtocol.register(id: hangStubID) { _ in
+            .hang {}
+        }
+
+        do {
+            _ = try await BoundedHTTPTransport.executeAsync(
+                request: makeStubRequest(url: url, stubID: hangStubID, timeout: 5.0),
+                timeout: 0.15,
+                maxResponseBytes: 1024,
+                redirectPolicy: .rejectAll,
+                configuration: reusedSession.configuration,
+                session: reusedSession
+            )
+            XCTFail("Expected timedOut for stalled request")
+        } catch let error as BoundedHTTPStreamingError {
+            XCTAssertEqual(error, .timedOut)
+        }
+    }
+}
