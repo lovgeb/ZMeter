@@ -2732,18 +2732,15 @@ private extension BottomDockBarView {
             Section(L("Monthly image")) {
                 ForEach(Array(snapshot.months.prefix(12))) { month in
                     Button(month.title) {
-                        guard !store.isExporting else { return }
                         let subscriptions = store.subscriptions
                         let currencyContext = store.currencyDisplayContext
-                        Task {
-                            if let url = await ReportExporter.saveImage(
+                        runSaveImageTask {
+                            await ReportExporter.saveImage(
                                 month,
                                 subscriptions: subscriptions,
                                 currencyContext: currencyContext,
-                                onExportStateChange: { store.setExporting($0) }
-                            ) {
-                                store.notifyExported(url: url)
-                            }
+                                onExportStateChange: $0
+                            )
                         }
                     }
                 }
@@ -2753,21 +2750,27 @@ private extension BottomDockBarView {
             Section(L("Yearly image")) {
                 ForEach(Array(snapshot.years.prefix(5))) { year in
                     Button(year.title) {
-                        guard !store.isExporting else { return }
                         let subscriptions = store.subscriptions
                         let currencyContext = store.currencyDisplayContext
-                        Task {
-                            if let url = await ReportExporter.saveImage(
+                        runSaveImageTask {
+                            await ReportExporter.saveImage(
                                 year,
                                 subscriptions: subscriptions,
                                 currencyContext: currencyContext,
-                                onExportStateChange: { store.setExporting($0) }
-                            ) {
-                                store.notifyExported(url: url)
-                            }
+                                onExportStateChange: $0
+                            )
                         }
                     }
                 }
+            }
+        }
+    }
+
+    func runSaveImageTask(operation: @escaping @MainActor ((Bool) -> Void) async -> URL?) {
+        guard !store.isExporting else { return }
+        Task {
+            if let url = await operation({ store.setExporting($0) }) {
+                store.notifyExported(url: url)
             }
         }
     }
@@ -2893,20 +2896,14 @@ private extension BottomDockBarView {
                     ? "\(activeYear)年 " + L("Cost heatmap image (PNG)")
                     : "\(activeYear) " + L("Cost heatmap image (PNG)")
                 Button(imageTitle) {
-                    guard !store.isExporting else { return }
                     let subscriptions = store.subscriptions
                     let calendar = snapshot.calendar
                     let currencyContext = store.currencyDisplayContext
-                    Task {
-                        if let url = await SubscriptionLedgerExporter.saveImage(
-                            year: activeYear,
-                            subscriptions: subscriptions,
-                            calendar: calendar,
-                            currencyContext: currencyContext,
-                            onExportStateChange: { store.setExporting($0) }
-                        ) {
-                            store.notifyExported(url: url)
-                        }
+                    runSaveImageTask {
+                        await SubscriptionLedgerExporter.saveImage(
+                            year: activeYear, subscriptions: subscriptions, calendar: calendar,
+                            currencyContext: currencyContext, onExportStateChange: $0
+                        )
                     }
                 }
                 Button(L("Cost table (CSV)")) {

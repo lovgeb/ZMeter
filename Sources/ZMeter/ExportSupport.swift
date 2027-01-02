@@ -40,10 +40,7 @@ enum ModalPanelCoordinator {
 enum ExportPipeline {
     /// Captures a SwiftUI view into a `CGImage` at the requested display scale
     /// (defaults to 2x for sharp shareable report cards).
-    static func renderCGImage(
-        _ content: some View,
-        scale: CGFloat = 2
-    ) -> Result<CGImage, ReportExportError> {
+    static func renderCGImage(_ content: some View, scale: CGFloat = 2) -> Result<CGImage, ReportExportError> {
         let renderer = ImageRenderer(content: content)
         renderer.scale = scale
         guard let cgImage = renderer.cgImage else {
@@ -74,19 +71,13 @@ enum ExportPipeline {
     /// Renders a SwiftUI view into PNG data at the requested display scale
     /// (defaults to 2x for sharp shareable report cards), surfacing typed
     /// render or encoding failures.
-    static func renderPNGResult(
-        _ content: some View,
-        scale: CGFloat = 2
-    ) -> Result<Data, ReportExportError> {
+    static func renderPNGResult(_ content: some View, scale: CGFloat = 2) -> Result<Data, ReportExportError> {
         renderCGImage(content, scale: scale).flatMap(encodePNG)
     }
 
     /// Renders a SwiftUI view into PNG data at the requested display scale
     /// (defaults to 2x for sharp shareable report cards).
-    static func renderPNG(
-        _ content: some View,
-        scale: CGFloat = 2
-    ) -> Data? {
+    static func renderPNG(_ content: some View, scale: CGFloat = 2) -> Data? {
         try? renderPNGResult(content, scale: scale).get()
     }
 
@@ -130,12 +121,7 @@ enum ExportPipeline {
     /// Presents a save panel, builds the export payload only if confirmed, and
     /// writes it to the chosen destination.
     @discardableResult
-    static func save(
-        name: String,
-        type: UTType,
-        logPrefix: String,
-        makeData: () -> Data?
-    ) -> URL? {
+    static func save(name: String, type: UTType, logPrefix: String, makeData: () -> Data?) -> URL? {
         guard let url = savePanel(name: name, type: type), let data = makeData() else { return nil }
         return write(data, to: url, logPrefix: logPrefix)
     }
@@ -219,6 +205,23 @@ enum ExportPipeline {
     }
 }
 
+@MainActor
+enum ReportExportRenderer {
+    static func renderPNGResult(
+        clientIDs: [String], scale: CGFloat = 2, content: some View
+    ) -> Result<Data, ReportExportError> {
+        AgentIcon.prewarmSync(clientIDs: clientIDs)
+        return ExportPipeline.renderPNGResult(content, scale: scale)
+    }
+
+    static func captureCGImage(
+        clientIDs: [String], scale: CGFloat = 2, content: some View
+    ) async -> Result<CGImage, ReportExportError> {
+        await AgentIcon.prewarmAsync(clientIDs: clientIDs)
+        return ExportPipeline.renderCGImage(content, scale: scale)
+    }
+}
+
 // MARK: - Shared Light-Theme Export Card Style
 
 enum ExportCardStyle {
@@ -231,17 +234,9 @@ enum ExportCardStyle {
     static let canvasBottom = Color(red: 0.948, green: 0.956, blue: 0.970)
 
     static func formattedStamp(
-        from date: Date,
-        calendar: Calendar = .current,
-        locale: Locale? = nil,
-        chinese: Bool = prefersChinese
+        from date: Date, calendar: Calendar = .current, locale: Locale? = nil, chinese: Bool = prefersChinese
     ) -> String {
-        SharedDateFormatter.exportTimestamp(
-            for: date,
-            calendar: calendar,
-            locale: locale,
-            chinese: chinese
-        )
+        SharedDateFormatter.exportTimestamp(for: date, calendar: calendar, locale: locale, chinese: chinese)
     }
 }
 
@@ -255,10 +250,7 @@ extension ExportCardStyled {
     var cardBorder: Color { ExportCardStyle.cardBorder }
 
     func exportTableHead(
-        _ label: String,
-        width: CGFloat,
-        alignment: HorizontalAlignment = .trailing,
-        tracking: CGFloat = 0
+        _ label: String, width: CGFloat, alignment: HorizontalAlignment = .trailing, tracking: CGFloat = 0
     ) -> some View {
         Text(label)
             .font(.system(size: 8.5, weight: .semibold))
@@ -388,5 +380,16 @@ extension View {
 
     func exportCardSurface(elevated: Bool = false) -> some View {
         modifier(ExportCardSurfaceModifier(elevated: elevated))
+    }
+
+    func exportTableHeaderRule() -> some View {
+        padding(.bottom, 4)
+            .overlay(alignment: .bottom) { Rectangle().fill(ExportCardStyle.headerRule).frame(height: 0.8) }
+    }
+
+    func exportTableRowDivider(index: Int, count: Int) -> some View {
+        overlay(alignment: .bottom) {
+            if index < count - 1 { Rectangle().fill(ExportCardStyle.hairline).frame(height: 0.6) }
+        }
     }
 }

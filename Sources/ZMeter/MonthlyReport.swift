@@ -648,10 +648,7 @@ struct ReportCardView<D: ReportData>: View, ExportCardStyled {
                     exportTableHead(L("Subscription"), width: subWidth, tracking: headerTracking)
                 }
             }
-            .padding(.bottom, 4)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(headerRule).frame(height: 0.8)
-            }
+            .exportTableHeaderRule()
             VStack(spacing: 0) {
                 ForEach(Array(allRows.enumerated()), id: \.element.id) { index, agent in
                     let isZeroSubOnly = agent.tokens == 0
@@ -687,11 +684,7 @@ struct ReportCardView<D: ReportData>: View, ExportCardStyled {
                         }
                     }
                     .padding(.vertical, 6)
-                    .overlay(alignment: .bottom) {
-                        if index < allRows.count - 1 {
-                            Rectangle().fill(hairline).frame(height: 0.6)
-                        }
-                    }
+                    .exportTableRowDivider(index: index, count: allRows.count)
                 }
             }
             if let unattributed = unattributedMessages {
@@ -817,10 +810,7 @@ struct ReportCardView<D: ReportData>: View, ExportCardStyled {
                 exportTableHead(L("top agent"), width: 114, alignment: .leading, tracking: headerTracking)
                 exportTableHead(L("Tokens"), width: 74, tracking: headerTracking)
             }
-            .padding(.bottom, 4)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(headerRule).frame(height: 0.8)
-            }
+            .exportTableHeaderRule()
             VStack(spacing: 0) {
                 ForEach(Array(visible.enumerated()), id: \.element.id) { index, segment in
                     HStack(alignment: .center, spacing: 10) {
@@ -852,11 +842,7 @@ struct ReportCardView<D: ReportData>: View, ExportCardStyled {
                         exportTableCell(Fmt.tokens(segment.tokens), width: 74)
                     }
                     .padding(.vertical, 5)
-                    .overlay(alignment: .bottom) {
-                        if index < visible.count - 1 {
-                            Rectangle().fill(hairline).frame(height: 0.6)
-                        }
-                    }
+                    .exportTableRowDivider(index: index, count: visible.count)
                 }
             }
             if !rest.isEmpty {
@@ -1062,22 +1048,30 @@ enum ReportExporter {
         }
     }
 
+    private static func prepareCard<D: ReportData>(
+        for data: D,
+        subscriptions: [String: [AgentSubscription]],
+        currencyContext: CurrencyDisplayContext,
+        generatedAt: Date
+    ) -> (clientIDs: [String], card: ReportCardView<D>) {
+        (
+            Array(Set(data.agents.map(\.id)).union(subscriptions.keys)),
+            ReportCardView(
+                data: data, generatedAt: generatedAt, subscriptions: subscriptions, currencyContext: currencyContext
+            )
+        )
+    }
+
     static func captureCGImage(
         for data: some ReportData,
         subscriptions: [String: [AgentSubscription]] = [:],
         currencyContext: CurrencyDisplayContext = .usdFallback,
         generatedAt: Date = Date()
     ) async -> Result<CGImage, ReportExportError> {
-        let clientIDs = Array(Set(data.agents.map(\.id)).union(subscriptions.keys))
-        await AgentIcon.prewarmAsync(clientIDs: clientIDs)
-        return ExportPipeline.renderCGImage(
-            ReportCardView(
-                data: data,
-                generatedAt: generatedAt,
-                subscriptions: subscriptions,
-                currencyContext: currencyContext
-            )
+        let (clientIDs, card) = prepareCard(
+            for: data, subscriptions: subscriptions, currencyContext: currencyContext, generatedAt: generatedAt
         )
+        return await ReportExportRenderer.captureCGImage(clientIDs: clientIDs, content: card)
     }
 
     private static func renderPNGData(
@@ -1085,16 +1079,10 @@ enum ReportExporter {
         subscriptions: [String: [AgentSubscription]] = [:],
         currencyContext: CurrencyDisplayContext = .usdFallback
     ) -> Result<Data, ReportExportError> {
-        let clientIDs = Array(Set(data.agents.map(\.id)).union(subscriptions.keys))
-        AgentIcon.prewarmSync(clientIDs: clientIDs)
-        return ExportPipeline.renderPNGResult(
-            ReportCardView(
-                data: data,
-                generatedAt: Date(),
-                subscriptions: subscriptions,
-                currencyContext: currencyContext
-            )
+        let (clientIDs, card) = prepareCard(
+            for: data, subscriptions: subscriptions, currencyContext: currencyContext, generatedAt: Date()
         )
+        return ReportExportRenderer.renderPNGResult(clientIDs: clientIDs, content: card)
     }
 
     #if DEBUG
