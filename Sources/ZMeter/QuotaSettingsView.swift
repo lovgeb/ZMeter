@@ -16,6 +16,7 @@ struct QuotaSettingsView: View {
     var searchQuery: String = ""
     var onSelectSearchResult: ((SettingsSearchResult) -> Void)?
     var onBodyEvaluation: (@MainActor () -> Void)?
+    var onSearchEvaluation: (@MainActor () -> Void)?
 
     @State private var showAllMenuBarCandidates = false
     @State private var showAvailableTopBarProviders = false
@@ -46,24 +47,20 @@ struct QuotaSettingsView: View {
         return VStack(alignment: .leading, spacing: 16) {
             if !trimmedQuery.isEmpty {
                 DualStoreObserverView<SettingsStore, QuotaStore, _> {
-                    let results = SettingsSearchIndex.search(
-                        query: trimmedQuery,
+                    QuotaSettingsSearchContentView(
+                        input: SettingsSearchInputSnapshot(
+                            trimmedQuery: trimmedQuery,
+                            hasHiddenProviders: !store.quotaSettings.hiddenProviderKeys.isEmpty,
+                            chinese: prefersChinese,
+                            customProviders: store.quotaSettings.customProviders,
+                            detectedQuotas: store.quotas
+                        ),
                         customProviders: store.quotaSettings.customProviders,
                         detectedQuotas: store.quotas,
-                        hasHiddenProviders: !store.quotaSettings.hiddenProviderKeys.isEmpty
+                        onSearchEvaluation: onSearchEvaluation,
+                        onSelect: handleSearchResultSelection
                     )
-                    SettingsSearchResultsView(results: results) { result in
-                        if let onSelectSearchResult {
-                            onSelectSearchResult(result)
-                        } else {
-                            if let providerKey = result.providerKey {
-                                store.settingsExpandedProviderKey = providerKey
-                            }
-                            store.selectedSettingsTab = result.tab
-                            store.pendingSettingsSectionAnchor = result.anchor
-                            store.clearSettingsSearch()
-                        }
-                    }
+                    .equatable()
                 }
             } else {
                 switch selectedTab {
@@ -85,6 +82,19 @@ struct QuotaSettingsView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func handleSearchResultSelection(_ result: SettingsSearchResult) {
+        if let onSelectSearchResult {
+            onSelectSearchResult(result)
+        } else {
+            if let providerKey = result.providerKey {
+                store.settingsExpandedProviderKey = providerKey
+            }
+            store.selectedSettingsTab = result.tab
+            store.pendingSettingsSectionAnchor = result.anchor
+            store.clearSettingsSearch()
         }
     }
 
@@ -2314,5 +2324,75 @@ private struct StatusBarStyleMenuButton: View {
             }
         })
         return items
+    }
+}
+
+/// Equatable snapshot of the only store inputs that affect Settings search results.
+struct SettingsSearchInputSnapshot: Equatable, Sendable {
+    struct CustomProviderInput: Equatable, Sendable {
+        let key: String
+        let displayName: String
+    }
+
+    struct DetectedQuotaInput: Equatable, Sendable {
+        let canonicalKey: String
+        let provider: String
+        let accountKey: String
+    }
+
+    let trimmedQuery: String
+    let hasHiddenProviders: Bool
+    let chinese: Bool
+    let customProviders: [CustomProviderInput]
+    let nonCatalogDetectedQuotas: [DetectedQuotaInput]
+
+    init(
+        trimmedQuery: String,
+        hasHiddenProviders: Bool,
+        chinese: Bool,
+        customProviders: [CustomProviderEntry],
+        detectedQuotas: [ProviderQuota]
+    ) {
+        self.trimmedQuery = trimmedQuery
+        self.hasHiddenProviders = hasHiddenProviders
+        self.chinese = chinese
+        self.customProviders = customProviders.map {
+            CustomProviderInput(key: $0.key, displayName: $0.displayName)
+        }
+        let catalogKeys = SettingsSearchIndex.catalogKeys
+        nonCatalogDetectedQuotas = detectedQuotas.compactMap { quota in
+            guard !catalogKeys.contains(quota.canonicalKey) else { return nil }
+            return DetectedQuotaInput(
+                canonicalKey: quota.canonicalKey,
+                provider: quota.provider,
+                accountKey: quota.accountKey
+            )
+        }
+    }
+}
+
+/// Isolates Settings search evaluation behind `EquatableView` so unrelated
+/// `SettingsStore` and `QuotaStore` mutations skip re-running `SettingsSearchIndex.search`.
+private struct QuotaSettingsSearchContentView: View, Equatable {
+    let input: SettingsSearchInputSnapshot
+    let customProviders: [CustomProviderEntry]
+    let detectedQuotas: [ProviderQuota]
+    let onSearchEvaluation: (@MainActor () -> Void)?
+    let onSelect: (SettingsSearchResult) -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.input == rhs.input
+    }
+
+    var body: some View {
+        onSearchEvaluation?()
+        let results = SettingsSearchIndex.search(
+            query: input.trimmedQuery,
+            customProviders: customProviders,
+            detectedQuotas: detectedQuotas,
+            hasHiddenProviders: input.hasHiddenProviders,
+            chinese: input.chinese
+        )
+        return SettingsSearchResultsView(results: results, onSelect: onSelect)
     }
 }
