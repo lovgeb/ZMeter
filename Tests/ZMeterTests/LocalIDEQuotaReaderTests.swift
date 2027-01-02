@@ -109,16 +109,18 @@ final class LocalIDEQuotaReaderTests: XCTestCase {
 
         let now = Date(timeIntervalSince1970: 1_776_693_600)
         let outcome = WindsurfLocalQuotaReader.readQuota(at: dbURL, now: now)
-        let snapshot = try outcome.get()
+        guard case let .quota(quota, metadata) = outcome else {
+            return XCTFail("Expected Windsurf quota result, got \(outcome)")
+        }
 
-        XCTAssertEqual(snapshot.quota.canonicalKey, "windsurf")
-        XCTAssertEqual(snapshot.quota.plan, "Pro")
-        XCTAssertEqual(snapshot.quota.sessionRemainingPercent, 72)
-        XCTAssertEqual(snapshot.quota.weeklyRemainingPercent, 85)
-        XCTAssertEqual(snapshot.quota.metrics.map(\.label), ["Daily", "Weekly", "Messages", "Flow Actions"])
-        XCTAssertNotNil(snapshot.quota.metrics.first?.resetsAt)
-        XCTAssertEqual(snapshot.metadata.sourcePath, dbURL.path(percentEncoded: false))
-        XCTAssertNil(snapshot.metadata.error)
+        XCTAssertEqual(quota.canonicalKey, "windsurf")
+        XCTAssertEqual(quota.plan, "Pro")
+        XCTAssertEqual(quota.sessionRemainingPercent, 72)
+        XCTAssertEqual(quota.weeklyRemainingPercent, 85)
+        XCTAssertEqual(quota.metrics.map(\.label), ["Daily", "Weekly", "Messages", "Flow Actions"])
+        XCTAssertNotNil(quota.metrics.first?.resetsAt)
+        XCTAssertEqual(metadata.sourcePath, dbURL.standardizedFileURL.path(percentEncoded: false))
+        XCTAssertNil(metadata.error)
     }
 
     func testWindsurfReaderDetectsEncryptedStateWithoutKeychain() throws {
@@ -133,12 +135,11 @@ final class LocalIDEQuotaReaderTests: XCTestCase {
         )
 
         let outcome = WindsurfLocalQuotaReader.readQuota(at: dbURL)
-        switch outcome {
-        case .success:
-            XCTFail("Expected encryptedState error")
-        case let .failure(error):
-            XCTAssertEqual(error, .encryptedState)
+        guard case let .encrypted(metadata) = outcome else {
+            return XCTFail("Expected encrypted result, got \(outcome)")
         }
+        XCTAssertEqual(metadata.state, .encrypted)
+        XCTAssertEqual(metadata.error, .encrypted(providerKey: "windsurf"))
     }
 
     func testWindsurfReaderHandlesMissingAndMalformedFiles() throws {
@@ -146,18 +147,19 @@ final class LocalIDEQuotaReaderTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let missingURL = tempDir.appending(component: "missing.vscdb")
-        if case let .failure(error) = WindsurfLocalQuotaReader.readQuota(at: missingURL) {
-            XCTAssertEqual(error, .missingLocalState)
+        if case let .missing(metadata) = WindsurfLocalQuotaReader.readQuota(at: missingURL) {
+            XCTAssertEqual(metadata.state, .missing)
+            XCTAssertEqual(metadata.error, .missing(providerKey: "windsurf"))
         } else {
-            XCTFail("Expected missingLocalState error")
+            XCTFail("Expected missing result")
         }
 
         let corruptURL = tempDir.appending(component: "corrupt.vscdb")
         try Data("not-a-sqlite-file".utf8).write(to: corruptURL)
-        if case let .failure(error) = WindsurfLocalQuotaReader.readQuota(at: corruptURL) {
-            XCTAssertEqual(error, .malformedData)
+        if case let .unreadable(metadata) = WindsurfLocalQuotaReader.readQuota(at: corruptURL) {
+            XCTAssertNotNil(metadata.error)
         } else {
-            XCTFail("Expected malformedData error")
+            XCTFail("Expected unreadable result")
         }
     }
 

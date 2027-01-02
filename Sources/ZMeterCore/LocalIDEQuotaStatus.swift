@@ -32,6 +32,25 @@ public struct LocalIDEQuotaMetadata: Equatable, Sendable {
         self.state = state
     }
 
+    /// Returns a typed error when `state` is non-healthy, or `nil` when healthy.
+    public var error: LocalIDEQuotaError? {
+        switch state {
+        case .healthy:
+            nil
+        case .missing:
+            .missing(providerKey: providerKey)
+        case .encrypted:
+            .encrypted(providerKey: providerKey)
+        case let .unreadable(detail):
+            .unreadable(providerKey: providerKey, detail: detail)
+        }
+    }
+
+    /// Alias for `summary` describing the parsed local quota metric set.
+    public var metricsSummary: String? {
+        summary
+    }
+
     /// Returns `sourcePath` with the current user's home directory abbreviated to `~`.
     public var displaySourcePath: String? {
         guard let sourcePath, !sourcePath.isEmpty else { return nil }

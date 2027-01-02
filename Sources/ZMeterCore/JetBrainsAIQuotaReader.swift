@@ -109,11 +109,15 @@ public enum JetBrainsAIQuotaReader {
         var candidates: [QuotaFileCandidate] = []
 
         for root in configRoots {
+            guard POSIXFileSecurity.statVerifiedDirectory(
+                path: root.path(percentEncoded: false),
+                followSymlinks: false
+            ) != nil else { continue }
             let rootName = root.lastPathComponent
             let requiresAndroidPrefix = rootName.caseInsensitiveCompare("Google") == .orderedSame
             guard let children = try? fileManager.contentsOfDirectory(
                 at: root,
-                includingPropertiesForKeys: [.isDirectoryKey],
+                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
                 options: [.skipsHiddenFiles]
             ) else { continue }
 
@@ -122,13 +126,23 @@ public enum JetBrainsAIQuotaReader {
                 if requiresAndroidPrefix, !dirName.hasPrefix("AndroidStudio") {
                     continue
                 }
-                let xmlURL = dir
-                    .appending(component: "options", directoryHint: .isDirectory)
-                    .appending(component: "AIAssistantQuotaManager2.xml")
-                let xmlPath = xmlURL.path(percentEncoded: false)
-                guard fileManager.isReadableFile(atPath: xmlPath),
-                      let attrs = try? fileManager.attributesOfItem(atPath: xmlPath),
-                      let modifiedAt = attrs[.modificationDate] as? Date else { continue }
+                guard POSIXFileSecurity.statVerifiedDirectory(
+                    path: dir.path(percentEncoded: false),
+                    followSymlinks: false
+                ) != nil else { continue }
+                let optionsDir = dir.appending(component: "options", directoryHint: .isDirectory)
+                guard POSIXFileSecurity.statVerifiedDirectory(
+                    path: optionsDir.path(percentEncoded: false),
+                    followSymlinks: false
+                ) != nil else { continue }
+                let xmlURL = optionsDir.appending(component: "AIAssistantQuotaManager2.xml")
+                guard let metadata = BoundedFileReader.readMetadata(at: xmlURL, followSymlinks: false) else {
+                    continue
+                }
+                let modifiedAt = Date(
+                    timeIntervalSince1970: Double(metadata.mtimeSeconds)
+                        + Double(metadata.mtimeNanoseconds) / 1_000_000_000
+                )
                 candidates.append(QuotaFileCandidate(
                     ideDirectoryName: dirName,
                     xmlURL: xmlURL,
@@ -194,19 +208,20 @@ public enum JetBrainsAIQuotaReader {
     }
 
     static func parseQuotaXML(at url: URL) throws -> ParsedQuotaState {
-        let path = url.path(percentEncoded: false)
-        let attrs = try FileManager.default.attributesOfItem(atPath: path)
-        if let size = (attrs[.size] as? NSNumber)?.intValue, size > maxXMLBytes {
-            throw ReaderError.fileTooLarge
+        guard let data = BoundedFileReader.readData(
+            at: url,
+            maxBytes: maxXMLBytes,
+            followSymlinks: false
+        ) else {
+            throw ReaderError.unreadableXML
         }
-        let data = try Data(contentsOf: url)
-        guard data.count <= maxXMLBytes else { throw ReaderError.fileTooLarge }
         return try parseQuotaXMLData(data)
     }
 
     static func parseQuotaXMLData(_ data: Data) throws -> ParsedQuotaState {
         let delegate = QuotaXMLParserDelegate()
         let parser = XMLParser(data: data)
+        parser.shouldResolveExternalEntities = false
         parser.delegate = delegate
         guard parser.parse() else {
             throw ReaderError.unreadableXML
@@ -247,8 +262,8 @@ public enum JetBrainsAIQuotaReader {
     }
 
     private static func parseTopUpCredits(from json: [String: Any]) -> Double? {
-        if let tariff = json["tariffQuota"] as? [String: Any],
-           let available = parseDouble(tariff["available"]),
+        if let topUp = json["topUpQuota"] as? [String: Any],
+           let available = parseDouble(topUp["available"]),
            available > 0
         {
             return available

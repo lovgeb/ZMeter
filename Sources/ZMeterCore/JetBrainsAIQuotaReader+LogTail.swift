@@ -1,3 +1,8 @@
+#if canImport(Darwin)
+    import Darwin
+#elseif canImport(Glibc)
+    import Glibc
+#endif
 import Foundation
 
 extension JetBrainsAIQuotaReader {
@@ -6,16 +11,20 @@ extension JetBrainsAIQuotaReader {
         xmlModifiedAt: Date,
         logRoots: [URL]
     ) -> LogQuotaUpdate? {
-        let fileManager = FileManager.default
         var newestUpdate: LogQuotaUpdate?
 
         for root in logRoots {
-            let logURL = root
-                .appending(component: ideDirectoryName, directoryHint: .isDirectory)
-                .appending(component: "idea.log")
-            let logPath = logURL.path(percentEncoded: false)
-            guard fileManager.isReadableFile(atPath: logPath),
-                  let tail = readBoundedTail(at: logURL, maxBytes: maxLogTailBytes),
+            guard POSIXFileSecurity.statVerifiedDirectory(
+                path: root.path(percentEncoded: false),
+                followSymlinks: false
+            ) != nil else { continue }
+            let ideLogDir = root.appending(component: ideDirectoryName, directoryHint: .isDirectory)
+            guard POSIXFileSecurity.statVerifiedDirectory(
+                path: ideLogDir.path(percentEncoded: false),
+                followSymlinks: false
+            ) != nil else { continue }
+            let logURL = ideLogDir.appending(component: "idea.log")
+            guard let tail = readBoundedTail(at: logURL, maxBytes: maxLogTailBytes),
                   let update = parseLogTail(tail, newerThan: xmlModifiedAt) else { continue }
             if let existing = newestUpdate {
                 if update.timestamp > existing.timestamp {
@@ -29,24 +38,64 @@ extension JetBrainsAIQuotaReader {
     }
 
     static func readBoundedTail(at url: URL, maxBytes: Int) -> String? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? handle.close() }
-        guard let fileSize = try? handle.seekToEnd() else { return nil }
-        let limit = UInt64(max(0, maxBytes))
-        let offset = fileSize > limit ? fileSize - limit : 0
-        do {
-            try handle.seek(toOffset: offset)
-            let data = try handle.readToEnd() ?? Data()
-            var start = data.startIndex
-            if offset > 0 {
-                while start < data.endIndex, (data[start] & 0xC0) == 0x80 {
-                    start = data.index(after: start)
-                }
-            }
-            return String(bytes: data[start...], encoding: .utf8)
-        } catch {
+        guard url.isFileURL, maxBytes > 0 else { return nil }
+        let path = POSIXFileSecurity.trimmedTrailingSlash(url.path(percentEncoded: false))
+        let flags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC
+        guard case let .opened(opened) = POSIXFileSecurity.openVerified(
+            path: path,
+            flags: flags,
+            expectedType: .regularFile
+        ) else {
             return nil
         }
+        defer { close(opened.fileDescriptor) }
+
+        let fileSize = max(Int64(0), Int64(opened.fileStat.st_size))
+        let limit = Int64(maxBytes)
+        let offset = fileSize > limit ? fileSize - limit : 0
+        guard let data = readBytesFromOffset(
+            fileDescriptor: opened.fileDescriptor,
+            offset: offset,
+            maxBytes: maxBytes
+        ) else {
+            return nil
+        }
+
+        var start = data.startIndex
+        if offset > 0 {
+            while start < data.endIndex, (data[start] & 0xC0) == 0x80 {
+                start = data.index(after: start)
+            }
+        }
+        return String(bytes: data[start...], encoding: .utf8)
+    }
+
+    private static func readBytesFromOffset(
+        fileDescriptor: Int32,
+        offset: Int64,
+        maxBytes: Int
+    ) -> Data? {
+        let chunkSize = min(maxBytes, BoundedFileReader.defaultChunkSize)
+        var chunk = [UInt8](repeating: 0, count: max(1, chunkSize))
+        var result = Data()
+        result.reserveCapacity(min(maxBytes, chunkSize))
+
+        while result.count < maxBytes {
+            let remaining = maxBytes - result.count
+            let toRead = min(chunk.count, remaining)
+            let currentOffset = offset + Int64(result.count)
+            let bytesRead = pread(fileDescriptor, &chunk, toRead, off_t(currentOffset))
+            if bytesRead > 0 {
+                result.append(chunk, count: bytesRead)
+            } else if bytesRead == 0 {
+                break
+            } else if errno == EINTR {
+                continue
+            } else {
+                return nil
+            }
+        }
+        return result
     }
 
     static func parseLogTail(_ content: String, newerThan baseline: Date) -> LogQuotaUpdate? {

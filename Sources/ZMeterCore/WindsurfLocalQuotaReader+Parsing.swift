@@ -93,11 +93,17 @@ extension WindsurfLocalQuotaReader {
             from: payload,
             nestedKeys: ["messages", "messageCredits", "promptCredits", "prompt_credits"],
             usedKeys: ["usedPromptCredits", "used_prompt_credits", "usedMessageCredits"],
-            remainingKeys: ["remainingPromptCredits", "remaining_prompt_credits", "remainingMessageCredits"],
+            remainingKeys: [
+                "remainingPromptCredits",
+                "remaining_prompt_credits",
+                "remainingMessageCredits",
+                "promptCreditsLeft"
+            ],
             limitKeys: [
                 "availablePromptCredits",
                 "available_prompt_credits",
                 "totalPromptCredits",
+                "promptCreditsTotal",
                 "messageCreditLimit"
             ]
         )
@@ -108,11 +114,17 @@ extension WindsurfLocalQuotaReader {
             from: payload,
             nestedKeys: ["flowActions", "flowCredits", "flow_credits", "flowActionCredits"],
             usedKeys: ["usedFlowCredits", "used_flow_credits", "usedFlowActionCredits"],
-            remainingKeys: ["remainingFlowCredits", "remaining_flow_credits", "remainingFlowActionCredits"],
+            remainingKeys: [
+                "remainingFlowCredits",
+                "remaining_flow_credits",
+                "remainingFlowActionCredits",
+                "flowActionCreditsLeft"
+            ],
             limitKeys: [
                 "availableFlowCredits",
                 "available_flow_credits",
                 "totalFlowCredits",
+                "flowActionCreditsTotal",
                 "flowActionCreditLimit"
             ]
         )
