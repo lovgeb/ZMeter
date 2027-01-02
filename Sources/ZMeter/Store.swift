@@ -2402,13 +2402,31 @@ final class Store: ObservableObject {
         let health = quotaHealth
         let lastFetch = lastSuccessfulQuotaFetch
         let currentError = errorMessage
-        return Task { @MainActor in
-            await ZMeterLogger.shared.copyDiagnosticsToPasteboard(
+        return Task { @MainActor [weak self] in
+            let bundle = await ZMeterLogger.shared.copyDiagnosticsToPasteboard(
                 quotaHealth: health,
                 lastSuccessfulQuotaFetch: lastFetch,
                 errorMessage: currentError
             )
+            guard let self else { return bundle }
+            let notice = ExportNotice(copiedLabel: L("diagnostics"))
+            presentExportNotice(notice)
+            announceClipboardNotice(notice)
+            return bundle
         }
+    }
+
+    private func announceClipboardNotice(_ notice: ExportNotice) {
+        guard let app = NSApp else { return }
+        let message = ExportNoticeBanner.message(for: notice)
+        NSAccessibility.post(
+            element: app,
+            notification: .announcementRequested,
+            userInfo: [
+                .announcement: message,
+                .priority: NSAccessibilityPriorityLevel.high.rawValue
+            ]
+        )
     }
 
     func openTroubleshootingGuide() {

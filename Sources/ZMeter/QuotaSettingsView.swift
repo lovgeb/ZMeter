@@ -606,23 +606,14 @@ struct QuotaSettingsView: View {
                     .foregroundStyle(Color.secondary.opacity(0.82))
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
-                Button {
-                    store.openLogs()
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "doc.text")
-                            .font(.system(size: 9, weight: .medium))
-                        Text(L("Open Logs"))
-                            .font(ZType.microSemibold)
+                HStack(spacing: 6) {
+                    diagnosticsFooterButton(iconName: "doc.text", title: L("Open Logs")) {
+                        store.openLogs()
                     }
-                    .foregroundStyle(.primary)
+                    diagnosticsFooterButton(iconName: "doc.on.clipboard", title: L("Copy Diagnostics")) {
+                        store.copyDiagnostics()
+                    }
                 }
-                .buttonStyle(HoverPillButtonStyle(
-                    horizontalPadding: 6,
-                    verticalPadding: 2.5,
-                    cornerRadius: 5,
-                    baseOpacity: 0.08
-                ))
             }
             if store.quotaHealth.hasFailure {
                 Text(store.quotaHealth.failureSummary())
@@ -641,6 +632,30 @@ struct QuotaSettingsView: View {
                     .foregroundStyle(Color.secondary.opacity(0.76))
             }
         }
+    }
+
+    private func diagnosticsFooterButton(
+        iconName: String,
+        title: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Image(systemName: iconName)
+                    .font(.system(size: 9, weight: .medium))
+                Text(title)
+                    .font(ZType.microSemibold)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .buttonStyle(HoverPillButtonStyle(
+            horizontalPadding: 6,
+            verticalPadding: 2.5,
+            cornerRadius: 5,
+            baseOpacity: 0.08
+        ))
     }
 
     private func portablePreferencesSection() -> some View {

@@ -378,6 +378,7 @@ private let baseZhMap: [String: String] = [
     "Open Logs": "打开日志",
     "Help": "帮助",
     "Copy Diagnostics": "复制诊断信息",
+    "diagnostics": "诊断信息",
     "Troubleshooting Guide": "故障排查指南",
     "CLI not found": "未找到 CLI",
     "expired credentials": "凭据已过期",
