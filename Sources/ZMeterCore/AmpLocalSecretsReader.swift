@@ -10,13 +10,11 @@ public enum AmpLocalSecretsReader {
     /// Reads an Amp API key from `secretsURL` and registers any resolved secret with `ZMeterLogger`.
     public static func readAPIKey(at secretsURL: URL = defaultSecretsURL) -> String? {
         guard let data = BoundedFileReader.readData(
-            at: secretsURL,
-            maxBytes: BoundedFileReader.maxLocalConfigBytes
-        ),
-            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return nil }
-
-        guard let token = extractAPIKey(from: json) else { return nil }
+                  at: secretsURL,
+                  maxBytes: BoundedFileReader.maxLocalConfigBytes
+              ),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let token = extractAPIKey(from: json) else { return nil }
         ZMeterLogger.registerSensitiveValue(token, forKey: KeychainStore.providerAccount(for: "amp"))
         return token
     }

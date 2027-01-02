@@ -201,47 +201,58 @@ private extension DirectAPIBalancePoller {
         for container in containers {
             for key in keys {
                 guard let dict = container[key] as? [String: Any] else { continue }
-                let itemReset = parseZedDate(dict["resets_at"] ?? dict["resetsAt"]) ?? resetsAt
-                if dict["unlimited"] as? Bool == true {
-                    return QuotaMetricItem(
-                        label: label,
-                        remainingPercent: 100.0,
-                        remainingLabel: "Unlimited",
-                        resetsAt: itemReset
-                    )
-                }
-                let limit = zedDouble(from: dict, keys: ["limit", "max", "allowance", "total"])
-                let remaining = zedDouble(from: dict, keys: ["remaining", "left", "available"])
-                let used = zedDouble(from: dict, keys: ["used", "count", "spent"])
-
-                if let limit, limit > 0 {
-                    let effectiveRemaining: Double
-                    if let remaining {
-                        effectiveRemaining = max(0, remaining)
-                    } else if let used {
-                        effectiveRemaining = max(0, limit - used)
-                    } else {
-                        continue
-                    }
-                    let pct = SafeNumerics.clampedPercent((effectiveRemaining / limit) * 100.0)
-                    let remInt = Int(effectiveRemaining.rounded())
-                    let limInt = Int(limit.rounded())
-                    return QuotaMetricItem(
-                        label: label,
-                        remainingPercent: pct,
-                        remainingLabel: "\(remInt) / \(limInt)",
-                        resetsAt: itemReset
-                    )
-                }
-                if let used {
-                    return QuotaMetricItem(
-                        label: label,
-                        remainingPercent: nil,
-                        remainingLabel: "\(Int(max(0, used).rounded())) used",
-                        resetsAt: itemReset
-                    )
+                if let metric = buildZedCountMetric(from: dict, label: label, fallbackReset: resetsAt) {
+                    return metric
                 }
             }
+        }
+        return nil
+    }
+
+    static func buildZedCountMetric(
+        from dict: [String: Any],
+        label: String,
+        fallbackReset: Date?
+    ) -> QuotaMetricItem? {
+        let itemReset = parseZedDate(dict["resets_at"] ?? dict["resetsAt"]) ?? fallbackReset
+        if dict["unlimited"] as? Bool == true {
+            return QuotaMetricItem(
+                label: label,
+                remainingPercent: 100.0,
+                remainingLabel: "Unlimited",
+                resetsAt: itemReset
+            )
+        }
+        let limit = zedDouble(from: dict, keys: ["limit", "max", "allowance", "total"])
+        let remaining = zedDouble(from: dict, keys: ["remaining", "left", "available"])
+        let used = zedDouble(from: dict, keys: ["used", "count", "spent"])
+
+        if let limit, limit > 0 {
+            let effectiveRemaining: Double
+            if let remaining {
+                effectiveRemaining = max(0, remaining)
+            } else if let used {
+                effectiveRemaining = max(0, limit - used)
+            } else {
+                return nil
+            }
+            let pct = SafeNumerics.clampedPercent((effectiveRemaining / limit) * 100.0)
+            let remInt = Int(effectiveRemaining.rounded())
+            let limInt = Int(limit.rounded())
+            return QuotaMetricItem(
+                label: label,
+                remainingPercent: pct,
+                remainingLabel: "\(remInt) / \(limInt)",
+                resetsAt: itemReset
+            )
+        }
+        if let used {
+            return QuotaMetricItem(
+                label: label,
+                remainingPercent: nil,
+                remainingLabel: "\(Int(max(0, used).rounded())) used",
+                resetsAt: itemReset
+            )
         }
         return nil
     }

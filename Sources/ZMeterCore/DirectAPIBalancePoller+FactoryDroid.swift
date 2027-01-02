@@ -113,22 +113,61 @@ private extension DirectAPIBalancePoller {
         }
     }
 
+    struct FactoryWindowSpec {
+        let keys: [String]
+        let label: String
+        let duration: TimeInterval?
+        let isSession: Bool
+        let isWeekly: Bool
+    }
+
+    struct FactoryWindowClassification {
+        let label: String
+        let duration: TimeInterval?
+        let isSession: Bool
+        let isWeekly: Bool
+    }
+
     static func collectNamedWindows(
         from payload: [String: Any],
         into state: inout FactoryDroidParseState
     ) {
-        let specs: [(keys: [String], label: String, duration: TimeInterval?, isSession: Bool, isWeekly: Bool)] = [
-            (
-                ["fiveHour", "five_hour", "5h", "session", "shortWindow"],
-                "5h Window",
-                QuotaWindowDuration.session,
-                true,
-                false
+        let specs: [FactoryWindowSpec] = [
+            FactoryWindowSpec(
+                keys: ["fiveHour", "five_hour", "5h", "session", "shortWindow"],
+                label: "5h Window",
+                duration: QuotaWindowDuration.session,
+                isSession: true,
+                isWeekly: false
             ),
-            (["weekly", "sevenDay", "seven_day", "7d"], "Weekly", QuotaWindowDuration.weekly, false, true),
-            (["monthly", "thirtyDay", "thirty_day", "30d", "billingCycle"], "Monthly", nil, false, false),
-            (["standard", "standardPool", "standard_pool"], "Standard", nil, false, false),
-            (["premium", "premiumPool", "premium_pool"], "Premium", nil, false, false)
+            FactoryWindowSpec(
+                keys: ["weekly", "sevenDay", "seven_day", "7d"],
+                label: "Weekly",
+                duration: QuotaWindowDuration.weekly,
+                isSession: false,
+                isWeekly: true
+            ),
+            FactoryWindowSpec(
+                keys: ["monthly", "thirtyDay", "thirty_day", "30d", "billingCycle"],
+                label: "Monthly",
+                duration: nil,
+                isSession: false,
+                isWeekly: false
+            ),
+            FactoryWindowSpec(
+                keys: ["standard", "standardPool", "standard_pool"],
+                label: "Standard",
+                duration: nil,
+                isSession: false,
+                isWeekly: false
+            ),
+            FactoryWindowSpec(
+                keys: ["premium", "premiumPool", "premium_pool"],
+                label: "Premium",
+                duration: nil,
+                isSession: false,
+                isWeekly: false
+            )
         ]
         for spec in specs {
             for key in spec.keys {
@@ -162,24 +201,34 @@ private extension DirectAPIBalancePoller {
     static func classifyFactoryWindow(
         lowered: String,
         rawName: String
-    ) -> (label: String, duration: TimeInterval?, isSession: Bool, isWeekly: Bool) {
+    ) -> FactoryWindowClassification {
         if lowered.contains("5h") || lowered.contains("five") || lowered.contains("session") {
-            return ("5h Window", QuotaWindowDuration.session, true, false)
+            return FactoryWindowClassification(
+                label: "5h Window",
+                duration: QuotaWindowDuration.session,
+                isSession: true,
+                isWeekly: false
+            )
         }
         if lowered.contains("week") || lowered.contains("7d") || lowered.contains("seven") {
-            return ("Weekly", QuotaWindowDuration.weekly, false, true)
+            return FactoryWindowClassification(
+                label: "Weekly",
+                duration: QuotaWindowDuration.weekly,
+                isSession: false,
+                isWeekly: true
+            )
         }
         if lowered.contains("month") || lowered.contains("30d") || lowered.contains("cycle") {
-            return ("Monthly", nil, false, false)
+            return FactoryWindowClassification(label: "Monthly", duration: nil, isSession: false, isWeekly: false)
         }
         if lowered.contains("standard") {
-            return ("Standard", nil, false, false)
+            return FactoryWindowClassification(label: "Standard", duration: nil, isSession: false, isWeekly: false)
         }
         if lowered.contains("premium") {
-            return ("Premium", nil, false, false)
+            return FactoryWindowClassification(label: "Premium", duration: nil, isSession: false, isWeekly: false)
         }
         let fallback = rawName.isEmpty ? "Usage" : rawName
-        return (fallback, nil, false, false)
+        return FactoryWindowClassification(label: fallback, duration: nil, isSession: false, isWeekly: false)
     }
 
     static func buildFactoryWindowMetric(
@@ -187,62 +236,46 @@ private extension DirectAPIBalancePoller {
         dict: [String: Any],
         duration: TimeInterval?
     ) -> QuotaMetricItem? {
+        guard let remainingPercent = resolveFactoryRemainingPercent(from: dict) else { return nil }
         let resetsAt = parseFactoryDate(
             dict["resetsAt"] ?? dict["resets_at"] ?? dict["resetAt"] ?? dict["reset_at"] ?? dict["nextReset"]
         )
+        return QuotaMetricItem(
+            label: label,
+            remainingPercent: remainingPercent,
+            remainingLabel: nil,
+            resetsAt: resetsAt,
+            windowDuration: duration
+        )
+    }
+
+    static func resolveFactoryRemainingPercent(from dict: [String: Any]) -> Double? {
         if let pctRemaining = extractDouble(
             from: dict,
             keys: ["remainingPercent", "remaining_percent", "percentRemaining", "percent_remaining"]
         ) {
-            return QuotaMetricItem(
-                label: label,
-                remainingPercent: SafeNumerics.clampedPercent(pctRemaining),
-                remainingLabel: nil,
-                resetsAt: resetsAt,
-                windowDuration: duration
-            )
+            return SafeNumerics.clampedPercent(pctRemaining)
         }
         if let pctUsed = extractDouble(
             from: dict,
             keys: ["usedPercent", "used_percent", "percentUsed", "percent_used"]
         ) {
-            return QuotaMetricItem(
-                label: label,
-                remainingPercent: SafeNumerics.clampedPercent(100.0 - pctUsed),
-                remainingLabel: nil,
-                resetsAt: resetsAt,
-                windowDuration: duration
-            )
+            return SafeNumerics.clampedPercent(100.0 - pctUsed)
         }
         let limit = extractDouble(from: dict, keys: ["limit", "total", "allowance", "max", "quota"])
         let remaining = extractDouble(from: dict, keys: ["remaining", "left", "available"])
         let used = extractDouble(from: dict, keys: ["used", "spent", "consumed"])
         if let limit, limit > 0 {
-            let effectiveRemaining: Double
             if let remaining {
-                effectiveRemaining = max(0, remaining)
-            } else if let used {
-                effectiveRemaining = max(0, limit - used)
-            } else {
-                return nil
+                return SafeNumerics.clampedPercent((max(0, remaining) / limit) * 100.0)
             }
-            let pct = SafeNumerics.clampedPercent((effectiveRemaining / limit) * 100.0)
-            return QuotaMetricItem(
-                label: label,
-                remainingPercent: pct,
-                remainingLabel: nil,
-                resetsAt: resetsAt,
-                windowDuration: duration
-            )
+            if let used {
+                return SafeNumerics.clampedPercent((max(0, limit - used) / limit) * 100.0)
+            }
+            return nil
         }
         if dict["unlimited"] as? Bool == true {
-            return QuotaMetricItem(
-                label: label,
-                remainingPercent: 100.0,
-                remainingLabel: nil,
-                resetsAt: resetsAt,
-                windowDuration: duration
-            )
+            return 100.0
         }
         return nil
     }

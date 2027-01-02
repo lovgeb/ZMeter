@@ -274,13 +274,7 @@ extension ProvidersAndKeysSectionView {
             canDiscard: hasDraft && !store.isTestingAPIKey,
             hasSavedKey: hasKeychain,
             canRemoveSavedKey: hasKeychain && !store.isTestingAPIKey && !keychainDisabled,
-            onSave: {
-                if supportsCustomEnv {
-                    submitUnmappedProviderKeyOrEnvVar(for: item)
-                } else {
-                    submitProviderKeyFromCapabilityControls(for: item)
-                }
-            },
+            onSave: { handleProviderSave(for: item, supportsCustomEnv: supportsCustomEnv) },
             onDiscard: {
                 store.clearProviderKeyDraft(forProvider: key)
                 if supportsCustomEnv {
@@ -295,16 +289,35 @@ extension ProvidersAndKeysSectionView {
             testTitle: hasNonEmptyDraft ? L("Test draft") : L("Test"),
             canTest: canTest,
             isTestingConnection: store.isTestingKeyTarget("provider-test:\(key)"),
-            onTest: supportsProbe
-                ? {
-                    store.testProviderConnection(
-                        forProvider: key,
-                        authMode: .apiKey,
-                        overrideAPIKey: hasNonEmptyDraft ? trimmedDraft : nil
-                    )
-                }
-                : nil,
+            onTest: providerTestAction(
+                for: key,
+                supportsProbe: supportsProbe,
+                overrideAPIKey: hasNonEmptyDraft ? trimmedDraft : nil
+            ),
             onRemove: onRemove
         )
+    }
+
+    private func handleProviderSave(for item: ProviderListItem, supportsCustomEnv: Bool) {
+        if supportsCustomEnv {
+            submitUnmappedProviderKeyOrEnvVar(for: item)
+        } else {
+            submitProviderKeyFromCapabilityControls(for: item)
+        }
+    }
+
+    private func providerTestAction(
+        for key: String,
+        supportsProbe: Bool,
+        overrideAPIKey: String?
+    ) -> (() -> Void)? {
+        guard supportsProbe else { return nil }
+        return {
+            store.testProviderConnection(
+                forProvider: key,
+                authMode: .apiKey,
+                overrideAPIKey: overrideAPIKey
+            )
+        }
     }
 }

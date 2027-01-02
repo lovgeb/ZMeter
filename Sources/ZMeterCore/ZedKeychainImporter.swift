@@ -12,15 +12,15 @@ public enum ZedKeychainImportError: Error, Equatable, Sendable {
     public func localizedMessage(chinese: Bool = prefersChinese) -> String {
         switch self {
         case .keychainDisabled:
-            return L("Keychain access is disabled.", chinese: chinese)
+            L("Keychain access is disabled.", chinese: chinese)
         case .notFound:
-            return L("No Zed credential found in macOS Keychain.", chinese: chinese)
+            L("No Zed credential found in macOS Keychain.", chinese: chinese)
         case .userCanceled:
-            return L("Keychain access was canceled.", chinese: chinese)
+            L("Keychain access was canceled.", chinese: chinese)
         case .saveFailed:
-            return L("Failed to save imported Zed credential to Keychain.", chinese: chinese)
+            L("Failed to save imported Zed credential to Keychain.", chinese: chinese)
         case let .keychainError(status):
-            return String(
+            String(
                 format: L("Could not read Zed credential from Keychain (status %d).", chinese: chinese),
                 Int(status)
             )
