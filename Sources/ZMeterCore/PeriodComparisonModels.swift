@@ -22,8 +22,9 @@ public struct ComparisonDateRange: Equatable, Hashable, Sendable {
     /// Enumerates every inclusive `"yyyy-MM-dd"` key from `startKey` through `endKey`.
     public func dayKeys(calendar: Calendar = .current) -> [String] {
         let gregorian = Self.gregorianCalendar(for: calendar)
-        guard let startDate = Self.parseDate(startKey, calendar: gregorian),
-              let endDate = Self.parseDate(endKey, calendar: gregorian) else {
+        let parsedStart = Self.parseDate(startKey, calendar: gregorian)
+        let parsedEnd = Self.parseDate(endKey, calendar: gregorian)
+        guard let startDate = parsedStart, let endDate = parsedEnd else {
             return startKey == endKey ? [startKey] : [startKey, endKey]
         }
         let startDay = gregorian.startOfDay(for: startDate)
@@ -31,9 +32,7 @@ public struct ComparisonDateRange: Equatable, Hashable, Sendable {
         let rawDays = gregorian.dateComponents([.day], from: startDay, to: endDay).day ?? 0
         let count = max(1, min(rawDays + 1, 3660))
         let startComps = gregorian.dateComponents([.year, .month, .day], from: startDay)
-        guard var year = startComps.year,
-              var month = startComps.month,
-              var day = startComps.day else {
+        guard var year = startComps.year, var month = startComps.month, var day = startComps.day else {
             return [startKey]
         }
 

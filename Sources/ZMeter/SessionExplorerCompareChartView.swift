@@ -239,30 +239,28 @@ private extension SessionExplorerCompareChartView {
         .allowsHitTesting(false)
     }
 
+    private struct BarSlotLayout {
+        let barWidth: CGFloat
+        let plotHeight: CGFloat
+        let maxChartValue: Double
+        let isHovered: Bool
+    }
+
     func pairedBarColumn(
         pair: ComparisonPairedDay,
         plotHeight: CGFloat,
         maxChartValue: Double,
         barWidth: CGFloat
     ) -> some View {
-        let isHovered = hoveredDayIndex == pair.dayIndex
+        let layout = BarSlotLayout(
+            barWidth: barWidth,
+            plotHeight: plotHeight,
+            maxChartValue: maxChartValue,
+            isHovered: hoveredDayIndex == pair.dayIndex
+        )
         return HStack(alignment: .bottom, spacing: 4) {
-            barSlot(
-                slot: pair.slotA,
-                color: ComparePalette.rangeA,
-                barWidth: barWidth,
-                plotHeight: plotHeight,
-                maxChartValue: maxChartValue,
-                isHovered: isHovered
-            )
-            barSlot(
-                slot: pair.slotB,
-                color: ComparePalette.rangeB,
-                barWidth: barWidth,
-                plotHeight: plotHeight,
-                maxChartValue: maxChartValue,
-                isHovered: isHovered
-            )
+            barSlot(slot: pair.slotA, color: ComparePalette.rangeA, layout: layout)
+            barSlot(slot: pair.slotB, color: ComparePalette.rangeB, layout: layout)
         }
         .frame(height: plotHeight, alignment: .bottom)
         .contentShape(Rectangle())
@@ -275,25 +273,22 @@ private extension SessionExplorerCompareChartView {
     func barSlot(
         slot: ComparisonDaySlot?,
         color: Color,
-        barWidth: CGFloat,
-        plotHeight: CGFloat,
-        maxChartValue: Double,
-        isHovered: Bool
+        layout: BarSlotLayout
     ) -> some View {
         if let slot {
             let numeric = value(for: slot)
-            let ratio = maxChartValue > 0 ? min(1, max(0, numeric / maxChartValue)) : 0
-            let barHeight = numeric > 0 ? max(3, CGFloat(ratio) * (plotHeight - 6)) : 2
+            let ratio = layout.maxChartValue > 0 ? min(1, max(0, numeric / layout.maxChartValue)) : 0
+            let barHeight = numeric > 0 ? max(3, CGFloat(ratio) * (layout.plotHeight - 6)) : 2
             RoundedRectangle(cornerRadius: 3, style: .continuous)
-                .fill(numeric > 0 ? color.opacity(isHovered ? 1.0 : 0.88) : paneBorder.opacity(0.45))
-                .frame(width: barWidth, height: barHeight)
+                .fill(numeric > 0 ? color.opacity(layout.isHovered ? 1.0 : 0.88) : paneBorder.opacity(0.45))
+                .frame(width: layout.barWidth, height: barHeight)
         } else {
             RoundedRectangle(cornerRadius: 3, style: .continuous)
                 .strokeBorder(
                     paneBorder.opacity(colorScheme == .dark ? 0.65 : 0.55),
                     style: StrokeStyle(lineWidth: 1, dash: [3, 2])
                 )
-                .frame(width: barWidth, height: 10)
+                .frame(width: layout.barWidth, height: 10)
                 .help(L("No day in shorter range"))
         }
     }

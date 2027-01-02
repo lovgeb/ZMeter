@@ -45,8 +45,8 @@ extension ProjectPeriodAggregator {
         for day in days where includesDate(day.date) {
             for row in day.rows {
                 let totalTokens = row.tokens.total
-                guard totalTokens > 0 else { continue }
-                guard let cost = row.asClientRow.validCostUSD, cost.isFinite, cost > 0 else { continue }
+                guard totalTokens > 0, let cost = row.asClientRow.validCostUSD, cost.isFinite,
+                      cost > 0 else { continue }
                 let dayKey = DayClientModelKey(date: day.date, client: row.client, model: row.canonicalModel)
                 let pairKey = ClientModelKey(client: row.client, model: row.canonicalModel)
                 rates.recordSharedDay(dayKey: dayKey, tokens: totalTokens, cost: cost)

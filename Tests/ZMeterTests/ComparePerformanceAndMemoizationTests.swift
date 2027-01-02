@@ -14,8 +14,12 @@ final class ComparePerformanceAndMemoizationTests: XCTestCase {
 
     @MainActor
     func testViewModelMemoizesComparisonAcrossMetricTogglesResizeFiltersAndBatchMutations() throws {
-        let (store, state, viewModel, anchorDate, cleanup) = try makeMemoizationFixture()
-        defer { cleanup() }
+        let fixture = try makeMemoizationFixture()
+        let store = fixture.store
+        let state = fixture.state
+        let viewModel = fixture.viewModel
+        let anchorDate = fixture.anchorDate
+        defer { fixture.cleanup() }
 
         XCTAssertEqual(viewModel.comparisonExecutionCount, 0)
         XCTAssertNil(viewModel.comparisonResult)
@@ -68,7 +72,7 @@ final class ComparePerformanceAndMemoizationTests: XCTestCase {
 
         let tokenScale = SessionExplorerCompareChartView.computeScale(pairedDays: pairedDays, metric: .tokens)
         XCTAssertEqual(tokenScale.maxValue, 200_000.0, accuracy: 1e-9)
-        XCTAssertEqual(tokenScale.yAxisTicks, [200_000.0, 150_000.0, 100_000.0, 50_000.0, 0.0])
+        XCTAssertEqual(tokenScale.yAxisTicks, [200_000.0, 150_000.0, 100_000.0, 50000.0, 0.0])
 
         XCTAssertEqual(SessionExplorerCompareChartView.computeScale(pairedDays: [], metric: .cost).maxValue, 4.0)
         XCTAssertEqual(SessionExplorerCompareChartView.computeScale(pairedDays: [], metric: .tokens).maxValue, 4000.0)
@@ -142,14 +146,16 @@ final class ComparePerformanceAndMemoizationTests: XCTestCase {
 }
 
 private extension ComparePerformanceAndMemoizationTests {
+    struct MemoizationFixture {
+        let store: Store
+        let state: SessionExplorerWindowState
+        let viewModel: SessionExplorerViewModel
+        let anchorDate: Date
+        let cleanup: @MainActor () -> Void
+    }
+
     @MainActor
-    func makeMemoizationFixture() throws -> (
-        Store,
-        SessionExplorerWindowState,
-        SessionExplorerViewModel,
-        Date,
-        @MainActor () -> Void
-    ) {
+    func makeMemoizationFixture() throws -> MemoizationFixture {
         let suite = "zmeter.test.compare-memo.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite) ?? .standard
         let scanner = SessionIndexScanner(claudeRoots: [], ompRoots: [], codexRoots: [], cacheName: nil)
@@ -167,10 +173,16 @@ private extension ComparePerformanceAndMemoizationTests {
         let state = SessionExplorerWindowState(referenceDate: anchorDate, calendar: utcCalendar)
         let viewModel = SessionExplorerViewModel(state: state, searchDebounceInterval: 0)
         viewModel.bind(to: store)
-        return (store, state, viewModel, anchorDate, {
-            viewModel.unbind()
-            defaults.removePersistentDomain(forName: suite)
-        })
+        return MemoizationFixture(
+            store: store,
+            state: state,
+            viewModel: viewModel,
+            anchorDate: anchorDate,
+            cleanup: {
+                viewModel.unbind()
+                defaults.removePersistentDomain(forName: suite)
+            }
+        )
     }
 
     func makePairedDays365() -> [ComparisonPairedDay] {
@@ -209,8 +221,9 @@ private extension ComparePerformanceAndMemoizationTests {
     func legacyDayKeys(for range: ComparisonDateRange, calendar: Calendar) -> [String] {
         let parsers = ReaderDateParsers()
         parsers.syncTimeZone(calendar.timeZone)
-        guard let startDate = parsers.parseISO8601OrDay(range.startKey),
-              let endDate = parsers.parseISO8601OrDay(range.endKey) else {
+        let parsedStart = parsers.parseISO8601OrDay(range.startKey)
+        let parsedEnd = parsers.parseISO8601OrDay(range.endKey)
+        guard let startDate = parsedStart, let endDate = parsedEnd else {
             return range.startKey == range.endKey ? [range.startKey] : [range.startKey, range.endKey]
         }
         let startDay = calendar.startOfDay(for: startDate)
@@ -254,39 +267,10 @@ private extension ComparePerformanceAndMemoizationTests {
         for dayOffset in 0 ..< dayCount {
             guard let date = utcCalendar.date(byAdding: .day, value: -dayOffset, to: anchorDate) else { continue }
             let dayKey = ComparisonDateRange.formatDayKey(for: date, calendar: utcCalendar)
-            let tokens = GraphJSON.TokenBreakdown(
-                input: 10000 + dayOffset * 10,
-                output: 5000,
-                cacheRead: 20000,
-                cacheWrite: 1000,
-                reasoning: 0
-            )
-            let row = GraphJSON.ClientRow(
-                client: "claude",
-                modelId: "claude-sonnet-4-6",
-                tokens: tokens,
-                cost: 12.50
-            )
-            totalTokens += tokens.total
-            contributions.append(
-                GraphJSON.Contribution(
-                    date: dayKey,
-                    totals: GraphJSON.Totals(tokens: tokens.total, messages: 25, cost: 12.50),
-                    clients: [row]
-                )
-            )
-            for proj in projects {
-                for branch in branches {
-                    projectUsage.record(
-                        identity: proj,
-                        date: dayKey,
-                        client: "claude",
-                        model: "claude-sonnet-4-6",
-                        branch: branch,
-                        usage: ProjectDayUsage(input: 400, output: 100)
-                    )
-                }
-            }
+            let contribution = makeSyntheticContribution(dayKey: dayKey, dayOffset: dayOffset)
+            totalTokens += contribution.totals.tokens
+            contributions.append(contribution)
+            recordSyntheticProjectUsage(into: &projectUsage, projects: projects, branches: branches, dayKey: dayKey)
         }
 
         let graph = GraphJSON(
@@ -294,5 +278,46 @@ private extension ComparePerformanceAndMemoizationTests {
             contributions: contributions
         )
         return (graph, projectUsage)
+    }
+
+    func makeSyntheticContribution(dayKey: String, dayOffset: Int) -> GraphJSON.Contribution {
+        let tokens = GraphJSON.TokenBreakdown(
+            input: 10000 + dayOffset * 10,
+            output: 5000,
+            cacheRead: 20000,
+            cacheWrite: 1000,
+            reasoning: 0
+        )
+        let row = GraphJSON.ClientRow(
+            client: "claude",
+            modelId: "claude-sonnet-4-6",
+            tokens: tokens,
+            cost: 12.50
+        )
+        return GraphJSON.Contribution(
+            date: dayKey,
+            totals: GraphJSON.Totals(tokens: tokens.total, messages: 25, cost: 12.50),
+            clients: [row]
+        )
+    }
+
+    func recordSyntheticProjectUsage(
+        into projectUsage: inout ProjectUsageSummary,
+        projects: [ProjectIdentity],
+        branches: [String],
+        dayKey: String
+    ) {
+        for proj in projects {
+            for branch in branches {
+                projectUsage.record(
+                    identity: proj,
+                    date: dayKey,
+                    client: "claude",
+                    model: "claude-sonnet-4-6",
+                    branch: branch,
+                    usage: ProjectDayUsage(input: 400, output: 100)
+                )
+            }
+        }
     }
 }
