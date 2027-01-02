@@ -566,52 +566,26 @@ struct QuotaSettingsView: View {
     }
 
     private func providerStatusChecksSection() -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(L("Provider status checks"))
-                    .font(ZType.rowTitle)
-                    .foregroundStyle(.primary)
-                Text(L("Show outage badges for tracked providers"))
-                    .font(ZType.micro)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            Spacer(minLength: 6)
-            Toggle("", isOn: Binding(
+        SettingsToggleRow(
+            title: L("Provider status checks"),
+            subtitle: L("Show outage badges for tracked providers"),
+            isOn: Binding(
                 get: { store.quotaSettings.providerStatusChecksEnabled },
                 set: { store.setProviderStatusChecksEnabled($0) }
-            ))
-            .labelsHidden()
-            .toggleStyle(ZSwitchStyle())
-            .fixedSize()
-        }
-        .hoverRowHighlight()
-        .accessibilityElement(children: .combine)
+            ),
+            subtitleBehavior: .singleLineTail
+        )
     }
 
     private func hidePersonalInfoSection() -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(L("Hide personal info"))
-                    .font(ZType.rowTitle)
-                    .foregroundStyle(.primary)
-                Text(L("Mask account names, plan tiers, project names, and folder paths"))
-                    .font(ZType.micro)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 6)
-            Toggle("", isOn: Binding(
+        SettingsToggleRow(
+            title: L("Hide personal info"),
+            subtitle: L("Mask account names, plan tiers, project names, and folder paths"),
+            isOn: Binding(
                 get: { store.quotaSettings.hidePersonalInfo },
                 set: { store.setHidePersonalInfo($0) }
-            ))
-            .labelsHidden()
-            .toggleStyle(ZSwitchStyle())
-            .fixedSize()
-        }
-        .hoverRowHighlight()
-        .accessibilityElement(children: .combine)
+            )
+        )
     }
 
     private func diagnosticsFooterSection(visibleUnavailable: [String]) -> some View {
@@ -953,12 +927,9 @@ struct QuotaSettingsView: View {
 
     private func launchAtLoginSection() -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 8) {
-                Text(L("Launch at Login"))
-                    .font(ZType.rowTitle)
-                    .foregroundStyle(.primary)
-                Spacer(minLength: 6)
-                Toggle("", isOn: Binding(
+            SettingsToggleRow(
+                title: L("Launch at Login"),
+                isOn: Binding(
                     get: { store.launchAtLogin },
                     set: { _ in
                         let toggle = { store.toggleLaunchAtLogin() }
@@ -968,13 +939,8 @@ struct QuotaSettingsView: View {
                             toggle()
                         }
                     }
-                ))
-                .labelsHidden()
-                .toggleStyle(ZSwitchStyle())
-                .fixedSize()
-            }
-            .hoverRowHighlight()
-            .accessibilityElement(children: .combine)
+                )
+            )
 
             switch store.launchAtLoginState {
             case .enabled, .disabled:

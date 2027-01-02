@@ -42,25 +42,17 @@ struct PaceScheduleSettingsSection: View {
     }
 
     private func enableToggleRow(schedule: QuotaPaceSchedule) -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            Text(L("Work schedule pacing"))
-                .font(ZType.rowTitle)
-                .foregroundStyle(.primary)
-            Spacer(minLength: 6)
-            Toggle("", isOn: Binding(
+        SettingsToggleRow(
+            title: L("Work schedule pacing"),
+            isOn: Binding(
                 get: { schedule.isEnabled },
                 set: { enabled in
                     var next = store.quotaSettings.paceSchedule
                     next.isEnabled = enabled
                     store.setPaceSchedule(next)
                 }
-            ))
-            .labelsHidden()
-            .toggleStyle(ZSwitchStyle())
-            .fixedSize()
-        }
-        .hoverRowHighlight()
-        .accessibilityElement(children: .combine)
+            )
+        )
     }
 
     private func presetsRow(schedule: QuotaPaceSchedule) -> some View {
