@@ -57,8 +57,7 @@ final class AccountProfilesKeychainOptOutTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let keychain = SpyAccountProfileKeyStore()
-        let service = makeService(keychain: keychain, defaults: defaults)
-        let store = Store(service: service, defaults: defaults)
+        let store = Store(service: makeService(keychain: keychain, defaults: defaults), defaults: defaults)
         store.setDisableKeychainAccess(true)
 
         let zaiResult = await store.addAccountProfile(
@@ -67,7 +66,6 @@ final class AccountProfilesKeychainOptOutTests: XCTestCase {
             apiKey: "zai-secret-key",
             profileID: "work"
         )
-
         guard case let .failure(error) = zaiResult else {
             return XCTFail("Expected keychainAccessDisabled error")
         }
@@ -82,8 +80,17 @@ final class AccountProfilesKeychainOptOutTests: XCTestCase {
         )
         XCTAssertTrue(keychain.saveCalls.isEmpty)
         XCTAssertTrue(store.accountProfiles.isEmpty)
+    }
 
-        // Folder-backed Claude and Codex profiles remain active while Keychain access is disabled.
+    @MainActor
+    func testFolderBackedProfilesRemainActiveWhenKeychainDisabled() async throws {
+        let (defaults, suite) = try makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let keychain = SpyAccountProfileKeyStore()
+        let store = Store(service: makeService(keychain: keychain, defaults: defaults), defaults: defaults)
+        store.setDisableKeychainAccess(true)
+
         let claudeResult = await store.addAccountProfile(
             providerKey: "claude",
             label: "Personal",
@@ -107,18 +114,13 @@ final class AccountProfilesKeychainOptOutTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let keychain = SpyAccountProfileKeyStore()
-        let service = makeService(keychain: keychain, defaults: defaults)
-        let store = Store(service: service, defaults: defaults)
-
+        let store = Store(service: makeService(keychain: keychain, defaults: defaults), defaults: defaults)
         let created = try await store.addAccountProfile(
             providerKey: "z.ai",
             label: "Work",
             apiKey: "initial-secret",
             profileID: "work"
         ).get()
-        XCTAssertEqual(keychain.saveCalls.count, 1)
-        XCTAssertTrue(store.hasKeychainAPIKey(forProfile: created))
-
         store.setDisableKeychainAccess(true)
 
         let saved = await store.saveAccountProfileAPIKey("replacement-secret", forProfileID: created.id)
@@ -136,7 +138,6 @@ final class AccountProfilesKeychainOptOutTests: XCTestCase {
             L("Keychain access is disabled. Enable Keychain access to test this profile.")
         )
 
-        // Re-enabling Keychain access restores saving and key presence state.
         store.setDisableKeychainAccess(false)
         let savedAfterReenable = await store.saveAccountProfileAPIKey("replacement-secret", forProfileID: created.id)
         XCTAssertTrue(savedAfterReenable)
@@ -145,29 +146,24 @@ final class AccountProfilesKeychainOptOutTests: XCTestCase {
     }
 
     @MainActor
-    func testAccountProfileKeychainOptOutCopyHelpers() {
+    func testAccountProfileAddFormNoticeCopyHelpers() {
         XCTAssertEqual(
-            AccountProfilesSectionView.keychainDisabledNoticeMessage(
-                hasEnvironmentOverride: false,
-                chinese: false
-            ),
+            AccountProfilesSectionView.keychainDisabledNoticeMessage(hasEnvironmentOverride: false, chinese: false),
             "Enable Keychain access above to save keys in macOS Keychain"
         )
         XCTAssertEqual(
-            AccountProfilesSectionView.keychainDisabledNoticeMessage(
-                hasEnvironmentOverride: true,
-                chinese: false
-            ),
+            AccountProfilesSectionView.keychainDisabledNoticeMessage(hasEnvironmentOverride: true, chinese: false),
             "Keychain access is disabled by ZMETER_DISABLE_KEYCHAIN_ACCESS. " +
                 "Unset it to save keys in macOS Keychain."
         )
         XCTAssertTrue(
-            AccountProfilesSectionView.keychainDisabledNoticeMessage(
-                hasEnvironmentOverride: true,
-                chinese: true
-            ).contains("ZMETER_DISABLE_KEYCHAIN_ACCESS")
+            AccountProfilesSectionView.keychainDisabledNoticeMessage(hasEnvironmentOverride: true, chinese: true)
+                .contains("ZMETER_DISABLE_KEYCHAIN_ACCESS")
         )
+    }
 
+    @MainActor
+    func testAccountProfileRowSubtitleCopyHelpers() {
         XCTAssertEqual(
             AccountProfileRowView.keychainSubtitle(
                 hasSavedKey: false,

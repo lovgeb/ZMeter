@@ -227,21 +227,19 @@ extension Store {
             }
         }
         guard saved else {
-            profileStatusNotices[id] = QuotaStatusNotice(
-                kind: .error,
-                message: L("Failed to save API key to Keychain")
-            )
+            profileStatusNotices[id] = QuotaStatusNotice(kind: .error, message: L("Failed to save API key to Keychain"))
             return false
         }
+        return finishSavingAccountProfileAPIKey(slot: slot, forProfileID: id)
+    }
+
+    private func finishSavingAccountProfileAPIKey(slot: String, forProfileID id: String) -> Bool {
         guard let index = accountProfiles.firstIndex(where: { $0.id == id }) else { return false }
         accountProfiles[index].credentialSource = .keychainSlot(slot)
         AccountProfilePersistence.save(accountProfiles, to: defaults)
         accountProfileKeyStateRevision &+= 1
         accountProfileKeychainPresence[slot] = true
-        profileStatusNotices[id] = QuotaStatusNotice(
-            kind: .success,
-            message: L("Saved in Keychain")
-        )
+        profileStatusNotices[id] = QuotaStatusNotice(kind: .success, message: L("Saved in Keychain"))
         if !accountProfiles[index].isPaused {
             maybeFetchQuota(force: true)
         }
@@ -308,44 +306,47 @@ extension Store {
 
         service.testProfileQuota(profile) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self else { return }
-                if self.testingProfileID == id {
-                    self.testingProfileID = nil
-                }
-                switch result {
-                case let .success(matched):
-                    if !matched.isEmpty {
-                        if !profile.isPaused {
-                            let newKeys = Set(matched.map(\.accountKey))
-                            let remaining = self.quotas.filter { !newKeys.contains($0.accountKey) }
-                            self.quotas = QuotaParser.merge(tokscale: matched + remaining, omp: [])
-                        }
-                        self.profileStatusNotices[id] = QuotaStatusNotice(
-                            kind: .success,
-                            message: L("Connected — live quota updated")
-                        )
-                    } else {
-                        self.profileStatusNotices[id] = QuotaStatusNotice(
-                            kind: .warning,
-                            message: L("No quota returned for this profile")
-                        )
-                    }
-                case let .failure(error):
-                    let keySource: APIKeySource = profile.credentialSource.keychainAccount != nil ? .keychain : .none
-                    self.profileStatusNotices[id] = QuotaStatusNotice(
-                        kind: .error,
-                        message: Self.conciseQuotaErrorMessage(
-                            from: error,
-                            apiKeySource: keySource,
-                            credentialSource: profile.credentialSource
-                        )
-                    )
-                }
-                self.persistSnapshotCache()
-                self.syncWidgetSnapshot()
-                self.onUpdate?()
+                self?.finishProfileQuotaTest(result, for: profile)
             }
         }
+    }
+
+    private func finishProfileQuotaTest(_ result: Result<[ProviderQuota], Error>, for profile: AccountProfile) {
+        if testingProfileID == profile.id {
+            testingProfileID = nil
+        }
+        switch result {
+        case let .success(matched):
+            if !matched.isEmpty {
+                if !profile.isPaused {
+                    let newKeys = Set(matched.map(\.accountKey))
+                    let remaining = quotas.filter { !newKeys.contains($0.accountKey) }
+                    quotas = QuotaParser.merge(tokscale: matched + remaining, omp: [])
+                }
+                profileStatusNotices[profile.id] = QuotaStatusNotice(
+                    kind: .success,
+                    message: L("Connected — live quota updated")
+                )
+            } else {
+                profileStatusNotices[profile.id] = QuotaStatusNotice(
+                    kind: .warning,
+                    message: L("No quota returned for this profile")
+                )
+            }
+        case let .failure(error):
+            let keySource: APIKeySource = profile.credentialSource.keychainAccount != nil ? .keychain : .none
+            profileStatusNotices[profile.id] = QuotaStatusNotice(
+                kind: .error,
+                message: Self.conciseQuotaErrorMessage(
+                    from: error,
+                    apiKeySource: keySource,
+                    credentialSource: profile.credentialSource
+                )
+            )
+        }
+        persistSnapshotCache()
+        syncWidgetSnapshot()
+        onUpdate?()
     }
 
     func chooseAccountProfileDirectory(initialPath: String? = nil) -> String? {
