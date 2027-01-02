@@ -8,6 +8,8 @@ extension SessionExplorerWindowController {
     private static let plainKeyBlockedModifiers: NSEvent.ModifierFlags = [.command, .option, .control]
     private static let arrowBlockedModifiers: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
     nonisolated static let escapeKeyCode: UInt16 = 53
+    nonisolated static let leftArrowKeyCode: UInt16 = 123
+    nonisolated static let rightArrowKeyCode: UInt16 = 124
     nonisolated static let downArrowKeyCode: UInt16 = 125
     nonisolated static let upArrowKeyCode: UInt16 = 126
 
@@ -28,10 +30,14 @@ extension SessionExplorerWindowController {
     }
 
     func handleKeyEvent(_ event: NSEvent) -> NSEvent? {
-        guard event.type == .keyDown, let window, event.window === window, state.mode == .sessions else {
+        guard event.type == .keyDown, let window, event.window === window else {
             return event
         }
         let isTextInput = KeyboardShortcutGuard.isTextInputActive(firstResponder: window.firstResponder)
+
+        if state.mode == .compare {
+            return handleCompareKeyEvent(event, isTextInput: isTextInput)
+        }
 
         if isFindShortcut(event) {
             state.requestSearchFocus()
@@ -48,6 +54,23 @@ extension SessionExplorerWindowController {
         if let delta = arrowNavigationDelta(for: event) {
             guard !isTextInput else { return event }
             state.moveSelection(by: delta, in: visibleSessionsForNavigation())
+            return nil
+        }
+        return event
+    }
+
+    private func handleCompareKeyEvent(_ event: NSEvent, isTextInput: Bool) -> NSEvent? {
+        guard !isTextInput else { return event }
+        if isEscapeEvent(event) {
+            if state.selectedCompareDayIndex != nil {
+                state.clearCompareDaySelection()
+            } else {
+                state.mode = .sessions
+            }
+            return nil
+        }
+        if let delta = compareArrowNavigationDelta(for: event) {
+            state.moveCompareDaySelection(by: delta, in: pairedDaysForNavigation())
             return nil
         }
         return event
@@ -81,6 +104,18 @@ extension SessionExplorerWindowController {
         }
     }
 
+    private func compareArrowNavigationDelta(for event: NSEvent) -> Int? {
+        guard event.modifierFlags.isDisjoint(with: Self.arrowBlockedModifiers) else { return nil }
+        switch event.keyCode {
+        case Self.leftArrowKeyCode:
+            return -1
+        case Self.rightArrowKeyCode:
+            return 1
+        default:
+            return nil
+        }
+    }
+
     private func handleEscapeKey(_ event: NSEvent, in window: NSWindow, isTextInput: Bool) -> NSEvent? {
         if isTextInput {
             if !state.searchText.isEmpty {
@@ -104,5 +139,9 @@ extension SessionExplorerWindowController {
 
     private func visibleSessionsForNavigation() -> [IndexedSession] {
         viewModel.visibleSessions
+    }
+
+    private func pairedDaysForNavigation() -> [ComparisonPairedDay] {
+        viewModel.comparisonResult?.pairedDays ?? []
     }
 }

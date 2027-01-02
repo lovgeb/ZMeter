@@ -803,6 +803,8 @@ private let baseZhMap: [String: String] = [
     "Turn": "第",
     "turn": "轮",
     "turns": "轮",
+    "session": "个会话",
+    "sessions": "个会话",
     "cached": "已缓存",
     "total": "总计",
     "Cache": "缓存",

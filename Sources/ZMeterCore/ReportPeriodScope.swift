@@ -1,6 +1,6 @@
 import Foundation
 
-/// Parsed calendar bounds for a monthly (`YYYY-MM`) or yearly (`YYYY`) report key.
+/// Parsed calendar bounds for a weekly (`YYYY-Www`), monthly (`YYYY-MM`), or yearly (`YYYY`) report key.
 public struct ReportPeriodBounds: Equatable, Sendable {
     public let period: TimePeriod
     public let start: Date
@@ -29,6 +29,9 @@ public struct ReportPeriodBounds: Equatable, Sendable {
         forReportKey key: String,
         calendar: Calendar = .current
     ) -> ReportPeriodBounds? {
+        if key.contains("-W") {
+            return parseISOWeek(key: key, calendar: calendar)
+        }
         let period: TimePeriod
         let year: Int
         let month: Int?
@@ -66,6 +69,37 @@ public struct ReportPeriodBounds: Equatable, Sendable {
             startKey: startKey,
             endKey: endKey
         )
+    }
+
+    private static func parseISOWeek(key: String, calendar: Calendar) -> ReportPeriodBounds? {
+        let parts = key.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts[1].hasPrefix("W") else { return nil }
+        let rawWeek = parts[1].dropFirst()
+        guard let parsedYear = Int(parts[0]), let parsedWeek = Int(rawWeek), (1 ... 53).contains(parsedWeek) else {
+            return nil
+        }
+        let iso = WeeklyBuilder.isoCalendar(from: calendar)
+        var components = DateComponents()
+        components.yearForWeekOfYear = parsedYear
+        components.weekOfYear = parsedWeek
+        components.weekday = 2 // ISO Monday
+        guard let start = iso.date(from: components) else { return nil }
+        if iso.component(.yearForWeekOfYear, from: start) != parsedYear { return nil }
+        if iso.component(.weekOfYear, from: start) != parsedWeek { return nil }
+        guard let end = iso.date(byAdding: .day, value: 6, to: start) else { return nil }
+        return ReportPeriodBounds(
+            period: .week,
+            start: start,
+            end: end,
+            spanDays: 7,
+            startKey: formatDayKey(start, calendar: iso),
+            endKey: formatDayKey(end, calendar: iso)
+        )
+    }
+
+    static func formatDayKey(_ date: Date, calendar: Calendar) -> String {
+        let comps = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", comps.year ?? 0, comps.month ?? 0, comps.day ?? 0)
     }
 
     public func makePeriodSnapshot() -> PeriodSnapshot {
@@ -164,8 +198,8 @@ public struct ReportProjection: Equatable, Sendable {
             return nil
         }
         let span = periodSpan(for: bounds, at: generatedAt, calendar: calendar)
-        let isMonth = bounds.period == .month
-        let divisor: Double = isMonth
+        let isDaily = bounds.period == .month || bounds.period == .week
+        let divisor: Double = isDaily
             ? Double(span.elapsed)
             : Double(span.elapsed) / (Double(span.total) / 12.0)
         guard divisor > 0, let paceTokens = SafeNumerics.safeSaturatingRoundedInt(Double(tokens) / divisor) else {
@@ -175,7 +209,7 @@ public struct ReportProjection: Equatable, Sendable {
             ? SafeNumerics.safeSaturatingRoundedInt(Double(tokens) * Double(span.total) / Double(span.elapsed))
             : nil
         return ReportProjection(
-            isMonth: isMonth,
+            isMonth: isDaily,
             span: span,
             paceTokens: paceTokens,
             projectedTotal: projectedTotal
@@ -188,6 +222,20 @@ public struct ReportProjection: Equatable, Sendable {
         calendar: Calendar
     ) -> ReportPeriodSpan {
         let total = bounds.spanDays
+        if bounds.period == .week {
+            let iso = WeeklyBuilder.isoCalendar(from: calendar)
+            let startYear = iso.component(.yearForWeekOfYear, from: bounds.start)
+            let startWeek = iso.component(.weekOfYear, from: bounds.start)
+            let nowYear = iso.component(.yearForWeekOfYear, from: generatedAt)
+            let nowWeek = iso.component(.weekOfYear, from: generatedAt)
+            guard startYear == nowYear, startWeek == nowWeek else {
+                return ReportPeriodSpan(elapsed: total, total: total)
+            }
+            let weekday = iso.component(.weekday, from: generatedAt)
+            // ISO Monday = 2 → 1 ... Sunday = 1 → 7
+            let elapsed = weekday == 1 ? 7 : weekday - 1
+            return ReportPeriodSpan(elapsed: min(max(elapsed, 1), total), total: total)
+        }
         let startComponents = calendar.dateComponents([.year, .month], from: bounds.start)
         let now = calendar.dateComponents([.year, .month], from: generatedAt)
         let running = bounds.period == .month

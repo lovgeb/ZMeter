@@ -128,3 +128,180 @@ final class AccessibilityAuditTests: XCTestCase {
             .deletingLastPathComponent()
     }
 }
+
+extension AccessibilityAuditTests {
+    @MainActor
+    func testCompareModeKeyboardRoutingStepsDaysAndHandlesProgressiveEscape() throws {
+        let (controller, cleanup) = makeCompareKeyboardController()
+        defer { cleanup() }
+
+        controller.show(mode: .compare)
+        let window = try XCTUnwrap(controller.window)
+        let dayCount = try XCTUnwrap(controller.viewModel.comparisonResult?.pairedDays.count)
+        XCTAssertEqual(dayCount, 7)
+
+        let rightEvent = try makeKeyEvent(
+            keyCode: SessionExplorerWindowController.rightArrowKeyCode,
+            windowNumber: window.windowNumber
+        )
+        let leftEvent = try makeKeyEvent(
+            keyCode: SessionExplorerWindowController.leftArrowKeyCode,
+            windowNumber: window.windowNumber
+        )
+        let escEvent = try makeKeyEvent(
+            characters: "\u{1B}",
+            keyCode: SessionExplorerWindowController.escapeKeyCode,
+            windowNumber: window.windowNumber
+        )
+
+        XCTAssertNil(controller.handleKeyEvent(rightEvent))
+        XCTAssertEqual(controller.state.selectedCompareDayIndex, 1)
+        XCTAssertNil(controller.handleKeyEvent(rightEvent))
+        XCTAssertEqual(controller.state.selectedCompareDayIndex, 2)
+        XCTAssertNil(controller.handleKeyEvent(leftEvent))
+        XCTAssertEqual(controller.state.selectedCompareDayIndex, 1)
+        XCTAssertNil(controller.handleKeyEvent(leftEvent))
+        XCTAssertEqual(controller.state.selectedCompareDayIndex, 1)
+
+        XCTAssertNil(controller.handleKeyEvent(escEvent))
+        XCTAssertNil(controller.state.selectedCompareDayIndex)
+        XCTAssertEqual(controller.state.mode, .compare)
+
+        XCTAssertNil(controller.handleKeyEvent(escEvent))
+        XCTAssertEqual(controller.state.mode, .sessions)
+    }
+
+    @MainActor
+    func testCompareModeKeyboardRoutingRespectsActiveTextInput() throws {
+        let (controller, cleanup) = makeCompareKeyboardController()
+        defer { cleanup() }
+
+        controller.show(mode: .compare)
+        let window = try XCTUnwrap(controller.window)
+        let leftEvent = try makeKeyEvent(
+            keyCode: SessionExplorerWindowController.leftArrowKeyCode,
+            windowNumber: window.windowNumber
+        )
+        let rightEvent = try makeKeyEvent(
+            keyCode: SessionExplorerWindowController.rightArrowKeyCode,
+            windowNumber: window.windowNumber
+        )
+        let escEvent = try makeKeyEvent(
+            characters: "\u{1B}",
+            keyCode: SessionExplorerWindowController.escapeKeyCode,
+            windowNumber: window.windowNumber
+        )
+
+        XCTAssertNil(controller.handleKeyEvent(leftEvent))
+        XCTAssertEqual(controller.state.selectedCompareDayIndex, 7)
+
+        let textField = NSTextField(frame: NSRect(x: 0, y: 0, width: 160, height: 22))
+        window.contentView?.addSubview(textField)
+        window.makeFirstResponder(textField)
+        defer { textField.removeFromSuperview() }
+
+        XCTAssertNotNil(controller.handleKeyEvent(leftEvent))
+        XCTAssertNotNil(controller.handleKeyEvent(rightEvent))
+        XCTAssertNotNil(controller.handleKeyEvent(escEvent))
+        XCTAssertEqual(controller.state.selectedCompareDayIndex, 7)
+        XCTAssertEqual(controller.state.mode, .compare)
+    }
+
+    func testCompareChartActivePairAndLightModeMoversHeaderSurface() {
+        XCTAssertEqual(SessionExplorerCompareMoversView.headerBackground(for: .light), Color.black.opacity(0.03))
+        XCTAssertEqual(SessionExplorerCompareMoversView.headerBackground(for: .dark), Color.black.opacity(0.22))
+
+        let pairs = [
+            ComparisonPairedDay(
+                dayIndex: 1,
+                slotA: ComparisonDaySlot(dateKey: "2026-05-01", costUSD: 4.8, tokens: 1000, messages: 5),
+                slotB: ComparisonDaySlot(dateKey: "2026-05-08", costUSD: 5.9, tokens: 1200, messages: 6)
+            ),
+            ComparisonPairedDay(
+                dayIndex: 2,
+                slotA: ComparisonDaySlot(dateKey: "2026-05-02", costUSD: 5.4, tokens: 1100, messages: 5),
+                slotB: ComparisonDaySlot(dateKey: "2026-05-09", costUSD: 6.7, tokens: 1400, messages: 7)
+            )
+        ]
+        XCTAssertEqual(
+            SessionExplorerCompareChartView.activePair(hoveredDayIndex: nil, selectedDayIndex: 2, in: pairs)?.dayIndex,
+            2
+        )
+        XCTAssertEqual(
+            SessionExplorerCompareChartView.activePair(hoveredDayIndex: 1, selectedDayIndex: 2, in: pairs)?.dayIndex,
+            1
+        )
+        XCTAssertNil(
+            SessionExplorerCompareChartView.activePair(hoveredDayIndex: nil, selectedDayIndex: nil, in: pairs)
+        )
+    }
+
+    func testCompareControlsWireAccessibilityDescriptors() throws {
+        let root = repositoryRootURL()
+        let primitives = try String(
+            contentsOf: root.appending(path: "Sources/ZMeter/SessionExplorerToolbarPrimitives.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(primitives.contains(".accessibleSelectablePill(isSelected: isSelected)"))
+
+        let toolbar = try String(
+            contentsOf: root.appending(path: "Sources/ZMeter/SessionExplorerCompareToolbarControls.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(toolbar.contains("AccessibilityDescriptors.compareRangePicker("))
+
+        let compareView = try String(
+            contentsOf: root.appending(path: "Sources/ZMeter/SessionExplorerCompareView.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(compareView.contains("AccessibilityDescriptors.compareSummaryCell("))
+
+        let chart = try String(
+            contentsOf: root.appending(path: "Sources/ZMeter/SessionExplorerCompareChartView.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(chart.contains("AccessibilityDescriptors.comparePairedDay("))
+        XCTAssertTrue(chart.contains(".accessibleSelectablePill(isSelected: isSelected)"))
+
+        let movers = try String(
+            contentsOf: root.appending(path: "Sources/ZMeter/SessionExplorerCompareMoversView.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(movers.contains("AccessibilityDescriptors.compareMoverRow("))
+    }
+
+    @MainActor
+    private func makeCompareKeyboardController() -> (SessionExplorerWindowController, @MainActor () -> Void) {
+        _ = NSApplication.shared
+        let defaultsSuite = "zmeter.test.compare-a11y-kbd.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: defaultsSuite) ?? .standard
+        let scanner = SessionIndexScanner(claudeRoots: [], ompRoots: [], codexRoots: [], cacheName: nil)
+        let store = Store(defaults: defaults, sessionIndexScanner: scanner)
+        let controller = SessionExplorerWindowController(store: store, searchDebounceInterval: 0)
+        return (controller, {
+            _ = store
+            controller.close()
+            defaults.removePersistentDomain(forName: defaultsSuite)
+        })
+    }
+
+    private func makeKeyEvent(
+        characters: String = "",
+        keyCode: UInt16,
+        modifiers: NSEvent.ModifierFlags = [],
+        windowNumber: Int
+    ) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: modifiers,
+            timestamp: 0,
+            windowNumber: windowNumber,
+            context: nil,
+            characters: characters,
+            charactersIgnoringModifiers: characters,
+            isARepeat: false,
+            keyCode: keyCode
+        ))
+    }
+}

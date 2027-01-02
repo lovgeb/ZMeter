@@ -66,7 +66,7 @@ enum ComparePalette {
     }
 }
 
-/// Segmented mode switcher (`Sessions | Compare`) anchored on the leading edge of the toolbar.
+/// Segmented mode switcher (`Sessions | Compare | Optimize`) anchored on the leading edge of the toolbar.
 struct SessionExplorerModeSwitcher: View {
     @Binding var mode: SessionExplorerMode
     let paneBorder: Color
@@ -76,7 +76,8 @@ struct SessionExplorerModeSwitcher: View {
             selection: $mode,
             options: [
                 .init(title: L("Sessions"), value: .sessions),
-                .init(title: L("Compare"), value: .compare)
+                .init(title: L("Compare"), value: .compare),
+                .init(title: L("Optimize"), value: .optimize)
             ],
             paneBorder: paneBorder
         )
@@ -185,6 +186,14 @@ struct SessionExplorerCompareToolbarControls: View {
             .sessionExplorerToolbarPillChrome(paneBorder: paneBorder)
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityDescriptor(
+            AccessibilityDescriptors.compareRangePicker(
+                rangeLabel: title,
+                formattedRange: ComparePalette.formatRange(range)
+            )
+        )
+        .accessibilityAddTraits(.isButton)
         .popover(isPresented: isPresented, arrowEdge: .bottom) {
             CompareRangePickerPopover(
                 title: title,

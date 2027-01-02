@@ -282,3 +282,102 @@ final class AccessibilityDescriptorsTests: XCTestCase {
         )
     }
 }
+
+extension AccessibilityDescriptorsTests {
+    func testComparePairedDayDescriptorInBothLanguages() {
+        let selectedEN = AccessibilityDescriptors.comparePairedDay(
+            AccessibilityDescriptors.ComparePairedDayInput(
+                dayIndex: 4,
+                rangeADateText: "May 4",
+                rangeAValueText: "$6.10",
+                rangeBDateText: "May 11",
+                rangeBValueText: "$9.40",
+                isSelected: true
+            ),
+            chinese: false
+        )
+        XCTAssertEqual(selectedEN.label, "Day 4")
+        XCTAssertEqual(selectedEN.value, "Range A May 4 $6.10, Range B May 11 $9.40, Selected")
+        XCTAssertEqual(selectedEN.hint, "Select to clear day selection")
+
+        let missingSlotZH = AccessibilityDescriptors.comparePairedDay(
+            AccessibilityDescriptors.ComparePairedDayInput(
+                dayIndex: 8,
+                rangeADateText: nil,
+                rangeAValueText: nil,
+                rangeBDateText: "5月15日",
+                rangeBValueText: "$4.20",
+                isSelected: false
+            ),
+            chinese: true
+        )
+        XCTAssertEqual(missingSlotZH.label, "第 8 天")
+        XCTAssertEqual(missingSlotZH.value, "范围 A 无对应日期, 范围 B 5月15日 $4.20")
+        XCTAssertEqual(missingSlotZH.hint, "选择以查看当日明细")
+    }
+
+    func testCompareSummaryCellDescriptorInBothLanguages() {
+        let summaryEN = AccessibilityDescriptors.compareSummaryCell(
+            title: "Total Cost",
+            primaryValue: "$48.20",
+            baselineValue: "$39.40",
+            deltaPercentText: "+22.3%",
+            chinese: false
+        )
+        XCTAssertEqual(summaryEN.label, "Total Cost")
+        XCTAssertEqual(summaryEN.value, "$48.20, vs $39.40, +22.3%")
+        XCTAssertTrue(summaryEN.hint.isEmpty)
+
+        let summaryZHNoDelta = AccessibilityDescriptors.compareSummaryCell(
+            title: "每百条消息",
+            primaryValue: "无",
+            baselineValue: "无",
+            deltaPercentText: "—",
+            chinese: true
+        )
+        XCTAssertEqual(summaryZHNoDelta.label, "每百条消息")
+        XCTAssertEqual(summaryZHNoDelta.value, "无, 对比 无")
+    }
+
+    func testCompareMoverAndRangePickerDescriptorsInBothLanguages() {
+        let moverEN = AccessibilityDescriptors.compareMoverRow(
+            name: "claude-sonnet-4",
+            valueAText: "$18.40",
+            valueBText: "$24.90",
+            deltaText: "+$6.50",
+            chinese: false
+        )
+        XCTAssertEqual(moverEN.label, "claude-sonnet-4")
+        XCTAssertEqual(moverEN.value, "Range A $18.40, Range B $24.90, Delta +$6.50")
+        XCTAssertEqual(moverEN.hint, "Select to inspect sessions")
+
+        let moverZH = AccessibilityDescriptors.compareMoverRow(
+            name: "ZMeter",
+            valueAText: "$16.20",
+            valueBText: "$22.40",
+            deltaText: "+$6.20",
+            chinese: true
+        )
+        XCTAssertEqual(moverZH.label, "ZMeter")
+        XCTAssertEqual(moverZH.value, "范围 A $16.20, 范围 B $22.40, 差值 +$6.20")
+        XCTAssertEqual(moverZH.hint, "选择以查看对应会话")
+
+        let pickerEN = AccessibilityDescriptors.compareRangePicker(
+            rangeLabel: "Range A",
+            formattedRange: "May 1 – May 7",
+            chinese: false
+        )
+        XCTAssertEqual(pickerEN.label, "Range A")
+        XCTAssertEqual(pickerEN.value, "May 1 – May 7")
+        XCTAssertEqual(pickerEN.hint, "Select to choose date range")
+
+        let pickerZH = AccessibilityDescriptors.compareRangePicker(
+            rangeLabel: "范围 B",
+            formattedRange: "5月8日 – 5月14日",
+            chinese: true
+        )
+        XCTAssertEqual(pickerZH.label, "范围 B")
+        XCTAssertEqual(pickerZH.value, "5月8日 – 5月14日")
+        XCTAssertEqual(pickerZH.hint, "选择以调整日期范围")
+    }
+}

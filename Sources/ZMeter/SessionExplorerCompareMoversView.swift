@@ -12,6 +12,12 @@ struct SessionExplorerCompareMoversView: View {
     let onSelectModel: (String) -> Void
     let onSelectProject: (String, String) -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+
+    static func headerBackground(for colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark ? Color.black.opacity(0.22) : Color.black.opacity(0.03)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center) {
@@ -107,7 +113,7 @@ struct SessionExplorerCompareMoversView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(Color.black.opacity(0.12))
+        .background(Self.headerBackground(for: colorScheme))
     }
 }
 
@@ -196,5 +202,15 @@ private struct CompareMoverRowButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityDescriptor(
+            AccessibilityDescriptors.compareMoverRow(
+                name: mover.displayName,
+                valueAText: valueAText,
+                valueBText: valueBText,
+                deltaText: deltaText
+            )
+        )
+        .accessibilityAddTraits(.isButton)
     }
 }
