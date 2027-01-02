@@ -1231,13 +1231,7 @@ final class Store: ObservableObject {
         readoutCountdownTimer = nil
         scheduledCountdownDelay = nil
         guard quotaSettings.showsLiveResetCountdownInStatusBar else { return }
-        let currentNow = now()
-        _statusBarNow = currentNow
-        let changed = syncStatusBarState(syncLocalAPI: false)
-        scheduleReadoutCountdownTimer(at: currentNow)
-        if changed {
-            onUpdate?()
-        }
+        syncStatusBarCountdownAndReschedule()
     }
 
     private func nextStatusBarCountdownDelay(at currentNow: Date) -> TimeInterval? {
@@ -1279,6 +1273,10 @@ final class Store: ObservableObject {
             scheduleReadoutCountdownTimer(at: now())
             return
         }
+        syncStatusBarCountdownAndReschedule()
+    }
+
+    private func syncStatusBarCountdownAndReschedule() {
         let currentNow = now()
         _statusBarNow = currentNow
         let changed = syncStatusBarState(syncLocalAPI: false)
@@ -1290,20 +1288,14 @@ final class Store: ObservableObject {
 
     func handleSystemWake() {
         syncKeepAwake()
-        refreshReadoutCountdownAfterLifecycleEvent()
-        guard allowsAutomaticRefresh else { return }
-        lastActiveSeen = now()
-        scheduleNextRefresh()
-        performRefresh(
-            forceGraph: true,
-            forceQuota: true,
-            forceInstalledAgents: true,
-            immediateWidgetReload: true,
-            ignoreBackoff: false
-        )
+        refreshAfterLifecycleEvent()
     }
 
     func handleCalendarDayChanged() {
+        refreshAfterLifecycleEvent()
+    }
+
+    private func refreshAfterLifecycleEvent() {
         refreshReadoutCountdownAfterLifecycleEvent()
         guard allowsAutomaticRefresh else { return }
         lastActiveSeen = now()
@@ -1323,53 +1315,48 @@ final class Store: ObservableObject {
     }
 
     func installLifecycleObservers() {
-        if wakeObserver == nil {
-            wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
-                forName: NSWorkspace.didWakeNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.handleSystemWake()
-                }
-            }
-        }
-        if dayObserver == nil {
-            dayObserver = NotificationCenter.default.addObserver(
-                forName: .NSCalendarDayChanged,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.handleCalendarDayChanged()
-                }
-            }
-        }
+        installMainActorObserver(
+            into: &wakeObserver,
+            center: NSWorkspace.shared.notificationCenter,
+            name: NSWorkspace.didWakeNotification
+        ) { $0.handleSystemWake() }
+        installMainActorObserver(
+            into: &dayObserver,
+            center: NotificationCenter.default,
+            name: .NSCalendarDayChanged
+        ) { $0.handleCalendarDayChanged() }
         installPowerAndThermalObservers()
         installFrontmostAppObserver()
     }
 
     private func installPowerAndThermalObservers() {
-        if powerStateObserver == nil {
-            powerStateObserver = NotificationCenter.default.addObserver(
-                forName: .NSProcessInfoPowerStateDidChange,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.handlePowerOrThermalStateChanged()
-                }
-            }
-        }
-        if thermalStateObserver == nil {
-            thermalStateObserver = NotificationCenter.default.addObserver(
-                forName: ProcessInfo.thermalStateDidChangeNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.handlePowerOrThermalStateChanged()
-                }
+        installMainActorObserver(
+            into: &powerStateObserver,
+            center: NotificationCenter.default,
+            name: .NSProcessInfoPowerStateDidChange
+        ) { $0.handlePowerOrThermalStateChanged() }
+        installMainActorObserver(
+            into: &thermalStateObserver,
+            center: NotificationCenter.default,
+            name: ProcessInfo.thermalStateDidChangeNotification
+        ) { $0.handlePowerOrThermalStateChanged() }
+    }
+
+    private func installMainActorObserver(
+        into token: inout NSObjectProtocol?,
+        center: NotificationCenter,
+        name: Notification.Name,
+        handler: @escaping @MainActor (Store) -> Void
+    ) {
+        guard token == nil else { return }
+        token = center.addObserver(
+            forName: name,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                handler(self)
             }
         }
     }
@@ -2669,8 +2656,26 @@ final class Store: ObservableObject {
         )
     }
 
+    enum HotkeyTarget {
+        case global
+        case cycleProvider
+    }
+
+    private struct HotkeyBinding {
+        let current: () -> GlobalHotkey?
+        let opposing: () -> GlobalHotkey?
+        let setState: (GlobalHotkeyRegistrationState) -> Void
+        let onCommit: ((GlobalHotkey?) -> Bool)?
+        let onChange: ((GlobalHotkey?) -> Void)?
+        let apply: (inout QuotaDisplaySettings, GlobalHotkey?) -> Void
+    }
+
     @discardableResult
     func setGlobalHotkey(_ hotkey: GlobalHotkey?) -> Bool {
+        commitHotkey(hotkey, for: .global)
+    }
+
+    func commitHotkey(_ hotkey: GlobalHotkey?, for target: HotkeyTarget) -> Bool {
         let sanitized: GlobalHotkey?
         if let hotkey {
             guard let valid = hotkey.sanitized else {
@@ -2681,27 +2686,63 @@ final class Store: ObservableObject {
             sanitized = nil
         }
 
-        if let sanitized, sanitized == quotaSettings.cycleProviderHotkey {
+        let binding = hotkeyBinding(for: target)
+        if let sanitized, sanitized == binding.opposing() {
             onGlobalHotkeyCaptureChange?(false)
-            globalHotkeyState = .conflict(
-                rejected: sanitized,
-                retained: quotaSettings.globalHotkey,
-                status: GlobalHotkeyManager.conflictStatus
+            binding.setState(
+                .conflict(
+                    rejected: sanitized,
+                    retained: binding.current(),
+                    status: GlobalHotkeyManager.conflictStatus
+                )
             )
             return false
         }
 
-        if let onGlobalHotkeyCommit {
-            guard onGlobalHotkeyCommit(sanitized) else {
+        if let onCommit = binding.onCommit {
+            guard onCommit(sanitized) else {
                 return false
             }
         }
 
         var next = quotaSettings
-        next.setGlobalHotkey(sanitized)
+        binding.apply(&next, sanitized)
         applyQuotaSettings(next)
-        onGlobalHotkeyChange?(quotaSettings.globalHotkey)
+        binding.onChange?(binding.current())
         return true
+    }
+
+    private func hotkeyBinding(for target: HotkeyTarget) -> HotkeyBinding {
+        switch target {
+        case .global:
+            HotkeyBinding(
+                current: { self.quotaSettings.globalHotkey },
+                opposing: { self.quotaSettings.cycleProviderHotkey },
+                setState: { self.globalHotkeyState = $0 },
+                onCommit: onGlobalHotkeyCommit,
+                onChange: onGlobalHotkeyChange,
+                apply: { $0.setGlobalHotkey($1) }
+            )
+        case .cycleProvider:
+            HotkeyBinding(
+                current: { self.quotaSettings.cycleProviderHotkey },
+                opposing: { self.quotaSettings.globalHotkey },
+                setState: { self.cycleProviderHotkeyState = $0 },
+                onCommit: onCycleProviderHotkeyCommit,
+                onChange: onCycleProviderHotkeyChange,
+                apply: { $0.setCycleProviderHotkey($1) }
+            )
+        }
+    }
+
+    private func dispatchHotkeyReload(for target: HotkeyTarget) {
+        let binding = hotkeyBinding(for: target)
+        let hotkey = binding.current()
+        if let onCommit = binding.onCommit {
+            _ = onCommit(hotkey)
+        } else {
+            binding.onChange?(hotkey)
+        }
     }
 
     func setGlobalHotkeyCaptureActive(_ capturing: Bool, resumeHotkey: Bool = true) {
@@ -3643,10 +3684,7 @@ final class Store: ObservableObject {
             )
             return .success(bundle)
         } catch {
-            setPortablePreferencesNotice(
-                kind: .error,
-                message: portablePreferencesErrorMessage(error)
-            )
+            showPortablePreferencesError(error)
             return .failure(error)
         }
     }
@@ -3682,10 +3720,7 @@ final class Store: ObservableObject {
             return .success(preview)
         } catch {
             stagedPortablePreferencesImport = nil
-            setPortablePreferencesNotice(
-                kind: .error,
-                message: portablePreferencesErrorMessage(error)
-            )
+            showPortablePreferencesError(error)
             return .failure(error)
         }
     }
@@ -3715,10 +3750,7 @@ final class Store: ObservableObject {
                 autoDismissAfter: 5
             )
         } catch {
-            setPortablePreferencesNotice(
-                kind: .error,
-                message: portablePreferencesErrorMessage(error)
-            )
+            showPortablePreferencesError(error)
         }
     }
 
@@ -3746,16 +3778,8 @@ final class Store: ObservableObject {
         syncKeepAwake()
         scheduleNextRefresh()
         updateReadoutCountdownTimer()
-        if let onGlobalHotkeyCommit {
-            _ = onGlobalHotkeyCommit(quotaSettings.globalHotkey)
-        } else {
-            onGlobalHotkeyChange?(quotaSettings.globalHotkey)
-        }
-        if let onCycleProviderHotkeyCommit {
-            _ = onCycleProviderHotkeyCommit(quotaSettings.cycleProviderHotkey)
-        } else {
-            onCycleProviderHotkeyChange?(quotaSettings.cycleProviderHotkey)
-        }
+        dispatchHotkeyReload(for: .global)
+        dispatchHotkeyReload(for: .cycleProvider)
         persistSnapshotCache()
         syncWidgetSnapshot()
         onUpdate?()
@@ -3781,12 +3805,16 @@ final class Store: ObservableObject {
             )
             return .success(applied)
         } catch {
-            setPortablePreferencesNotice(
-                kind: .error,
-                message: portablePreferencesErrorMessage(error)
-            )
+            showPortablePreferencesError(error)
             return .failure(error)
         }
+    }
+
+    private func showPortablePreferencesError(_ error: Error) {
+        setPortablePreferencesNotice(
+            kind: .error,
+            message: portablePreferencesErrorMessage(error)
+        )
     }
 
     private func setPortablePreferencesNotice(
