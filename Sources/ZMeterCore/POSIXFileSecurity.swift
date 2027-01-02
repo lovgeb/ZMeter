@@ -219,6 +219,20 @@ extension POSIXFileSecurity {
         return fileStat
     }
 
+    /// Stats `path` (using `lstat` when `followSymlinks` is `false`) and returns the `stat`
+    /// struct only if the target is a directory.
+    static func statVerifiedDirectory(path: String, followSymlinks: Bool) -> stat? {
+        let cleanPath = trimmedTrailingSlash(path)
+        var fileStat = stat()
+        let status: Int32 = followSymlinks
+            ? stat(cleanPath, &fileStat)
+            : lstat(cleanPath, &fileStat)
+        guard status == 0, (fileStat.st_mode & S_IFMT) == S_IFDIR else {
+            return nil
+        }
+        return fileStat
+    }
+
     /// Reads bytes starting at `fromOffset` up to a total file size of `maxBytes` using `pread`,
     /// retrying on `EINTR` and probing one extra byte past `maxBytes` to detect concurrent growth.
     static func readBoundedBytes(

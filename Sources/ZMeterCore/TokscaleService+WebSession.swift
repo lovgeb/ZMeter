@@ -23,10 +23,11 @@ public extension TokscaleService {
         )
     }
 
-    /// Invalidates cached local credential probes (`gh auth token` and Cursor `state.vscdb`).
+    /// Invalidates cached local credential probes (`gh auth token`, Cursor, and Windsurf `state.vscdb`).
     func invalidateLocalCredentialCaches() {
         ProviderCredentialRegistry.invalidateGitHubCLITokenCache()
         CursorLocalTokenReader.invalidateCache()
+        WindsurfLocalQuotaReader.invalidateCache()
     }
 
     @discardableResult

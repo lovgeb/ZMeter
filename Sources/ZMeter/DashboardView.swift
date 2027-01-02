@@ -3556,7 +3556,8 @@ extension DashboardView {
         hasBurndownWindow: Bool,
         dominantTier: QuotaPaceTier?
     ) -> some View {
-        ViewThatFits(in: .horizontal) {
+        let isLocalIDE = store.isLocalIDEProvider(providerKey)
+        return ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: 6) {
                 quotaProviderHeaderButton(
                     provider: providerTitle,
@@ -3565,6 +3566,10 @@ extension DashboardView {
                     hasBurndownWindow: hasBurndownWindow
                 )
                 .fixedSize()
+                if isLocalIDE {
+                    localIDEQuotaBadge
+                        .fixedSize()
+                }
                 Spacer(minLength: 6)
                 if let dominantTier {
                     quotaPaceBadge(dominantTier)
@@ -3572,18 +3577,33 @@ extension DashboardView {
                 }
             }
             VStack(alignment: .leading, spacing: 3) {
-                quotaProviderHeaderButton(
-                    provider: providerTitle,
-                    providerKey: providerKey,
-                    isExpanded: isExpanded,
-                    hasBurndownWindow: hasBurndownWindow
-                )
+                HStack(alignment: .center, spacing: 6) {
+                    quotaProviderHeaderButton(
+                        provider: providerTitle,
+                        providerKey: providerKey,
+                        isExpanded: isExpanded,
+                        hasBurndownWindow: hasBurndownWindow
+                    )
+                    if isLocalIDE {
+                        localIDEQuotaBadge
+                    }
+                }
                 if let dominantTier {
                     quotaPaceBadge(dominantTier)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private var localIDEQuotaBadge: some View {
+        let positive = ZColor.positive(for: colorScheme)
+        return Text(L("Local IDE"))
+            .font(ZType.microMedium)
+            .foregroundStyle(positive)
+            .padding(.horizontal, 5.5)
+            .padding(.vertical, 1)
+            .background(positive.opacity(colorScheme == .dark ? 0.16 : 0.12), in: Capsule())
     }
 
     private func extraQuotaDisclosureSection(
