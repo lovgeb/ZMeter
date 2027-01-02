@@ -332,12 +332,13 @@ public final class ExchangeRateStore: @unchecked Sendable {
         return url
     }()
 
-    private let defaults: UserDefaults
-    private let defaultsKey: String
+    let defaults: UserDefaults
+    let defaultsKey: String
     private let endpointURL: URL
     private let ttl: TimeInterval
     private let transport: any ExchangeRateTransport
-    private let lock = NSLock()
+    let lock = NSLock()
+    var backoffEntry: FailureBackoffEntry?
 
     public init(
         defaults: UserDefaults = ZMeterDefaults.shared,
@@ -351,6 +352,7 @@ public final class ExchangeRateStore: @unchecked Sendable {
         self.endpointURL = endpointURL
         self.ttl = ttl
         self.transport = transport
+        backoffEntry = Self.loadBackoffEntry(from: defaults, key: Self.backoffDefaultsKey(for: defaultsKey))
     }
 
     public func loadCached() -> ExchangeRateTable {
@@ -375,21 +377,21 @@ public final class ExchangeRateStore: @unchecked Sendable {
         now: Date = Date()
     ) async -> ExchangeRateRefreshResult {
         let cached = loadCached()
-        if !force, !cached.isStale(now: now, ttl: ttl) {
+        if !force, !cached.isStale(now: now, ttl: ttl) || isInFailureBackoff(now: now) {
             return ExchangeRateRefreshResult(table: cached)
         }
         do {
             let data = try await transport.fetchRatesData(from: endpointURL)
             guard let live = ExchangeRatePayloadParser.parse(data, fetchedAt: now) else {
+                recordFailure(at: now)
                 return ExchangeRateRefreshResult(table: cached, failure: .invalidPayload)
             }
             save(live)
+            clearFailureBackoff()
             return ExchangeRateRefreshResult(table: live)
         } catch {
-            return ExchangeRateRefreshResult(
-                table: cached,
-                failure: ExchangeRateRefreshFailure.from(error)
-            )
+            recordFailure(at: now)
+            return ExchangeRateRefreshResult(table: cached, failure: ExchangeRateRefreshFailure.from(error))
         }
     }
 }

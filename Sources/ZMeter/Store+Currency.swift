@@ -39,7 +39,7 @@ extension Store {
     func maybeRefreshExchangeRates(force: Bool = false) {
         guard !isRefreshingExchangeRates else { return }
         let currentNow = now()
-        if !force, !exchangeRates.isStale(now: currentNow) {
+        if !force, !exchangeRates.isStale(now: currentNow) || exchangeRateStore.isInFailureBackoff(now: currentNow) {
             return
         }
         if force {

@@ -164,3 +164,185 @@ final class ExchangeRateRefreshErrorTests: XCTestCase {
         }
     }
 }
+
+extension ExchangeRateRefreshErrorTests {
+    func testExchangeRateStoreExponentialBackoffScheduleAndPersistence() async {
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        XCTAssertEqual(ExchangeRateStore.backoffDelay(consecutiveFailureCount: 0), 60)
+        XCTAssertEqual(ExchangeRateStore.backoffDelay(consecutiveFailureCount: 1), 60)
+        XCTAssertEqual(ExchangeRateStore.backoffDelay(consecutiveFailureCount: 2), 120)
+        XCTAssertEqual(ExchangeRateStore.backoffDelay(consecutiveFailureCount: 3), 240)
+        XCTAssertEqual(ExchangeRateStore.backoffDelay(consecutiveFailureCount: 4), 480)
+        XCTAssertEqual(ExchangeRateStore.backoffDelay(consecutiveFailureCount: 5), 960)
+        XCTAssertEqual(ExchangeRateStore.backoffDelay(consecutiveFailureCount: 6), 1920)
+        XCTAssertEqual(ExchangeRateStore.backoffDelay(consecutiveFailureCount: 7), 3600)
+        XCTAssertEqual(ExchangeRateStore.backoffDelay(consecutiveFailureCount: 8), 3600)
+
+        let baseTime = Date(timeIntervalSince1970: 1_760_000_000)
+        let transport = ControlledExchangeRateTransport(mode: .error(URLError(.notConnectedToInternet)))
+        let store = ExchangeRateStore(defaults: defaults, ttl: 86400, transport: transport)
+
+        // First failure sets 60s cooldown.
+        let first = await store.refreshIfNeeded(force: false, now: baseTime)
+        XCTAssertEqual(first.failure, .offline)
+        XCTAssertEqual(store.failureBackoffEntry()?.consecutiveFailureCount, 1)
+        XCTAssertEqual(store.failureBackoffEntry()?.retryAfterDeadline, baseTime.addingTimeInterval(60))
+
+        // Automatic call during active cooldown short-circuits without invoking transport.
+        let skipped = await store.refreshIfNeeded(force: false, now: baseTime.addingTimeInterval(30))
+        XCTAssertNil(skipped.failure)
+        XCTAssertEqual(skipped.table.source, .bundledFallback)
+        let countDuringCooldown = await transport.callCount
+        XCTAssertEqual(countDuringCooldown, 1)
+
+        // Second failure (HTTP 503) at deadline advances cooldown to 120s; third (invalid payload) to 240s.
+        await transport.setMode(.error(ExchangeRateError.httpStatus(503)))
+        let second = await store.refreshIfNeeded(force: false, now: baseTime.addingTimeInterval(60))
+        XCTAssertEqual(second.failure, .httpStatus(503))
+        XCTAssertEqual(store.failureBackoffEntry()?.consecutiveFailureCount, 2)
+        XCTAssertEqual(store.failureBackoffEntry()?.retryAfterDeadline, baseTime.addingTimeInterval(180))
+
+        await transport.setMode(.data(Data("{\"invalid\":true}".utf8)))
+        let third = await store.refreshIfNeeded(force: false, now: baseTime.addingTimeInterval(180))
+        XCTAssertEqual(third.failure, .invalidPayload)
+        XCTAssertEqual(store.failureBackoffEntry()?.consecutiveFailureCount, 3)
+        XCTAssertEqual(store.failureBackoffEntry()?.retryAfterDeadline, baseTime.addingTimeInterval(420))
+
+        // A new ExchangeRateStore backed by the same UserDefaults honors the persisted deadline.
+        let reloadedTransport = ControlledExchangeRateTransport(mode: .error(URLError(.timedOut)))
+        let reloadedStore = ExchangeRateStore(defaults: defaults, ttl: 86400, transport: reloadedTransport)
+        XCTAssertTrue(reloadedStore.isInFailureBackoff(now: baseTime.addingTimeInterval(300)))
+        let reloadedSkipped = await reloadedStore.refreshIfNeeded(force: false, now: baseTime.addingTimeInterval(300))
+        XCTAssertNil(reloadedSkipped.failure)
+        let reloadedCalls = await reloadedTransport.callCount
+        XCTAssertEqual(reloadedCalls, 0)
+    }
+
+    func testExchangeRateStoreForceBypassesBackoffAndResetsOnSuccess() async {
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let baseTime = Date(timeIntervalSince1970: 1_760_000_000)
+        let transport = ControlledExchangeRateTransport(mode: .error(URLError(.timedOut)))
+        let store = ExchangeRateStore(defaults: defaults, ttl: 86400, transport: transport)
+
+        _ = await store.refreshIfNeeded(force: false, now: baseTime)
+        XCTAssertTrue(store.isInFailureBackoff(now: baseTime.addingTimeInterval(10)))
+
+        // Forced call during active cooldown reaches transport and surfaces failure.
+        let forcedFailure = await store.refreshIfNeeded(force: true, now: baseTime.addingTimeInterval(10))
+        XCTAssertEqual(forcedFailure.failure, .timedOut)
+        XCTAssertEqual(store.failureBackoffEntry()?.consecutiveFailureCount, 2)
+        let callsAfterForcedFailure = await transport.callCount
+        XCTAssertEqual(callsAfterForcedFailure, 2)
+
+        // Forced call with valid payload succeeds and clears persisted backoff state.
+        let liveJSON = #"{"result":"success","base_code":"USD","rates":{"USD":1.0,"EUR":0.91}}"#
+        await transport.setMode(.data(Data(liveJSON.utf8)))
+        let recovered = await store.refreshIfNeeded(force: true, now: baseTime.addingTimeInterval(20))
+        XCTAssertNil(recovered.failure)
+        XCTAssertEqual(recovered.table.source, .live)
+        XCTAssertNil(store.failureBackoffEntry())
+        XCTAssertFalse(store.isInFailureBackoff(now: baseTime.addingTimeInterval(20)))
+        XCTAssertNil(defaults.data(forKey: ExchangeRateStore.backoffDefaultsKey))
+        XCTAssertNil(ExchangeRateStore(defaults: defaults, transport: transport).failureBackoffEntry())
+    }
+
+    func testExchangeRateStoreClockSkewBackwardExpiresBackoff() async {
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let baseTime = Date(timeIntervalSince1970: 1_760_000_000)
+        let transport = ControlledExchangeRateTransport(mode: .error(URLError(.notConnectedToInternet)))
+        let store = ExchangeRateStore(defaults: defaults, ttl: 86400, transport: transport)
+
+        _ = await store.refreshIfNeeded(force: false, now: baseTime)
+        XCTAssertTrue(store.isInFailureBackoff(now: baseTime.addingTimeInterval(10)))
+
+        // Moving the clock backward by more than maxBackoffSeconds (3600s) expires the cooldown.
+        let skewedNow = baseTime.addingTimeInterval(-(ExchangeRateStore.maxBackoffSeconds + 1))
+        XCTAssertFalse(store.isInFailureBackoff(now: skewedNow))
+        XCTAssertNil(store.failureBackoffEntry())
+
+        let afterSkew = await store.refreshIfNeeded(force: false, now: skewedNow)
+        XCTAssertEqual(afterSkew.failure, .offline)
+        let callCountAfterSkew = await transport.callCount
+        XCTAssertEqual(callCountAfterSkew, 2)
+    }
+
+    func testExchangeRateStoreOfflineHourlyRefreshBackoffBenchmark() async {
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let baseTime = Date(timeIntervalSince1970: 1_760_000_000)
+        let transport = ControlledExchangeRateTransport(mode: .error(URLError(.notConnectedToInternet)))
+        let store = ExchangeRateStore(defaults: defaults, ttl: 86400, transport: transport)
+
+        // Simulate 60 automatic 60-second refresh cycles in hour 1 (minutes 0..<60).
+        for minute in 0 ..< 60 {
+            let cycleNow = baseTime.addingTimeInterval(TimeInterval(minute * 60))
+            _ = await store.refreshIfNeeded(force: false, now: cycleNow)
+        }
+        let hourOneCalls = await transport.callCount
+        XCTAssertLessThanOrEqual(hourOneCalls, 6)
+        XCTAssertEqual(hourOneCalls, 6)
+
+        // Simulate 60 automatic 60-second refresh cycles in hour 2 (minutes 60..<120).
+        for minute in 60 ..< 120 {
+            let cycleNow = baseTime.addingTimeInterval(TimeInterval(minute * 60))
+            _ = await store.refreshIfNeeded(force: false, now: cycleNow)
+        }
+        let totalCalls = await transport.callCount
+        let hourTwoCalls = totalCalls - hourOneCalls
+        XCTAssertLessThanOrEqual(hourTwoCalls, 1)
+        XCTAssertEqual(hourTwoCalls, 1)
+    }
+
+    @MainActor
+    func testStoreAutomaticRefreshSkipsTaskDuringFailureBackoffWhileManualBypasses() async {
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let baseTime = Date(timeIntervalSince1970: 1_760_000_000)
+        var currentNow = baseTime
+        let transport = ControlledExchangeRateTransport(mode: .error(URLError(.notConnectedToInternet)))
+        let rateStore = ExchangeRateStore(defaults: defaults, ttl: 86400, transport: transport)
+        let store = Store(defaults: defaults, now: { currentNow }, exchangeRateStore: rateStore)
+
+        // Initial automatic refresh fails silently and activates 60s backoff.
+        store.maybeRefreshExchangeRates(force: false)
+        await store.exchangeRateTask?.value
+        XCTAssertFalse(store.isRefreshingExchangeRates)
+        XCTAssertNil(store.exchangeRateRefreshError)
+        let callsAfterFirst = await transport.callCount
+        XCTAssertEqual(callsAfterFirst, 1)
+
+        // Subsequent automatic refresh within cooldown must not spawn a task or flip isRefreshingExchangeRates.
+        currentNow = baseTime.addingTimeInterval(30)
+        store.exchangeRateTask = nil
+        store.maybeRefreshExchangeRates(force: false)
+        XCTAssertFalse(store.isRefreshingExchangeRates)
+        XCTAssertNil(store.exchangeRateTask)
+        let callsDuringBackoff = await transport.callCount
+        XCTAssertEqual(callsDuringBackoff, 1)
+
+        // Manual refresh (force: true) bypasses backoff, spawns a task, and surfaces failure.
+        store.maybeRefreshExchangeRates(force: true)
+        XCTAssertNotNil(store.exchangeRateTask)
+        await store.exchangeRateTask?.value
+        XCTAssertEqual(store.exchangeRateRefreshError, .offline)
+        let callsAfterManual = await transport.callCount
+        XCTAssertEqual(callsAfterManual, 2)
+
+        // Manual retry with valid payload clears both UI error and persisted backoff state.
+        let liveJSON = #"{"result":"success","base_code":"USD","rates":{"USD":1.0,"EUR":0.92}}"#
+        await transport.setMode(.data(Data(liveJSON.utf8)))
+        store.maybeRefreshExchangeRates(force: true)
+        await store.exchangeRateTask?.value
+        XCTAssertNil(store.exchangeRateRefreshError)
+        XCTAssertEqual(store.exchangeRates.source, .live)
+        XCTAssertNil(rateStore.failureBackoffEntry())
+    }
+}
