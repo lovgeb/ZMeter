@@ -7,6 +7,7 @@ struct SessionExplorerCompareView: View {
     let metric: ComparisonMetric
     @Binding var selectedDayIndex: Int?
     let currencyContext: CurrencyDisplayContext
+    var hidePersonalInfo: Bool = false
     let paneBackground: Color
     let paneBorder: Color
     let onSelectModel: (String) -> Void
@@ -36,6 +37,7 @@ struct SessionExplorerCompareView: View {
                         projectMovers: result.topProjectMovers,
                         metric: metric,
                         currencyContext: currencyContext,
+                        hidePersonalInfo: hidePersonalInfo,
                         paneBackground: paneBackground,
                         paneBorder: paneBorder,
                         onSelectModel: onSelectModel,

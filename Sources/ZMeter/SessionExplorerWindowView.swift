@@ -33,6 +33,7 @@ struct SessionExplorerWindowView: View {
                     isRefreshing: viewModel.isRefreshingSessionIndex,
                     isScanningOptimize: viewModel.isScanningOptimize,
                     currencyContext: viewModel.currencyDisplayContext,
+                    hidePersonalInfo: viewModel.hidePersonalInfo,
                     paneBorder: paneBorder,
                     availableWidth: geo.size.width,
                     referenceDate: viewModel.referenceDate,
@@ -51,6 +52,7 @@ struct SessionExplorerWindowView: View {
                             metric: state.compareMetric,
                             selectedDayIndex: $state.selectedCompareDayIndex,
                             currencyContext: viewModel.currencyDisplayContext,
+                            hidePersonalInfo: viewModel.hidePersonalInfo,
                             paneBackground: paneBackground,
                             paneBorder: paneBorder,
                             onSelectModel: { model in
@@ -172,7 +174,8 @@ struct SessionExplorerWindowView: View {
 
             SessionExplorerInspectorView(
                 session: selectedSession,
-                currencyContext: viewModel.currencyDisplayContext
+                currencyContext: viewModel.currencyDisplayContext,
+                hidePersonalInfo: viewModel.hidePersonalInfo
             )
             .frame(width: inspectorWidth)
             .frame(maxHeight: .infinity)

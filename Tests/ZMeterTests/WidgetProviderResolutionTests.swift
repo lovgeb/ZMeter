@@ -275,4 +275,61 @@ extension WidgetProviderResolutionTests {
             ]
         )
     }
+
+    func testHidePersonalInfoInvalidatesRenderFingerprint() {
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let work = makeNamedAccountQuota(accountKey: "claude:work", accountLabel: "Work", session: 82, weekly: 61)
+        var settings = QuotaDisplaySettings(statusBarProviderKeys: ["claude:work"], hasCustomized: true)
+        settings.setHidePersonalInfo(false)
+        let visibleSnapshot = WidgetSnapshot(
+            generatedAt: now, tokenTotals: nil, quotas: [work], displaySettings: settings
+        )
+        settings.setHidePersonalInfo(true)
+        let redactedSnapshot = WidgetSnapshot(
+            generatedAt: now, tokenTotals: nil, quotas: [work], displaySettings: settings
+        )
+
+        XCTAssertNotEqual(visibleSnapshot.renderFingerprint, redactedSnapshot.renderFingerprint)
+        XCTAssertFalse(visibleSnapshot.renderFingerprint.hidePersonalInfo)
+        XCTAssertTrue(redactedSnapshot.renderFingerprint.hidePersonalInfo)
+    }
+
+    func testHidePersonalInfoRedactsPickerOptionsAndProviderDisplayName() {
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let work = makeNamedAccountQuota(accountKey: "claude:work", accountLabel: "Work", session: 82, weekly: 61)
+        let personal = makeNamedAccountQuota(
+            accountKey: "claude:personal", accountLabel: "Personal", session: 45, weekly: 30
+        )
+        let codex = ProviderQuota(
+            provider: "Codex", canonicalKey: "codex", accountKey: "codex:team", accountLabel: "Team",
+            plan: "Pro", sessionRemainingPercent: 64, sessionResetsAt: nil,
+            weeklyRemainingPercent: 51, weeklyResetsAt: nil, metrics: []
+        )
+        var settings = QuotaDisplaySettings(
+            statusBarProviderKeys: ["claude:work", "codex:team"],
+            hasCustomized: true
+        )
+        settings.setHidePersonalInfo(true)
+        let snapshot = WidgetSnapshot(
+            generatedAt: now, tokenTotals: nil, quotas: [work, personal, codex], displaySettings: settings
+        )
+
+        XCTAssertEqual(
+            WidgetProviderPickerResolver.suggestedOptions(from: snapshot),
+            [
+                .followMenuBar,
+                WidgetProviderOption(id: "claude:work", displayName: "Claude #1"),
+                WidgetProviderOption(id: "codex:team", displayName: "Codex"),
+                WidgetProviderOption(id: "claude:personal", displayName: "Claude #2")
+            ]
+        )
+        XCTAssertEqual(snapshot.providerDisplayName(forKey: "claude:work"), "Claude #1")
+        XCTAssertEqual(snapshot.providerDisplayName(forKey: "claude:personal"), "Claude #2")
+        XCTAssertEqual(snapshot.providerDisplayName(forKey: "codex:team"), "Codex")
+        XCTAssertEqual(snapshot.providerDisplayName(forKey: "claude:secret-org"), "Claude")
+        XCTAssertEqual(
+            snapshot.resolveProvider(forProviderKey: "claude:secret-org", uncapped: true),
+            .pinnedAbsent(canonicalKey: "claude:secret-org", displayName: "Claude")
+        )
+    }
 }

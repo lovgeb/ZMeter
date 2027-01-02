@@ -45,6 +45,8 @@ struct ZMeterSingleProviderView: View {
     }
 
     let item: StatusBarQuotaItem
+    var allQuotas: [ProviderQuota] = []
+    var hidePersonalInfo: Bool = false
     var tokenTotals: WidgetTokenTotals?
     let isStale: Bool
     let orientation: StatusBarQuotaOrientation
@@ -58,6 +60,8 @@ struct ZMeterSingleProviderView: View {
         VStack(alignment: .leading, spacing: layout.outerSpacing) {
             ZMeterWidgetProviderHeroHeader(
                 item: item,
+                allQuotas: allQuotas,
+                hidePersonalInfo: hidePersonalInfo,
                 isStale: isStale,
                 orientation: orientation,
                 paceSchedule: paceSchedule,
@@ -155,6 +159,8 @@ struct ZMeterWidgetProviderHeroHeader: View {
     }
 
     let item: StatusBarQuotaItem
+    var allQuotas: [ProviderQuota] = []
+    var hidePersonalInfo: Bool = false
     let isStale: Bool
     let orientation: StatusBarQuotaOrientation
     var paceSchedule: QuotaPaceSchedule = .default
@@ -164,7 +170,17 @@ struct ZMeterWidgetProviderHeroHeader: View {
     var body: some View {
         let quota = item.quota
         let dominantTier = QuotaPaceCalculator.dominantTier(for: quota, now: now, schedule: paceSchedule)
-        let compactPlan = SharedPlanFormatter.compactLabel(quota.plan)
+        let quotasForTitle = allQuotas.isEmpty ? [quota] : allQuotas
+        let displayTitle = PersonalInfoRedaction.displayTitle(
+            for: quota,
+            in: quotasForTitle,
+            hidePersonalInfo: hidePersonalInfo
+        )
+        let visiblePlan = PersonalInfoRedaction.visiblePlan(
+            for: quota,
+            hidePersonalInfo: hidePersonalInfo
+        ) ?? ""
+        let compactPlan = SharedPlanFormatter.compactLabel(visiblePlan)
 
         HStack(alignment: .center, spacing: style.spacing) {
             ZMeterWidgetSingleProviderGauge(
@@ -178,7 +194,7 @@ struct ZMeterWidgetProviderHeroHeader: View {
             )
 
             VStack(alignment: .leading, spacing: style.titleSpacing) {
-                Text(quota.displayTitle)
+                Text(displayTitle)
                     .font(.system(size: style.titleFontSize, weight: style.titleWeight))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
