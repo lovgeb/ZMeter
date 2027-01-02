@@ -179,5 +179,12 @@ let zhMapExtended: [String: String] = [
     "Daily pace": "每日节奏",
     "No usage in this period": "该周期暂无用量",
     "Could not generate the interactive HTML report. Please try exporting again.":
-        "无法生成交互式 HTML 报告，请重试导出。"
+        "无法生成交互式 HTML 报告，请重试导出。",
+    "Select to inspect day details": "选择以查看当日明细",
+    "Select to clear day selection": "选择以取消选中该日",
+    "Select to inspect sessions": "选择以查看对应会话",
+    "Select to choose date range": "选择以调整日期范围",
+    "Inspect day": "查看单日",
+    "Move focus": "切换焦点",
+    "Clear selection or return to Sessions": "清除选中或返回会话"
 ]
