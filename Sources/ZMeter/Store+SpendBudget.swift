@@ -55,26 +55,53 @@ extension Store {
         SpendBudgetAlertCoordinator.saveDismissedBannerKeys(dismissedSpendBudgetAlerts, to: defaults)
     }
 
+    static let notificationSettingsURLString =
+        "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
+
+    var spendBudgetNotificationAuthStatus: SpendBudgetNotificationAuthStatus {
+        get { quotaStore.spendBudgetNotificationAuthStatus }
+        set { quotaStore.spendBudgetNotificationAuthStatus = newValue }
+    }
+
+    var spendBudgetNotificationSettingsOpener: (URL) -> Bool {
+        get { settingsStore.spendBudgetNotificationSettingsOpener }
+        set { settingsStore.spendBudgetNotificationSettingsOpener = newValue }
+    }
+
+    @discardableResult
+    func openNotificationSettings() -> Bool {
+        guard let url = URL(string: Self.notificationSettingsURLString) else { return false }
+        return spendBudgetNotificationSettingsOpener(url)
+    }
+
     func setSpendBudgetNotificationsEnabled(_ enabled: Bool) {
-        guard spendBudgetNotificationsEnabled != enabled else { return }
-        spendBudgetNotificationsEnabled = enabled
-        SpendBudgetAlertCoordinator.saveNotificationsEnabled(enabled, to: defaults)
+        if spendBudgetNotificationsEnabled != enabled {
+            spendBudgetNotificationsEnabled = enabled
+            SpendBudgetAlertCoordinator.saveNotificationsEnabled(enabled, to: defaults)
+        }
         if enabled {
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let authorized = await spendBudgetAlertCoordinator.requestAuthorizationIfNeeded()
-                if authorized {
-                    evaluateSpendBudgetAlerts()
-                }
-            }
+            requestSpendBudgetNotificationAuthorizationIfNeeded()
         }
     }
 
     func requestSpendBudgetNotificationAuthorizationIfNeeded() {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let authorized = await spendBudgetAlertCoordinator.requestAuthorizationIfNeeded()
-            if authorized {
+            let status = await spendBudgetAlertCoordinator.requestAuthorizationStatusIfNeeded()
+            spendBudgetNotificationAuthStatus = status
+            if status == .authorized, spendBudgetNotificationsEnabled {
+                evaluateSpendBudgetAlerts()
+            }
+        }
+    }
+
+    func refreshSpendBudgetNotificationAuthorizationStatus() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let previous = spendBudgetNotificationAuthStatus
+            let status = await spendBudgetAlertCoordinator.authorizationStatus()
+            spendBudgetNotificationAuthStatus = status
+            if status == .authorized, previous != .authorized, spendBudgetNotificationsEnabled {
                 evaluateSpendBudgetAlerts()
             }
         }

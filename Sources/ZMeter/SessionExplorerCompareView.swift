@@ -5,6 +5,7 @@ import ZMeterCore
 struct SessionExplorerCompareView: View {
     let result: PeriodComparisonResult
     let metric: ComparisonMetric
+    @Binding var selectedDayIndex: Int?
     let currencyContext: CurrencyDisplayContext
     let paneBackground: Color
     let paneBorder: Color
@@ -25,6 +26,7 @@ struct SessionExplorerCompareView: View {
                     SessionExplorerCompareChartView(
                         result: result,
                         metric: metric,
+                        selectedDayIndex: $selectedDayIndex,
                         currencyContext: currencyContext,
                         paneBackground: paneBackground,
                         paneBorder: paneBorder
@@ -42,6 +44,8 @@ struct SessionExplorerCompareView: View {
                 }
                 .padding(14)
             }
+            CardHairline()
+            keyboardHintFooter
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -132,6 +136,51 @@ struct SessionExplorerCompareView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityDescriptor(
+            AccessibilityDescriptors.compareSummaryCell(
+                title: title,
+                primaryValue: primaryValue,
+                baselineValue: baselineValue,
+                deltaPercentText: percent.formatted()
+            )
+        )
+    }
+
+    private var keyboardHintFooter: some View {
+        HStack(spacing: 14) {
+            keyboardHintItem(keycap: "←→", label: L("Inspect day"))
+            keyboardHintItem(keycap: "Tab", label: L("Move focus"))
+            keyboardHintItem(keycap: "Esc", label: L("Clear selection or return to Sessions"))
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .background(
+            colorScheme == .dark ? Color.black.opacity(0.18) : Color.black.opacity(0.025)
+        )
+    }
+
+    private func keyboardHintItem(keycap: String, label: String) -> some View {
+        HStack(spacing: 5) {
+            Text(keycap)
+                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(
+                    colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06),
+                    in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .strokeBorder(paneBorder, lineWidth: 0.5)
+                }
+            Text(label)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
     }
 
     private var verticalHairline: some View {

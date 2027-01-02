@@ -9539,7 +9539,7 @@ final class ZMeterTests: XCTestCase {
         }
         XCTAssertEqual(healthyPayload.quotas.map(\.canonicalKey), ["claude"])
         XCTAssertEqual(healthyPayload.unavailableProviders, ["kimi"])
-        XCTAssertEqual(healthyPayload.sourceHealth.map(\.source), [.tokscale, .omp, .agy])
+        XCTAssertEqual(healthyPayload.sourceHealth.map(\.source), [.tokscale, .omp, .agy, .amp])
 
         let degraded = TokscaleService.assembleQuotaResult(
             tokscaleResult: .failure(TokscaleError.executionFailed(exitCode: 1, message: "tokscale failed")),
@@ -9556,8 +9556,8 @@ final class ZMeterTests: XCTestCase {
         }
         XCTAssertEqual(Set(degradedPayload.quotas.map(\.canonicalKey)), ["claude", "google-one"])
         XCTAssertEqual(degradedPayload.unavailableProviders, ["kimi"])
-        XCTAssertEqual(degradedPayload.sourceHealth.map(\.source), [.tokscale, .omp, .agy])
-        XCTAssertEqual(degradedPayload.sourceHealth.map(\.status), [.failed, .healthy, .healthy])
+        XCTAssertEqual(degradedPayload.sourceHealth.map(\.source), [.tokscale, .omp, .agy, .amp])
+        XCTAssertEqual(degradedPayload.sourceHealth.map(\.status), [.failed, .healthy, .healthy, .notInstalled])
     }
 
     func testFetchCLIQuotaMapsRetryParseFailureToInvalidOutput() throws {

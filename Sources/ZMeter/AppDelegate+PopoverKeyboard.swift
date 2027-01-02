@@ -38,17 +38,14 @@ extension AppDelegate {
     func matchProviderSwitcherShortcut(_ event: NSEvent) -> ProviderSwitcherShortcut? {
         guard event.type == .keyDown else { return nil }
         let modifiers = event.modifierFlags.intersection(Self.closeShortcutModifiers)
-        if modifiers.isEmpty {
-            if event.keyCode == Self.leftArrowKeyCode {
-                return .previous
-            }
-            if event.keyCode == Self.rightArrowKeyCode {
-                return .next
-            }
-            return nil
+        guard modifiers == .command else { return nil }
+        if event.keyCode == Self.leftArrowKeyCode {
+            return .previous
         }
-        if modifiers == .command,
-           let characters = event.charactersIgnoringModifiers,
+        if event.keyCode == Self.rightArrowKeyCode {
+            return .next
+        }
+        if let characters = event.charactersIgnoringModifiers,
            characters.count == 1,
            let digit = Int(characters),
            (1 ... 9).contains(digit)

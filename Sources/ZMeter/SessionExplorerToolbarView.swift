@@ -10,12 +10,24 @@ struct SessionExplorerToolbarView: View {
     let agentOptions: [String]
     let modelOptions: [String]
     let isRefreshing: Bool
+    var isScanningOptimize = false
     let currencyContext: CurrencyDisplayContext
     let paneBorder: Color
     var availableWidth: CGFloat = 1200
     var referenceDate = Date()
     var calendar: Calendar = .current
     var onRefreshIndex: () -> Void = {}
+    var onRescanOptimize: () -> Void = {}
+    var onExported: (URL, Int) -> Void = { _, _ in }
+
+    static func handleCSVExportResult(
+        url: URL?,
+        sessionCount: Int,
+        onExported: (URL, Int) -> Void
+    ) {
+        guard let url else { return }
+        onExported(url, sessionCount)
+    }
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -35,6 +47,16 @@ struct SessionExplorerToolbarView: View {
                         referenceDate: referenceDate,
                         calendar: calendar,
                         paneBorder: paneBorder
+                    )
+                }
+            } else if state.mode == .optimize {
+                HStack(spacing: 10) {
+                    SessionExplorerModeSwitcher(mode: $state.mode, paneBorder: paneBorder)
+                    SessionExplorerOptimizeToolbarControls(
+                        state: state,
+                        isScanning: isScanningOptimize,
+                        paneBorder: paneBorder,
+                        onRescan: onRescanOptimize
                     )
                 }
             } else if usesTwoRowLayout {
@@ -85,6 +107,12 @@ struct SessionExplorerToolbarView: View {
         }
         if let projectKey = state.selectedProjectKey, !projectKey.isEmpty {
             projectFilterPill(label: state.selectedProjectName ?? projectKey)
+        }
+        if let sessionIDs = state.selectedSessionIDsFilter, !sessionIDs.isEmpty {
+            sessionIDsFilterPill(
+                label: state.selectedSessionIDsFilterLabel ?? L("Optimize"),
+                count: sessionIDs.count
+            )
         }
         dateFilterControl
     }
@@ -176,6 +204,18 @@ private extension SessionExplorerToolbarView {
         }
     }
 
+    func sessionIDsFilterPill(label: String, count: Int) -> some View {
+        SessionExplorerDismissibleFilterPill(
+            label: "\(label) (\(count))",
+            leadingSystemImage: "wand.and.stars",
+            truncationMode: .tail,
+            maxLabelWidth: 190,
+            dismissAccessibilityLabel: L("Clear diagnostic session filter")
+        ) {
+            state.clearSessionIDsFilter()
+        }
+    }
+
     @ViewBuilder
     var dateFilterControl: some View {
         switch state.datePreset {
@@ -261,10 +301,16 @@ private extension SessionExplorerToolbarView {
         case .all: "all"
         }
         return Button {
-            SessionExplorerCSVExporter.exportWithSavePanel(
-                sessions: visibleSessions,
+            let exportedSessions = visibleSessions
+            let savedURL = SessionExplorerCSVExporter.exportWithSavePanel(
+                sessions: exportedSessions,
                 dateTag: dateTag,
                 currencyContext: currencyContext
+            )
+            Self.handleCSVExportResult(
+                url: savedURL,
+                sessionCount: exportedSessions.count,
+                onExported: onExported
             )
         } label: {
             HStack(spacing: 4) {

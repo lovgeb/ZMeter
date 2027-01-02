@@ -80,6 +80,7 @@ struct SessionExplorerSegmentedControl<Selection: Hashable>: View {
         }
         .buttonStyle(.plain)
         .fixedSize(horizontal: true, vertical: false)
+        .accessibleSelectablePill(isSelected: isSelected)
     }
 }
 

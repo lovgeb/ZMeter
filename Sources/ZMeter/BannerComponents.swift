@@ -98,13 +98,26 @@ struct BannerSecondaryPillButton: View {
     }
 }
 
-/// Shared export confirmation banner rendered in both the dashboard popover and
-/// the subscription ledger window.
+/// Shared export confirmation banner rendered in the dashboard popover,
+/// subscription ledger window, and session explorer window.
 struct ExportNoticeBanner: View {
     let notice: Store.ExportNotice
     let onDismiss: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+
+    static func message(for notice: Store.ExportNotice, chinese: Bool = prefersChinese) -> String {
+        let base = switch notice.destination {
+        case let .file(url):
+            "\(L("Saved", chinese: chinese)) \(url.lastPathComponent)"
+        case let .clipboard(label):
+            String(format: L("Copied %@ to clipboard", chinese: chinese), label)
+        }
+        guard let detail = notice.detail, !detail.isEmpty else {
+            return base
+        }
+        return "\(base) · \(detail)"
+    }
 
     var body: some View {
         let positiveColor = ZColor.positive(for: colorScheme)
@@ -112,13 +125,12 @@ struct ExportNoticeBanner: View {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 12))
                 .foregroundStyle(positiveColor)
-            switch notice.destination {
-            case let .file(url):
-                Text("\(L("Saved")) \(url.lastPathComponent)")
-                    .font(ZType.captionMedium)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 4)
+            Text(Self.message(for: notice))
+                .font(ZType.captionMedium.monospacedDigit())
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 4)
+            if case let .file(url) = notice.destination {
                 Button(L("Reveal in Finder")) {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                 }
@@ -130,12 +142,6 @@ struct ExportNoticeBanner: View {
                     cornerRadius: 4,
                     baseOpacity: 0.08
                 ))
-            case let .clipboard(label):
-                Text(String(format: L("Copied %@ to clipboard"), label))
-                    .font(ZType.captionMedium)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 4)
             }
             BannerDismissButton(action: onDismiss)
         }

@@ -74,20 +74,23 @@ final class Store: ObservableObject {
     struct ExportNotice: Equatable {
         let id: UUID
         let destination: ExportNoticeDestination
+        let detail: String?
 
         var url: URL? {
             if case let .file(url) = destination { return url }
             return nil
         }
 
-        init(id: UUID = UUID(), url: URL) {
+        init(id: UUID = UUID(), url: URL, detail: String? = nil) {
             self.id = id
             destination = .file(url)
+            self.detail = detail
         }
 
-        init(id: UUID = UUID(), copiedLabel: String) {
+        init(id: UUID = UUID(), copiedLabel: String, detail: String? = nil) {
             self.id = id
             destination = .clipboard(copiedLabel)
+            self.detail = detail
         }
     }
 
@@ -2412,8 +2415,8 @@ final class Store: ObservableObject {
         ZMeterLogger.shared.openTroubleshootingGuide()
     }
 
-    func notifyExported(url: URL) {
-        presentExportNotice(ExportNotice(url: url))
+    func notifyExported(url: URL, detail: String? = nil) {
+        presentExportNotice(ExportNotice(url: url, detail: detail))
     }
 
     func notifyCopiedImage(label: String) {

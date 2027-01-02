@@ -75,6 +75,12 @@ enum SessionExplorerCSVExporter {
         ])
     }
 
+    static func exportNoticeDetail(sessionCount: Int, chinese: Bool = prefersChinese) -> String {
+        let clamped = max(0, sessionCount)
+        let unit = clamped == 1 ? L("session", chinese: chinese) : L("sessions", chinese: chinese)
+        return "\(clamped) \(unit)"
+    }
+
     @MainActor
     @discardableResult
     static func exportWithSavePanel(

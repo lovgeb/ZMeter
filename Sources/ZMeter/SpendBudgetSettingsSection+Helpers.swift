@@ -72,4 +72,42 @@ extension SpendBudgetSettingsSection {
         setCap(nil)
         input = ""
     }
+
+    static func shouldShowNotificationPermissionWarning(
+        notificationsEnabled: Bool,
+        authStatus: SpendBudgetNotificationAuthStatus
+    ) -> Bool {
+        notificationsEnabled && authStatus == .denied
+    }
+}
+
+/// Non-blocking amber inline recovery notice surfaced in `SpendBudgetSettingsSection`
+/// when budget notifications are enabled but blocked in macOS System Settings.
+struct BudgetNotificationRecoveryNoticeView: View {
+    let statusColors: StatusColorPreferences
+    let onOpenSettings: () -> Void
+
+    var body: some View {
+        let message = L(
+            "Notifications are blocked by macOS. Spend alerts will only appear in the popover until allowed."
+        )
+        let buttonTitle = L("Open Notification Settings")
+
+        SettingsInlineNoticeStrip(
+            tone: .warning,
+            iconName: "exclamationmark.triangle",
+            title: message,
+            layout: .stacked,
+            statusColors: statusColors
+        ) { warningColor in
+            Spacer(minLength: 0)
+            SettingsNoticeCapsuleButton(
+                title: buttonTitle,
+                tint: warningColor,
+                action: onOpenSettings
+            )
+            .accessibilityLabel(buttonTitle)
+            .accessibilityHint(L("Opens macOS Notification Settings to allow alerts for ZMeter."))
+        }
+    }
 }
