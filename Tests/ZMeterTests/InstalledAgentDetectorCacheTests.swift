@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import ZMeter
 
-private final class LockedCallCounter {
+final class LockedCallCounter {
     private let lock = NSLock()
     private var counts: [String: Int] = [:]
 
@@ -19,7 +19,7 @@ private final class LockedCallCounter {
     }
 }
 
-private enum DetectorCacheTestFixtures {
+enum DetectorCacheTestFixtures {
     static func makeTempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appending(component: "ZMeterDetectorCacheTests-\(UUID().uuidString)", directoryHint: .isDirectory)
