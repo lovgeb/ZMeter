@@ -21,7 +21,25 @@ let zhMapExtended: [String: String] = [
     "Custom JSON Path": "自定义 JSON 路径",
     "JSON Path": "JSON 路径",
     "Endpoint saved — add an API key to poll": "端点已保存 — 请添加 API 密钥以开始轮询",
+    "Endpoint saved — polling is paused until both a valid URL and at least one JSON value path are set.":
+        "端点已保存 — 在填写有效 URL 且至少设置一个 JSON 数值路径前，轮询将保持暂停。",
     "Endpoint settings saved": "端点设置已保存",
+    "Add an Endpoint URL and at least one JSON value path to enable polling and testing.":
+        "请填写端点 URL 并至少添加一个 JSON 数值路径以启用轮询和测试。",
+    "Add an Endpoint URL to enable polling and testing.": "请填写端点 URL 以启用轮询和测试。",
+    "Enable Allow local HTTP and add at least one JSON value path to enable polling and testing.":
+        "请开启“允许本地 HTTP”并至少添加一个 JSON 数值路径以启用轮询和测试。",
+    "Enable Allow local HTTP to use localhost or 127.0.0.1.":
+        "请开启“允许本地 HTTP”以使用 localhost 或 127.0.0.1。",
+    "Enter a valid HTTPS Endpoint URL and at least one JSON value path to enable polling and testing.":
+        "请输入有效的 HTTPS 端点 URL 并至少添加一个 JSON 数值路径以启用轮询和测试。",
+    "Enter a valid HTTPS Endpoint URL to enable polling and testing.":
+        "请输入有效的 HTTPS 端点 URL 以启用轮询和测试。",
+    "Add at least one JSON value path to enable polling and testing.":
+        "请至少添加一个 JSON 数值路径以启用轮询和测试。",
+    "Add an API key to test this endpoint.": "请添加 API 密钥以测试此端点。",
+    "Remove provider and saved key?": "移除服务商和已保存的密钥？",
+    "Remove provider?": "移除此服务商？",
     "Verified: %@ %@ (%d%% left)": "已验证：%@ %@（剩余 %d%%）",
     "Verified: %@ %@": "已验证：%@ %@",
     "Quota Endpoint": "额度端点",

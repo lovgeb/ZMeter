@@ -85,49 +85,97 @@ extension Store {
 
         let trimmedKey = rawAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let endpointConfig = draft.toEndpointConfig()
+        let isPollingReady = endpointConfig?.isConfigured == true && draft.readiness(hasAPIKey: true).isReadyForPolling
+        let hasIncompleteEndpoint = draft.hasAnyEndpointInput && !isPollingReady
+
         var nextSettings = quotaSettings
         nextSettings.updateCustomProviderEndpoint(endpointConfig, forKey: key)
         applyQuotaSettings(nextSettings)
-        clearCustomEndpointDraft(forProvider: key)
-
-        if !trimmedKey.isEmpty {
-            if let endpointConfig, endpointConfig.isConfigured {
-                return await saveAndTestAPIKey(
-                    trimmedKey,
-                    forProvider: key,
-                    customEndpoint: endpointConfig
-                )
-            }
-            return await saveAPIKeyOnly(trimmedKey, forProvider: key)
+        if endpointConfig != nil || !draft.hasAnyValuePath {
+            clearCustomEndpointDraft(forProvider: key)
         }
 
-        if let endpointConfig, endpointConfig.isConfigured {
-            let hasSavedCred = hasKeychainKey(forProvider: key) || keySource(forProvider: key) != .none
-            if hasSavedCred {
-                testProviderConnection(
-                    forProvider: key,
-                    authMode: .apiKey,
-                    overrideAPIKey: nil,
-                    customEndpoint: endpointConfig,
-                    isCustomEndpointDraft: false
-                )
-            } else {
-                providerStatusNotices[key] = QuotaStatusNotice(
-                    kind: .warning,
-                    message: L("Endpoint saved — add an API key to poll")
-                )
-                onUpdate?()
-            }
+        if !trimmedKey.isEmpty {
+            return await saveCustomProviderKeyAndEndpoint(
+                trimmedKey: trimmedKey,
+                forProvider: key,
+                endpointConfig: endpointConfig,
+                isPollingReady: isPollingReady,
+                hasIncompleteEndpoint: hasIncompleteEndpoint
+            )
+        }
+
+        if let endpointConfig, isPollingReady {
+            finalizeConfiguredCustomEndpointSave(forProvider: key, endpointConfig: endpointConfig)
             return true
         }
 
         quotas.removeAll { ProviderCatalog.normalizeProviderKey($0.canonicalKey) == key }
-        providerStatusNotices[key] = customProviderSaveNoticeWithoutEndpoint(forProvider: key)
+        providerStatusNotices[key] = customProviderSaveNoticeWithoutEndpoint(
+            forProvider: key,
+            hasIncompleteEndpoint: hasIncompleteEndpoint
+        )
         onUpdate?()
         return true
     }
 
-    private func customProviderSaveNoticeWithoutEndpoint(forProvider key: String) -> QuotaStatusNotice {
+    private func saveCustomProviderKeyAndEndpoint(
+        trimmedKey: String,
+        forProvider key: String,
+        endpointConfig: CustomProviderEndpointConfig?,
+        isPollingReady: Bool,
+        hasIncompleteEndpoint: Bool
+    ) async -> Bool {
+        if let endpointConfig, isPollingReady {
+            return await saveAndTestAPIKey(
+                trimmedKey,
+                forProvider: key,
+                customEndpoint: endpointConfig
+            )
+        }
+        let saved = await saveAPIKeyOnly(trimmedKey, forProvider: key)
+        if saved, hasIncompleteEndpoint {
+            quotas.removeAll { ProviderCatalog.normalizeProviderKey($0.canonicalKey) == key }
+            providerStatusNotices[key] = incompleteCustomEndpointWarningNotice()
+            onUpdate?()
+        }
+        return saved
+    }
+
+    private func finalizeConfiguredCustomEndpointSave(
+        forProvider key: String,
+        endpointConfig: CustomProviderEndpointConfig
+    ) {
+        let hasSavedCred = hasKeychainKey(forProvider: key) || keySource(forProvider: key) != .none
+        if hasSavedCred {
+            testProviderConnection(
+                forProvider: key,
+                authMode: .apiKey,
+                overrideAPIKey: nil,
+                customEndpoint: endpointConfig,
+                isCustomEndpointDraft: false
+            )
+        } else {
+            providerStatusNotices[key] = QuotaStatusNotice(
+                kind: .warning,
+                message: L("Endpoint saved — add an API key to poll")
+            )
+            onUpdate?()
+        }
+    }
+
+    private func incompleteCustomEndpointWarningNotice() -> QuotaStatusNotice {
+        let key = "Endpoint saved — polling is paused until both a valid URL and at least one JSON value path are set."
+        return QuotaStatusNotice(kind: .warning, message: L(key))
+    }
+
+    private func customProviderSaveNoticeWithoutEndpoint(
+        forProvider key: String,
+        hasIncompleteEndpoint: Bool
+    ) -> QuotaStatusNotice {
+        if hasIncompleteEndpoint {
+            return incompleteCustomEndpointWarningNotice()
+        }
         let hasSavedKey = hasKeychainKey(forProvider: key)
         if let envVar = quotaSettings.customEnvironmentVariable(forProvider: key) {
             return QuotaStatusNotice(
