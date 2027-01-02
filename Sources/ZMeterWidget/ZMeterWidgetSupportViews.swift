@@ -3,8 +3,8 @@ import SwiftUI
 import WidgetKit
 import ZMeterShared
 
-func widgetL(_ english: String, zh chinese: String) -> String {
-    prefersChinese ? chinese : english
+func widgetL(_ english: String, zh _: String = "") -> String {
+    L(english)
 }
 
 struct ZMeterWidgetStaleBadge: View {

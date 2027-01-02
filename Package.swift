@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "ZMeter",
+    defaultLocalization: "en",
     platforms: [.macOS(.v13)],
     products: [
         .library(
@@ -21,7 +22,10 @@ let package = Package(
     targets: [
         .target(
             name: "ZMeterCore",
-            path: "Sources/ZMeterCore"
+            path: "Sources/ZMeterCore",
+            resources: [
+                .process("Resources")
+            ]
         ),
         .target(
             name: "ZMeterShared",

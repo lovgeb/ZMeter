@@ -9,7 +9,7 @@ public extension SharedDateFormatter {
         detailed: Bool = false,
         calendar: Calendar = .current,
         locale: Locale? = nil,
-        chinese: Bool = prefersChinese
+        chinese: Bool? = nil
     ) -> String {
         let template: String
         if calendar.isDate(date, inSameDayAs: now) {
@@ -40,7 +40,7 @@ public extension SharedDateFormatter {
         now: Date = Date(),
         calendar: Calendar = .current,
         locale: Locale? = nil,
-        chinese: Bool = prefersChinese
+        chinese: Bool? = nil
     ) -> String? {
         guard let date, date.timeIntervalSince(now).isFinite else { return nil }
         switch style {
@@ -82,13 +82,14 @@ public extension SharedDateFormatter {
         capitalized: Bool = true,
         calendar: Calendar = .current,
         locale: Locale? = nil,
-        chinese: Bool = prefersChinese
+        chinese: Bool? = nil
     ) -> String? {
         guard let date, date.timeIntervalSince(now).isFinite else { return nil }
+        let language = resolvedLanguage(chinese: chinese)
         switch style {
         case .countdown:
             guard let countdown = Fmt.resetCountdown(until: date, now: now) else { return nil }
-            return formatCountdownPhrase(countdown, clock: nil, capitalized: capitalized, chinese: chinese)
+            return formatCountdownPhrase(countdown, clock: nil, capitalized: capitalized, language: language)
         case .clockTime:
             let clock = resetClockStamp(
                 for: date,
@@ -98,7 +99,7 @@ public extension SharedDateFormatter {
                 locale: locale,
                 chinese: chinese
             )
-            return formatClockPhrase(clock, capitalized: capitalized, chinese: chinese)
+            return formatClockPhrase(clock, capitalized: capitalized, language: language)
         case .countdownAndClock:
             guard let countdown = Fmt.resetCountdown(until: date, now: now) else { return nil }
             let clock = date <= now
@@ -111,23 +112,27 @@ public extension SharedDateFormatter {
                     locale: locale,
                     chinese: chinese
                 )
-            return formatCountdownPhrase(countdown, clock: clock, capitalized: capitalized, chinese: chinese)
+            return formatCountdownPhrase(countdown, clock: clock, capitalized: capitalized, language: language)
         }
     }
 
-    private static func formatClockPhrase(_ clock: String, capitalized: Bool, chinese: Bool) -> String {
-        let word = L(capitalized ? "Resets" : "resets", chinese: chinese)
-        return chinese ? "\(clock) \(word)" : "\(word) \(clock)"
+    private static func formatClockPhrase(
+        _ clock: String,
+        capitalized: Bool,
+        language: AppLanguageCode
+    ) -> String {
+        let key = capitalized ? "Resets %@" : "resets %@"
+        return String(format: L(key, language: language), clock)
     }
 
     private static func formatCountdownPhrase(
         _ countdown: String,
         clock: String?,
         capitalized: Bool,
-        chinese: Bool
+        language: AppLanguageCode
     ) -> String {
-        let word = L(capitalized ? "Resets" : "resets", chinese: chinese)
-        let base = chinese ? "\(countdown) 后\(word)" : "\(word) in \(countdown)"
+        let key = capitalized ? "Resets in %@" : "resets in %@"
+        let base = String(format: L(key, language: language), countdown)
         if let clock {
             return "\(base) (\(clock))"
         }

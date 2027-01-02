@@ -67,7 +67,7 @@ enum ZType {
     static let rowTitleBold = Font.system(size: 11.5, weight: .semibold)
     static let section = Font.system(size: 10.5, weight: .bold)
     /// CJK characters have square metrics and look stretched with uppercase tracking.
-    static var sectionTracking: CGFloat { prefersChinese ? 0 : 0.7 }
+    static var sectionTracking: CGFloat { AppLanguage.isCJKScript() ? 0 : 0.7 }
     static let caption = Font.system(size: 10.5, weight: .regular)
     static let captionMedium = Font.system(size: 10.5, weight: .medium)
     static let captionSemibold = Font.system(size: 10.5, weight: .semibold)

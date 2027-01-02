@@ -90,6 +90,16 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         currencyContext?.displayContext ?? .usdFallback
     }
 
+    /// Resolved `.lproj` locale code for widget rendering derived from `displaySettings.appLanguage`.
+    public var resolvedLanguageCode: AppLanguageCode {
+        AppLanguage.activeLanguage(preference: displaySettings.appLanguage)
+    }
+
+    /// Resolved Foundation locale identifier propagated alongside `displaySettings.appLanguage`.
+    public var resolvedLocaleIdentifier: String {
+        resolvedLanguageCode.defaultLocaleIdentifier
+    }
+
     public var quotaDefaultContext: QuotaDefaultContext {
         QuotaDefaultContext(
             subscribedProviderKeys: Set(subscribedProviderKeys),

@@ -31,6 +31,12 @@ jobs:
           set -euo pipefail
           make check-version
 
+      - name: Validate localization catalogs
+        shell: bash
+        run: |
+          set -euo pipefail
+          make check-localization
+
   build-and-test:
     name: Build and test (macOS)
     runs-on: ${{ vars.MACOS_RUNNER || 'macos-15' }}
@@ -121,6 +127,13 @@ jobs:
           test -f .build/ZMeter.app/Contents/Info.plist
           test -f .build/ZMeter.app/Contents/Resources/AppIcon.icns
           test -d .build/ZMeter.app/Contents/Resources/icons
+          for locale in en zh-Hans zh-Hant ja ko de fr es; do
+            test -f ".build/ZMeter.app/Contents/Resources/${locale}.lproj/Localizable.strings"
+            test -f ".build/ZMeter.app/Contents/Resources/${locale}.lproj/Localizable.stringsdict"
+            test -f ".build/ZMeter.app/Contents/Resources/${locale}.lproj/InfoPlist.strings"
+            test -f ".build/ZMeter.app/Contents/PlugIns/ZMeterWidget.appex/Contents/Resources/${locale}.lproj/Localizable.strings"
+            test -f ".build/ZMeter.app/Contents/PlugIns/ZMeterWidget.appex/Contents/Resources/Resources/${locale}.lproj/Localizable.strings"
+          done
 
       - name: Save SwiftPM build artifacts
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && steps.swiftpm-cache.outputs.cache-hit != 'true'
