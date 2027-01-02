@@ -130,7 +130,10 @@ extension CustomProviderEndpointTests {
         XCTAssertTrue(saved)
         let notice = try XCTUnwrap(store.statusNotice(forProvider: custom.key))
         XCTAssertEqual(notice.kind, .warning)
-        XCTAssertTrue(notice.message.contains("polling is paused"))
+        XCTAssertEqual(
+            notice.message,
+            L("Endpoint saved — polling is paused until both a valid URL and at least one JSON value path are set.")
+        )
         XCTAssertEqual(
             store.customProviderEntry(for: custom.key)?.endpoint?.urlString,
             "https://gateway.example.com/v1/credits"
