@@ -25,6 +25,7 @@ struct TokscaleInstallControlsView: View {
                         }
                     }
                 )
+                .statusColorPreferences(store.quotaSettings.statusColors)
                 .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
             }
             if let notice = store.setupNotice, !notice.isEmpty {

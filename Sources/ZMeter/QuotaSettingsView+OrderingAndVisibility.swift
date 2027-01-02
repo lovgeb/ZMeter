@@ -31,12 +31,12 @@ extension QuotaSettingsView {
             displayName: displayName,
             settings: settings,
             onToggleMetric: { label, hidden in
-                performMicroAction {
+                performSettingsMicroAction(reduceMotion: reduceMotion) {
                     store.setQuotaMetricHidden(hidden, label: label, forProvider: quota.accountKey)
                 }
             },
             onRestoreDefaults: {
-                performMicroAction {
+                performSettingsMicroAction(reduceMotion: reduceMotion) {
                     store.restoreVisibleQuotaMetrics(forProvider: quota.accountKey)
                 }
             }
@@ -47,7 +47,7 @@ extension QuotaSettingsView {
         HStack(alignment: .center, spacing: 6) {
             Spacer(minLength: 0)
             Button {
-                performMicroAction {
+                performSettingsMicroAction(reduceMotion: reduceMotion) {
                     store.restoreDefaultProviderOrder()
                 }
             } label: {
