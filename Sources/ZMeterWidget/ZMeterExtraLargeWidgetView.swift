@@ -124,8 +124,18 @@ struct ZMeterExtraLargeWidgetView: View {
     ) -> some View {
         let quota = item.quota
         let nextReset = WidgetResetFormatter.nextResetDate(for: quota, after: now)
-        let compactPlan = SharedPlanFormatter.compactLabel(quota.plan)
-        let title = compactPlan.isEmpty ? quota.displayTitle : "\(quota.displayTitle) \(compactPlan)"
+        let hidePersonalInfo = snapshot.displaySettings.hidePersonalInfo
+        let displayTitle = PersonalInfoRedaction.displayTitle(
+            for: quota,
+            in: snapshot.quotas,
+            hidePersonalInfo: hidePersonalInfo
+        )
+        let visiblePlan = PersonalInfoRedaction.visiblePlan(
+            for: quota,
+            hidePersonalInfo: hidePersonalInfo
+        ) ?? ""
+        let compactPlan = SharedPlanFormatter.compactLabel(visiblePlan)
+        let title = compactPlan.isEmpty ? displayTitle : "\(displayTitle) \(compactPlan)"
 
         return HStack(alignment: .center, spacing: 10) {
             ZMeterWidgetSingleProviderGauge(

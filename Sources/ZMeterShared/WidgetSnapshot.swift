@@ -138,6 +138,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
             quotaOrientation: displaySettings.quotaOrientation,
             resetTimeDisplayStyle: displaySettings.resetTimeDisplayStyle,
             appLanguage: displaySettings.appLanguage,
+            hidePersonalInfo: displaySettings.hidePersonalInfo,
             paceSchedule: displaySettings.paceSchedule,
             highContrastStatusColors: displaySettings.highContrastStatusColors,
             statusColorOverrides: displaySettings.statusColorOverrides,
@@ -225,6 +226,7 @@ public extension WidgetSnapshot {
         public let quotaOrientation: StatusBarQuotaOrientation
         public let resetTimeDisplayStyle: ResetTimeDisplayStyle
         public let appLanguage: AppLanguagePreference
+        public let hidePersonalInfo: Bool
         public let paceSchedule: QuotaPaceSchedule
         public let highContrastStatusColors: Bool
         public let statusColorOverrides: StatusColorOverrides
@@ -244,6 +246,7 @@ public extension WidgetSnapshot {
             quotaOrientation: StatusBarQuotaOrientation = .remaining,
             resetTimeDisplayStyle: ResetTimeDisplayStyle = .countdown,
             appLanguage: AppLanguagePreference = .system,
+            hidePersonalInfo: Bool = false,
             paceSchedule: QuotaPaceSchedule = .default,
             highContrastStatusColors: Bool = false,
             statusColorOverrides: StatusColorOverrides = .empty,
@@ -262,6 +265,7 @@ public extension WidgetSnapshot {
             self.quotaOrientation = quotaOrientation
             self.resetTimeDisplayStyle = resetTimeDisplayStyle
             self.appLanguage = appLanguage
+            self.hidePersonalInfo = hidePersonalInfo
             self.paceSchedule = paceSchedule.sanitized
             self.highContrastStatusColors = highContrastStatusColors
             self.statusColorOverrides = statusColorOverrides.sanitized

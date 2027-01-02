@@ -110,6 +110,8 @@ import ZMeterShared
                     if isMedium {
                         ZMeterSingleProviderView(
                             item: selection.item,
+                            allQuotas: snapshot.quotas,
+                            hidePersonalInfo: snapshot.displaySettings.hidePersonalInfo,
                             isStale: snapshot.isStale(now: now),
                             orientation: snapshot.displaySettings.quotaOrientation,
                             resetTimeDisplayStyle: snapshot.displaySettings.resetTimeDisplayStyle,
@@ -255,8 +257,18 @@ import ZMeterShared
         ) -> some View {
             let sessionColor = metricColor(for: quota, isWeekly: false)
             let weeklyColor = metricColor(for: quota, isWeekly: true)
-            let compactPlan = SharedPlanFormatter.compactLabel(quota.plan)
-            let identityText = compactPlan.isEmpty ? quota.displayTitle : "\(quota.displayTitle) · \(compactPlan)"
+            let hidePersonalInfo = snapshot.displaySettings.hidePersonalInfo
+            let displayTitle = PersonalInfoRedaction.displayTitle(
+                for: quota,
+                in: snapshot.quotas,
+                hidePersonalInfo: hidePersonalInfo
+            )
+            let visiblePlan = PersonalInfoRedaction.visiblePlan(
+                for: quota,
+                hidePersonalInfo: hidePersonalInfo
+            ) ?? ""
+            let compactPlan = SharedPlanFormatter.compactLabel(visiblePlan)
+            let identityText = compactPlan.isEmpty ? displayTitle : "\(displayTitle) · \(compactPlan)"
 
             return VStack(alignment: .leading, spacing: 2.5) {
                 Text(identityText)

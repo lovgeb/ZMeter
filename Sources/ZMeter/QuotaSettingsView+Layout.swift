@@ -7,7 +7,7 @@ extension QuotaSettingsView {
         let resolution = settings.statusBarLayoutMode.resolve(
             shownCount: shownCount,
             sourceMode: settings.statusBarSourceMode,
-            readoutMode: settings.readoutMode
+            readoutLayout: settings.effectiveReadoutLayout
         )
         return VStack(alignment: .leading, spacing: 6) {
             Text(L("Layout"))

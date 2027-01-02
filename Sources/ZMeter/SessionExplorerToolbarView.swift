@@ -12,6 +12,7 @@ struct SessionExplorerToolbarView: View {
     let isRefreshing: Bool
     var isScanningOptimize = false
     let currencyContext: CurrencyDisplayContext
+    var hidePersonalInfo: Bool = false
     let paneBorder: Color
     var availableWidth: CGFloat = 1200
     var referenceDate = Date()
@@ -19,6 +20,22 @@ struct SessionExplorerToolbarView: View {
     var onRefreshIndex: () -> Void = {}
     var onRescanOptimize: () -> Void = {}
     var onExported: (URL, Int) -> Void = { _, _ in }
+
+    static func projectFilterPillLabel(
+        projectKey: String,
+        selectedProjectName: String?,
+        hidePersonalInfo: Bool,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        let rawLabel = selectedProjectName ?? projectKey
+        return PersonalInfoRedaction.projectLabel(
+            rawLabel,
+            isUnattributed: projectKey == ProjectPeriodUsage.unattributedID,
+            position: 1,
+            hidePersonalInfo: hidePersonalInfo,
+            chinese: chinese
+        )
+    }
 
     static func handleCSVExportResult(
         url: URL?,
@@ -106,7 +123,13 @@ struct SessionExplorerToolbarView: View {
             modelFilterMenu
         }
         if let projectKey = state.selectedProjectKey, !projectKey.isEmpty {
-            projectFilterPill(label: state.selectedProjectName ?? projectKey)
+            projectFilterPill(
+                label: Self.projectFilterPillLabel(
+                    projectKey: projectKey,
+                    selectedProjectName: state.selectedProjectName,
+                    hidePersonalInfo: hidePersonalInfo
+                )
+            )
         }
         if let sessionIDs = state.selectedSessionIDsFilter, !sessionIDs.isEmpty {
             sessionIDsFilterPill(

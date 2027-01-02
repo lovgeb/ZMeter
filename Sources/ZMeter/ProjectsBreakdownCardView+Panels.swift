@@ -37,7 +37,7 @@ extension ProjectsBreakdownCardView {
         let tooltip: String?
     }
 
-    func breakdownPanel(for project: ProjectPeriodUsage, displayTitle: String? = nil) -> some View {
+    func breakdownPanel(for project: ProjectPeriodUsage, displayTitle _: String? = nil) -> some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         let hasBranches = !project.isUnattributed && !project.branchBreakdown.isEmpty
         let activeMode: BreakdownMode = hasBranches
@@ -67,7 +67,7 @@ extension ProjectsBreakdownCardView {
                     .padding(.top, 2)
                 viewSessionsButton(
                     project: project,
-                    displayTitle: displayTitle ?? project.name,
+                    displayTitle: project.name,
                     action: onOpenProjectExplorer
                 )
             }
@@ -194,13 +194,19 @@ extension ProjectsBreakdownCardView {
     }
 
     private func branchBreakdownRows(items: [ProjectBranchUsage]) -> some View {
-        ForEach(items) { item in
+        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+            let branchTitle = PersonalInfoRedaction.branchDisplayTitle(
+                item.branch,
+                position: index + 1,
+                hidePersonalInfo: hidePersonalInfo,
+                chinese: chinese
+            )
             HStack(alignment: .center, spacing: 6) {
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.triangle.branch")
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(.tertiary)
-                    Text(item.branch)
+                    Text(branchTitle)
                         .font(ZType.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
