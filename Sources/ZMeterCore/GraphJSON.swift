@@ -1747,16 +1747,26 @@ public struct UsageSnapshot {
     }
 
     public func withProjectUsage(_ projectUsage: ProjectUsageSummary?) -> UsageSnapshot {
-        let updatedPeriods = Dictionary(uniqueKeysWithValues: periods.map { key, periodSnapshot in
-            let projects = ProjectPeriodAggregator.aggregate(
-                projectUsage: projectUsage,
-                days: dailyContributions,
-                periodBucket: periodSnapshot.bucket,
+        let orderedPeriods = TimePeriod.allCases.compactMap { period -> (TimePeriod, PeriodSnapshot)? in
+            guard let periodSnapshot = periods[period] else { return nil }
+            return (period, periodSnapshot)
+        }
+        let windows = orderedPeriods.map { period, periodSnapshot in
+            ProjectPeriodAggregator.PeriodWindow(
+                period: period,
+                bucket: periodSnapshot.bucket,
                 includesDate: { date in
                     date >= periodSnapshot.startKey && date <= periodSnapshot.endKey
                 }
             )
-            return (key, periodSnapshot.withProjectTotals(projects))
+        }
+        let projectsByPeriod = ProjectPeriodAggregator.aggregate(
+            projectUsage: projectUsage,
+            days: dailyContributions,
+            windows: windows
+        )
+        let updatedPeriods = Dictionary(uniqueKeysWithValues: orderedPeriods.map { period, periodSnapshot in
+            (period, periodSnapshot.withProjectTotals(projectsByPeriod[period] ?? []))
         })
         return UsageSnapshot(
             generatedAt: generatedAt,
@@ -2624,15 +2634,21 @@ public enum SnapshotBuilder {
         } else {
             projectUsage
         }
-        let periods = Dictionary(uniqueKeysWithValues: periodAccumulators.map { acc in
-            let finalized = acc.finalize()
-            let projects = ProjectPeriodAggregator.aggregate(
-                projectUsage: mergedProjectUsage,
-                days: dailyContributions,
-                periodBucket: finalized.bucket,
+        let finalizedPeriods = periodAccumulators.map { ($0, $0.finalize()) }
+        let projectWindows = finalizedPeriods.map { acc, finalized in
+            ProjectPeriodAggregator.PeriodWindow(
+                period: acc.period,
+                bucket: finalized.bucket,
                 includesDate: { acc.includes($0) }
             )
-            return (acc.period, finalized.withProjectTotals(projects))
+        }
+        let projectsByPeriod = ProjectPeriodAggregator.aggregate(
+            projectUsage: mergedProjectUsage,
+            days: dailyContributions,
+            windows: projectWindows
+        )
+        let periods = Dictionary(uniqueKeysWithValues: finalizedPeriods.map { acc, finalized in
+            (acc.period, finalized.withProjectTotals(projectsByPeriod[acc.period] ?? []))
         })
         let agentByID = Dictionary(uniqueKeysWithValues: usage.map { ($0.id, $0) })
         return UsageSnapshot(
