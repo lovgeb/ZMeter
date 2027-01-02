@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 import XCTest
 @testable import ZMeter
 @testable import ZMeterCore
@@ -109,5 +111,249 @@ extension SettingsWindowTests {
             XCTAssertFalse(L(key, chinese: false).isEmpty)
             XCTAssertNotEqual(L(key, chinese: false), L(key, chinese: true))
         }
+    }
+
+    func testSettingsSearchCachedMatchesUncachedAcrossLanguagesAndDynamicInputs() {
+        let (customProviders, detectedQuotas) = makeSearchParityFixtures()
+        let queries = [
+            "mcp", "claude", "glm", "agy", "lms", "hidden", "隐藏",
+            "cafe ai", "acme", "acme-cloud", "custom", "menu bar",
+            "状态栏", "providers", "服务商", "a", "   "
+        ]
+
+        for chinese in [false, true] {
+            let staticIndex = SettingsSearchIndex.staticIndex(chinese: chinese)
+            XCTAssertEqual(staticIndex.sectionEntriesWithoutHidden.count, 14)
+            XCTAssertEqual(staticIndex.sectionEntriesWithHidden.count, 15)
+            XCTAssertEqual(staticIndex.sectionEntriesWithHidden[6].anchor, .hiddenProviders)
+
+            for hasHiddenProviders in [false, true] {
+                for query in queries {
+                    let cached = SettingsSearchIndex.search(
+                        query: query,
+                        customProviders: customProviders,
+                        detectedQuotas: detectedQuotas,
+                        hasHiddenProviders: hasHiddenProviders,
+                        chinese: chinese
+                    )
+                    let uncached = SettingsSearchIndex.uncachedSearch(
+                        query: query,
+                        customProviders: customProviders,
+                        detectedQuotas: detectedQuotas,
+                        hasHiddenProviders: hasHiddenProviders,
+                        chinese: chinese
+                    )
+                    XCTAssertEqual(
+                        cached,
+                        uncached,
+                        "Parity mismatch for query='\(query)' chinese=\(chinese) hidden=\(hasHiddenProviders)"
+                    )
+                }
+            }
+        }
+    }
+
+    func testSettingsSearchBuildsStaticIndexAtMostOncePerLanguage() {
+        let custom = [CustomProviderEntry(key: "acme-ai", displayName: "Acme AI")]
+        let detected = [
+            makeSearchTestQuota(provider: "Z.ai", canonicalKey: "z.ai", accountKey: "z.ai", remaining: 65),
+            makeSearchTestQuota(provider: "Nova", canonicalKey: "nova-cloud", accountKey: "nova-cloud", remaining: 50)
+        ]
+
+        for chinese in [false, true] {
+            _ = SettingsSearchIndex.search(query: "claude", chinese: chinese)
+            let initialCount = SettingsSearchIndex.staticIndexBuildCount(chinese: chinese)
+            XCTAssertEqual(initialCount, 1)
+
+            for iteration in 0 ..< 12 {
+                _ = SettingsSearchIndex.search(
+                    query: iteration.isMultiple(of: 2) ? "mcp" : "acme",
+                    customProviders: custom,
+                    detectedQuotas: detected,
+                    hasHiddenProviders: iteration.isMultiple(of: 3),
+                    chinese: chinese
+                )
+            }
+            XCTAssertEqual(SettingsSearchIndex.staticIndexBuildCount(chinese: chinese), 1)
+        }
+    }
+
+    @MainActor
+    func testQuotaSettingsSearchSkipsReevaluationOnUnrelatedStoreUpdates() throws {
+        _ = NSApplication.shared
+        let suiteName = "com.zmeter.tests.settings.search.\(UUID().uuidString)"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+        let defaults = UserDefaults(suiteName: suiteName) ?? UserDefaults()
+        let store = Store(defaults: defaults)
+        store.quotas = makeSearchIsolationQuotas(zaiRemaining: 72, acmeRemaining: 80)
+
+        var searchEvaluations = 0
+        let host = NSHostingView(
+            rootView: QuotaSettingsView(
+                selectedTab: .general,
+                searchQuery: "claude",
+                onSearchEvaluation: { searchEvaluations += 1 }
+            )
+            .environmentObjects(from: store)
+        )
+        host.frame = NSRect(x: 0, y: 0, width: 420, height: 600)
+        drainSearchTestMainLoop(host: host)
+
+        let baseline = searchEvaluations
+        XCTAssertGreaterThan(baseline, 0)
+
+        try applyUnrelatedSearchStoreUpdates(to: store)
+        drainSearchTestMainLoop(host: host)
+        XCTAssertEqual(searchEvaluations, baseline)
+
+        store.quotaSettings.hiddenProviderKeys = ["claude"]
+        drainSearchTestMainLoop(host: host)
+        XCTAssertGreaterThan(searchEvaluations, baseline)
+
+        let afterHidden = searchEvaluations
+        store.quotaSettings.customProviders = [CustomProviderEntry(key: "nova-ai", displayName: "Nova AI")]
+        drainSearchTestMainLoop(host: host)
+        XCTAssertGreaterThan(searchEvaluations, afterHidden)
+    }
+
+    func testSettingsSearchCachedPerformanceBenchmark() {
+        let customProviders = [CustomProviderEntry(key: "acme-ai", displayName: "Café AI")]
+        let detectedQuotas = [
+            makeSearchTestQuota(provider: "Z.ai", canonicalKey: "z.ai", accountKey: "z.ai", remaining: 72),
+            makeSearchTestQuota(provider: "Claude", canonicalKey: "claude", accountKey: "claude", remaining: 60),
+            makeSearchTestQuota(
+                provider: "Acme Cloud",
+                canonicalKey: "acme-cloud",
+                accountKey: "acme-cloud:team",
+                remaining: 80
+            )
+        ]
+        let queries = ["claude", "mcp", "glm", "keep awake", "acme", "状态栏"]
+        let iterations = 500
+        let clock = ContinuousClock()
+
+        let baselineDuration = clock.measure {
+            for idx in 0 ..< iterations {
+                _ = SettingsSearchIndex.uncachedSearch(
+                    query: queries[idx % queries.count],
+                    customProviders: customProviders,
+                    detectedQuotas: detectedQuotas,
+                    hasHiddenProviders: idx.isMultiple(of: 2),
+                    chinese: idx.isMultiple(of: 6)
+                )
+            }
+        }
+
+        _ = SettingsSearchIndex.search(query: "claude", chinese: false)
+        _ = SettingsSearchIndex.search(query: "状态栏", chinese: true)
+
+        let cachedDuration = clock.measure {
+            for idx in 0 ..< iterations {
+                _ = SettingsSearchIndex.search(
+                    query: queries[idx % queries.count],
+                    customProviders: customProviders,
+                    detectedQuotas: detectedQuotas,
+                    hasHiddenProviders: idx.isMultiple(of: 2),
+                    chinese: idx.isMultiple(of: 6)
+                )
+            }
+        }
+
+        XCTAssertLessThan(
+            cachedDuration,
+            baselineDuration,
+            "Cached (\(cachedDuration)) should beat uncached (\(baselineDuration)) over \(iterations) calls"
+        )
+    }
+}
+
+private extension SettingsWindowTests {
+    func makeSearchParityFixtures() -> ([CustomProviderEntry], [ProviderQuota]) {
+        let customProviders = [
+            CustomProviderEntry(key: "acme-ai", displayName: "Café AI"),
+            CustomProviderEntry(key: "acme-ai", displayName: "Duplicate Ignored"),
+            CustomProviderEntry(key: "claude", displayName: "Catalog Collision")
+        ]
+        let detectedQuotas = [
+            makeSearchTestQuota(provider: "Z.ai", canonicalKey: "z.ai", accountKey: "z.ai", remaining: 72),
+            makeSearchTestQuota(
+                provider: "Acme Cloud",
+                canonicalKey: "acme-cloud",
+                accountKey: "acme-cloud:team",
+                remaining: 80
+            ),
+            makeSearchTestQuota(
+                provider: "Acme Duplicate",
+                canonicalKey: "acme-cloud",
+                accountKey: "acme-cloud:other",
+                remaining: 40
+            ),
+            makeSearchTestQuota(
+                provider: "Custom Collision",
+                canonicalKey: "acme-ai",
+                accountKey: "acme-ai:work",
+                remaining: 55
+            )
+        ]
+        return (customProviders, detectedQuotas)
+    }
+
+    func makeSearchIsolationQuotas(zaiRemaining: Double, acmeRemaining: Double) -> [ProviderQuota] {
+        [
+            makeSearchTestQuota(provider: "Z.ai", canonicalKey: "z.ai", accountKey: "z.ai", remaining: zaiRemaining),
+            makeSearchTestQuota(
+                provider: "Acme Cloud",
+                canonicalKey: "acme-cloud",
+                accountKey: "acme-cloud:team",
+                remaining: acmeRemaining
+            )
+        ]
+    }
+
+    @MainActor
+    func applyUnrelatedSearchStoreUpdates(to store: Store) throws {
+        let statusURL = try XCTUnwrap(URL(string: "https://status.example.com"))
+        let timestamp = Date(timeIntervalSince1970: 1_765_001_000)
+        store.isQuotaRefreshing = true
+        store.isQuotaRefreshing = false
+        store.lastSuccessfulQuotaFetch = timestamp
+        store.quotaHealth = QuotaHealthState(isStale: true)
+        store.providerStatuses = [
+            "claude": ProviderServiceStatus(
+                providerKey: "claude",
+                severity: .degraded,
+                summary: "Elevated latency",
+                checkedAt: timestamp,
+                statusPageURL: statusURL
+            )
+        ]
+        store.quotas = makeSearchIsolationQuotas(zaiRemaining: 51, acmeRemaining: 45)
+        store.settingsAPIKeyInput = "sk-unrelated-draft"
+    }
+
+    func makeSearchTestQuota(
+        provider: String,
+        canonicalKey: String,
+        accountKey: String,
+        remaining: Double
+    ) -> ProviderQuota {
+        ProviderQuota(
+            provider: provider,
+            canonicalKey: canonicalKey,
+            accountKey: accountKey,
+            plan: "Pro",
+            sessionRemainingPercent: remaining,
+            sessionResetsAt: nil,
+            weeklyRemainingPercent: remaining,
+            weeklyResetsAt: nil,
+            metrics: []
+        )
+    }
+
+    @MainActor
+    func drainSearchTestMainLoop(host: NSView) {
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.06))
+        host.layoutSubtreeIfNeeded()
     }
 }

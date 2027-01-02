@@ -8,6 +8,7 @@ public extension WebSessionQuotaPoller {
     static func fetchQuotaAsync(
         for rawProviderKey: String,
         credential: WebSessionCredential,
+        preferredClaudeOrganizationID: String? = nil,
         timeout: TimeInterval = DirectAPIHTTPTransport.defaultTimeout,
         runner: DirectAPIHTTPTransport.AsyncResponseRunner? = nil
     ) async throws -> ProviderQuota {
@@ -18,7 +19,12 @@ public extension WebSessionQuotaPoller {
 
         switch providerKey {
         case "claude":
-            return try await fetchClaudeQuotaAsync(credential: credential, timeout: timeout, runner: execute)
+            return try await fetchClaudeQuotaAsync(
+                credential: credential,
+                preferredOrganizationID: preferredClaudeOrganizationID,
+                timeout: timeout,
+                runner: execute
+            )
         case "codex":
             return try await fetchCodexQuotaAsync(credential: credential, timeout: timeout, runner: execute)
         case "cursor":
@@ -28,6 +34,27 @@ public extension WebSessionQuotaPoller {
                 "Web-session quota polling is not supported for \(providerKey)"
             )
         }
+    }
+
+    /// Discovers all Claude organizations accessible under a saved session key asynchronously.
+    static func fetchClaudeOrganizationsAsync(
+        credential: WebSessionCredential,
+        forceRefresh: Bool = false,
+        timeout: TimeInterval = DirectAPIHTTPTransport.defaultTimeout,
+        runner: DirectAPIHTTPTransport.AsyncResponseRunner? = nil
+    ) async throws -> [ClaudeOrganization] {
+        guard let cookieHeader = claudeSessionCookieHeader(from: credential) else {
+            throw DirectAPIBalanceError.authenticationFailed(statusCode: 401)
+        }
+        let execute: DirectAPIHTTPTransport.AsyncResponseRunner = runner ?? { request in
+            try await DirectAPIHTTPTransport.performRequestAsync(request)
+        }
+        return try await resolveClaudeOrganizationsAsync(
+            cookieHeader: cookieHeader,
+            forceRefresh: forceRefresh,
+            timeout: timeout,
+            runner: execute
+        )
     }
 
     /// Refreshes an expired OAuth token asynchronously via `refresh_token` if available and persists it to Keychain.
@@ -67,6 +94,7 @@ public extension WebSessionQuotaPoller {
     static func pollAllAsync(
         keychain: APIKeyStoring,
         pausedProviderKeys: Set<String> = [],
+        preferredClaudeOrganizationID: String? = nil,
         maxConcurrency: Int = defaultMaxConcurrency,
         runner: DirectAPIHTTPTransport.AsyncResponseRunner? = nil,
         cursorStateDBURL: URL? = nil,
@@ -74,14 +102,17 @@ public extension WebSessionQuotaPoller {
         ignoreBackoff: Bool = false,
         now: Date = Date()
     ) async -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
-        let targets = resolvePollTargets(
-            keychain: keychain,
-            pausedProviderKeys: pausedProviderKeys,
-            cursorStateDBURL: cursorStateDBURL
-        )
         let backoff = QuotaBackoffContext(store: backoffStore, ignore: ignoreBackoff, now: now)
-        return await QuotaPollingSupport.pollConcurrentlyAsync(
-            targets: targets,
+        let entries = await QuotaPollingSupport.runOnDispatchQueue {
+            resolvePollEntries(
+                keychain: keychain,
+                pausedProviderKeys: pausedProviderKeys,
+                cursorStateDBURL: cursorStateDBURL,
+                backoff: backoff
+            )
+        }
+        return await QuotaPollingSupport.pollResolvedTargetsAsync(
+            entries: entries,
             maxConcurrency: maxConcurrency,
             backoff: backoff,
             source: { .webSession(provider: $0.provider) },
@@ -93,7 +124,12 @@ public extension WebSessionQuotaPoller {
                     now: backoff.now,
                     runner: runner
                 )
-                return try await fetchQuotaAsync(for: target.provider, credential: activeCredential, runner: runner)
+                return try await fetchQuotaAsync(
+                    for: target.provider,
+                    credential: activeCredential,
+                    preferredClaudeOrganizationID: preferredClaudeOrganizationID,
+                    runner: runner
+                )
             }
         )
     }

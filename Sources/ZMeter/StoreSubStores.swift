@@ -45,6 +45,10 @@ final class UsageStore: ObservableObject {
 
     @Published var localPricingResolver: LocalPricingResolver
     @Published var customPricingFileNotice: Store.CustomPricingFileNotice?
+    @Published var modelPricingCatalog: ModelPricingCatalog?
+    @Published var autoSyncPricingCatalog: Bool
+    @Published var isSyncingPricingCatalog = false
+    @Published var pricingCatalogSyncFailure: ModelPricingCatalogSyncFailure?
     @Published var exchangeRates: ExchangeRateTable
     @Published var isRefreshingExchangeRates = false
     @Published var exchangeRateRefreshError: ExchangeRateRefreshFailure?
@@ -57,9 +61,11 @@ final class UsageStore: ObservableObject {
 
     init(
         localPricingResolver: LocalPricingResolver,
+        autoSyncPricingCatalog: Bool = true,
         exchangeRates: ExchangeRateTable = .fallback
     ) {
         self.localPricingResolver = localPricingResolver
+        self.autoSyncPricingCatalog = autoSyncPricingCatalog
         self.exchangeRates = exchangeRates
     }
 }
@@ -92,6 +98,7 @@ final class QuotaStore: ObservableObject {
     @Published var dismissedProviderIncidents: [String: DismissedProviderIncident]
     @Published var dismissedSpendBudgetAlerts: Set<String>
     @Published var spendBudgetNotificationsEnabled: Bool
+    @Published var spendBudgetNotificationAuthStatus: SpendBudgetNotificationAuthStatus
     @Published var quotaHistory: QuotaHistorySnapshot {
         didSet { onQuotaHistoryDidSet?() }
     }
@@ -117,12 +124,14 @@ final class QuotaStore: ObservableObject {
         dismissedProviderIncidents: [String: DismissedProviderIncident] = [:],
         dismissedSpendBudgetAlerts: Set<String> = [],
         spendBudgetNotificationsEnabled: Bool = true,
+        spendBudgetNotificationAuthStatus: SpendBudgetNotificationAuthStatus = .notDetermined,
         quotaHistory: QuotaHistorySnapshot
     ) {
         self.quotaSettings = quotaSettings
         self.dismissedProviderIncidents = dismissedProviderIncidents
         self.dismissedSpendBudgetAlerts = dismissedSpendBudgetAlerts
         self.spendBudgetNotificationsEnabled = spendBudgetNotificationsEnabled
+        self.spendBudgetNotificationAuthStatus = spendBudgetNotificationAuthStatus
         self.quotaHistory = quotaHistory
     }
 }
@@ -197,6 +206,9 @@ final class SettingsStore: ObservableObject {
     @Published var activeOAuthAuthorizeURL: URL?
     @Published var activeOAuthBrowserLaunchFailed = false
     @Published var isExchangingOAuthToken = false
+    @Published var claudeOrganizations: [ClaudeOrganization] = []
+    @Published var isLoadingClaudeOrganizations = false
+    @Published var claudeOAuthOrganizationID: String?
     @Published var providerStatusNotices: [String: Store.QuotaStatusNotice] = [:]
     @Published var testingKeyTargetID: String?
     @Published var discoveredExtensions: [DiscoveredExtension] = []
@@ -250,6 +262,7 @@ final class SettingsStore: ObservableObject {
     }
 
     var automationSettingsOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    var spendBudgetNotificationSettingsOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     var pasteboardCopier: ((String) -> Void)?
 
     private var isSyncingSettingsAPIKeyDraft = false

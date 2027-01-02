@@ -22,9 +22,10 @@ public final class DevecoReader {
     private let cacheName: String?
     private let cacheDir: URL
     /// Partitioned incremental cache persisted to `<base>-cold.json` and `<base>-hot.json`.
-    private var store: DevecoCacheStore
+    var store: DevecoCacheStore
     private var cacheLoaded = false
     private var cachedSummary: DevecoSummary?
+    var cachedColdAggregate: ColdDevecoAggregate?
     private let dates = ReaderDateParsers()
 
     /// Counters for unit tests verifying idle skips, incremental scans, and query batching.
@@ -32,7 +33,8 @@ public final class DevecoReader {
     private(set) var fullRescanCount = 0
     private(set) var scannedRowCount = 0
     private(set) var queryCount = 0
-    private(set) var mergeCount = 0
+    var mergeCount = 0
+    var coldMergeCount = 0
 
     public init(
         dbURL: URL? = nil,
@@ -100,6 +102,7 @@ public final class DevecoReader {
         guard store.hasState else { return }
         store.clearAll()
         cachedSummary = nil
+        cachedColdAggregate = nil
         if let cacheName {
             store.persistIfNeeded(name: cacheName, in: cacheDir, now: now)
         }
@@ -230,20 +233,6 @@ public final class DevecoReader {
         let summary = merged()
         cachedSummary = summary
         return summary
-    }
-
-    private func merged() -> DevecoSummary {
-        mergeCount += 1
-        var daily: DailyUsageTable = [:]
-        var last: Date?
-        store.forEachSession { _, entry in
-            DayModelUsage.merge(entry.daily, into: &daily)
-            if let entryLastSec = entry.last {
-                let entryLast = Date(timeIntervalSince1970: entryLastSec)
-                if entryLast > (last ?? .distantPast) { last = entryLast }
-            }
-        }
-        return DevecoSummary(daily: daily, lastActivity: last, revision: UUID())
     }
 
     /// JSON null / missing / non-numeric / negative all read as 0.

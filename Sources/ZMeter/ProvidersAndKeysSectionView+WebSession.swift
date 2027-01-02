@@ -66,6 +66,9 @@ extension ProvidersAndKeysSectionView {
                 onTest: { store.testProviderConnection(forProvider: key, authMode: .sessionKey) },
                 onRemove: onRemove
             )
+            if key == "claude", hasSavedSession {
+                claudeOrganizationPickerSection(isDisabled: keychainDisabled)
+            }
             if keychainDisabled {
                 keychainDisabledNotice()
             }
@@ -105,9 +108,96 @@ extension ProvidersAndKeysSectionView {
                 onClear: { store.clearSavedOAuthToken(forProvider: key) },
                 onRemove: onRemove
             )
+            if key == "claude", isSignedIn, let orgID = store.claudeOAuthOrganizationID, !orgID.isEmpty {
+                claudeOAuthOrganizationSubtitle(orgID: orgID)
+            }
             if keychainDisabled {
                 keychainDisabledNotice()
             }
+        }
+    }
+
+    private func claudeOrganizationSelectionBinding() -> Binding<String> {
+        Binding(
+            get: { store.resolvedClaudeOrganizationID ?? "" },
+            set: { store.selectClaudeOrganization($0) }
+        )
+    }
+
+    private func claudeOrganizationPickerSection(isDisabled: Bool) -> some View {
+        let organizations = store.claudeOrganizations
+        let isLoading = store.isLoadingClaudeOrganizations
+        let pickerDisabled = isDisabled || store.isTestingAPIKey || isLoading || organizations.isEmpty
+        let refreshDisabled = isDisabled || store.isTestingAPIKey || isLoading
+
+        return VStack(alignment: .leading, spacing: 6) {
+            CardHairline()
+            SettingsMenuPickerRow(
+                title: L("Organization"),
+                selection: claudeOrganizationSelectionBinding(),
+                footnote: L("Tracked workspace for 5h and 7d quota polling."),
+                isDisabled: pickerDisabled
+            ) {
+                if organizations.isEmpty {
+                    let placeholder = isLoading
+                        ? L("Loading organizations…")
+                        : (store.resolvedClaudeOrganizationID.map { $0.count > 8 ? String($0.prefix(8)) : $0 }
+                            ?? L("Auto-detect"))
+                    Text(placeholder).tag(store.resolvedClaudeOrganizationID ?? "")
+                } else {
+                    ForEach(organizations) { org in
+                        Text(org.displayLabel()).tag(org.id)
+                    }
+                }
+            } trailing: {
+                claudeOrganizationRefreshButton(isLoading: isLoading, isDisabled: refreshDisabled)
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    private func claudeOrganizationRefreshButton(isLoading: Bool, isDisabled: Bool) -> some View {
+        Button {
+            store.loadClaudeOrganizations(forceRefresh: true)
+        } label: {
+            Group {
+                if isLoading {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.7)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+            }
+            .frame(width: 20, height: 20)
+            .foregroundStyle(isDisabled ? Color.secondary.opacity(0.5) : Color.secondary)
+            .background(Color.primary.opacity(0.08), in: Circle())
+            .overlay {
+                Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+            }
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .help(L("Refresh organizations"))
+        .accessibilityLabel(L("Refresh organizations"))
+    }
+
+    private func claudeOAuthOrganizationSubtitle(orgID: String) -> some View {
+        let displayID = store.quotaSettings.hidePersonalInfo
+            ? "••••••••"
+            : orgID
+        return HStack(spacing: 4) {
+            Text("\(L("Organization")):")
+                .font(ZType.micro)
+                .foregroundStyle(.secondary)
+            Text(displayID)
+                .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
         }
     }
 

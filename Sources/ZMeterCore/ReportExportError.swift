@@ -7,6 +7,7 @@ public enum ReportExportError: LocalizedError, Equatable {
     case tiffEncodingFailed
     case clipboardWriteFailed
     case jsonEncodingFailed
+    case htmlEncodingFailed
 
     public var errorDescription: String? {
         localizedDescription(chinese: prefersChinese)
@@ -24,6 +25,8 @@ public enum ReportExportError: LocalizedError, Equatable {
             L("Could not copy the report image to the clipboard. Please try again.", chinese: chinese)
         case .jsonEncodingFailed:
             L("Could not encode the usage report as JSON. Please try exporting again.", chinese: chinese)
+        case .htmlEncodingFailed:
+            L("Could not generate the interactive HTML report. Please try exporting again.", chinese: chinese)
         }
     }
 }

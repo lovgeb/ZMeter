@@ -177,11 +177,11 @@ struct AccountProfilesSectionView: View {
 
 extension AccountProfilesSectionView {
     static func armPendingDelete(_ profileID: String, pendingID: inout String?) {
-        pendingID = profileID
+        PendingDeleteState.arm(profileID, pendingID: &pendingID)
     }
 
     static func cancelPendingDelete(pendingID: inout String?) {
-        pendingID = nil
+        PendingDeleteState.cancel(pendingID: &pendingID)
     }
 
     @MainActor
@@ -191,10 +191,9 @@ extension AccountProfilesSectionView {
         pendingID: inout String?,
         in store: Store
     ) -> Bool {
-        guard pendingID == profileID else { return false }
-        pendingID = nil
-        store.deleteAccountProfile(id: profileID)
-        return true
+        PendingDeleteState.confirm(profileID, pendingID: &pendingID) {
+            store.deleteAccountProfile(id: profileID)
+        }
     }
 
     static func abbreviateHomePath(_ path: String) -> String {

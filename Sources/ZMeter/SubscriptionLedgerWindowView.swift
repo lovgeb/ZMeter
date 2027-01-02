@@ -676,34 +676,12 @@ struct SubscriptionLedgerWindowView: View {
             Spacer(minLength: 8)
 
             if isPendingDelete {
-                HStack(spacing: 6) {
-                    Button {
-                        deleteLedgerEntry(entry)
-                    } label: {
-                        Text(L("Delete"))
-                            .font(ZType.microSemibold)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(criticalColor, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .fixedSize(horizontal: true, vertical: false)
-
-                    Button {
-                        cancelPendingDelete()
-                    } label: {
-                        Text(L("Cancel"))
-                            .font(ZType.microMedium)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 3)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .fixedSize(horizontal: true, vertical: false)
-                }
-                .layoutPriority(1)
+                InlineDestructiveConfirmationRow(
+                    style: .compactSolid,
+                    confirmTitle: L("Delete"),
+                    onCancel: { cancelPendingDelete() },
+                    onConfirm: { deleteLedgerEntry(entry) }
+                )
             } else {
                 Text(sub.formatted)
                     .font(ZType.rowMetric)
@@ -848,11 +826,11 @@ struct SubscriptionLedgerWindowView: View {
     }
 
     static func armPendingDelete(_ entryID: UUID, pendingID: inout UUID?) {
-        pendingID = entryID
+        PendingDeleteState.arm(entryID, pendingID: &pendingID)
     }
 
     static func cancelPendingDelete(pendingID: inout UUID?) {
-        pendingID = nil
+        PendingDeleteState.cancel(pendingID: &pendingID)
     }
 
     @MainActor
@@ -862,10 +840,9 @@ struct SubscriptionLedgerWindowView: View {
         pendingID: inout UUID?,
         in store: Store
     ) -> Bool {
-        guard pendingID == entry.id else { return false }
-        pendingID = nil
-        store.removeSubscription(id: entry.id, for: entry.agentID)
-        return true
+        PendingDeleteState.confirm(entry.id, pendingID: &pendingID) {
+            store.removeSubscription(id: entry.id, for: entry.agentID)
+        }
     }
 
     private func armPendingDelete(_ entryID: UUID) {

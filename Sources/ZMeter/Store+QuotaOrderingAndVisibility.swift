@@ -3,6 +3,7 @@ import ZMeterCore
 
 struct ProviderOrderUndoSnapshot: Equatable, Sendable {
     let id: UUID
+    let statusBarSourceMode: StatusBarQuotaSourceMode
     let statusBarProviderKeys: [String]
     let todayCardProviderKeys: [String]
     let hasCustomized: Bool
@@ -15,26 +16,30 @@ extension Store {
         set { quotaStore.providerOrderUndoSnapshot = newValue }
     }
 
+    @discardableResult
     func performProviderOrderMutation(
         undoMessage: String,
         _ mutate: (inout QuotaDisplaySettings) -> Void
-    ) {
+    ) -> Bool {
         let previous = quotaSettings
         var next = previous
         mutate(&next)
         let sanitized = next.sanitized
-        let orderChanged = sanitized.statusBarProviderKeys != previous.statusBarProviderKeys
+        let changed = sanitized.statusBarSourceMode != previous.statusBarSourceMode
+            || sanitized.statusBarProviderKeys != previous.statusBarProviderKeys
             || sanitized.todayCardProviderKeys != previous.todayCardProviderKeys
             || sanitized.hasCustomized != previous.hasCustomized
-        guard orderChanged else { return }
+        guard changed else { return false }
         providerOrderUndoSnapshot = ProviderOrderUndoSnapshot(
             id: UUID(),
+            statusBarSourceMode: previous.statusBarSourceMode,
             statusBarProviderKeys: previous.statusBarProviderKeys,
             todayCardProviderKeys: previous.todayCardProviderKeys,
             hasCustomized: previous.hasCustomized,
             message: undoMessage
         )
         applyQuotaSettings(sanitized)
+        return true
     }
 
     func moveStatusBarProvider(_ canonicalKey: String, toIndex destinationIndex: Int) {
@@ -102,6 +107,7 @@ extension Store {
         guard let snapshot = providerOrderUndoSnapshot else { return }
         providerOrderUndoSnapshot = nil
         var next = quotaSettings
+        next.statusBarSourceMode = snapshot.statusBarSourceMode
         next.statusBarProviderKeys = snapshot.statusBarProviderKeys
         next.todayCardProviderKeys = snapshot.todayCardProviderKeys
         next.hasCustomized = snapshot.hasCustomized

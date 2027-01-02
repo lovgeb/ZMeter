@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import ZMeterCore
 
@@ -86,6 +87,17 @@ struct SpendBudgetSettingsSection: View {
             CardHairline()
             budgetNotificationsRow()
 
+            if Self.shouldShowNotificationPermissionWarning(
+                notificationsEnabled: store.spendBudgetNotificationsEnabled,
+                authStatus: store.spendBudgetNotificationAuthStatus
+            ) {
+                BudgetNotificationRecoveryNoticeView(
+                    statusColors: store.quotaSettings.statusColors,
+                    onOpenSettings: { _ = store.openNotificationSettings() }
+                )
+                .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
+            }
+
             if let validationError {
                 Text(validationError)
                     .font(ZType.micro)
@@ -98,7 +110,22 @@ struct SpendBudgetSettingsSection: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .onAppear(perform: syncInputsFromSettings)
+        .animation(
+            ZMotion.micro(reduceMotion: reduceMotion),
+            value: Self.shouldShowNotificationPermissionWarning(
+                notificationsEnabled: store.spendBudgetNotificationsEnabled,
+                authStatus: store.spendBudgetNotificationAuthStatus
+            )
+        )
+        .onAppear {
+            syncInputsFromSettings()
+            store.refreshSpendBudgetNotificationAuthorizationStatus()
+        }
+        .onReceive(
+            NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+        ) { _ in
+            store.refreshSpendBudgetNotificationAuthorizationStatus()
+        }
         .onChange(of: store.quotaSettings.dailySpendCapUSD) { _ in
             syncInputsFromSettings()
         }

@@ -222,32 +222,7 @@ struct DashboardView: View {
                 }
             }
             .overlay(alignment: .bottom) {
-                ZStack {
-                    if !isShowingSettings, let notice = usageStore.exportNotice {
-                        ExportNoticeBanner(notice: notice) {
-                            withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
-                                store.dismissExportNotice()
-                            }
-                        }
-                        .background(
-                            .regularMaterial,
-                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        )
-                        .shadow(
-                            color: .black.opacity(colorScheme == .dark ? 0.36 : 0.14),
-                            radius: 8,
-                            y: 3
-                        )
-                        .padding(.horizontal, ZMetrics.contentPadding)
-                        .padding(.bottom, 8)
-                        .transition(
-                            ZMotion.shouldReduce(reduceMotion)
-                                ? .identity
-                                : .move(edge: .bottom).combined(with: .opacity)
-                        )
-                    }
-                }
-                .animation(ZMotion.state(reduceMotion: reduceMotion), value: usageStore.exportNotice?.id)
+                DashboardBottomNoticeOverlay(isShowingSettings: isShowingSettings)
             }
 
             if !isShowingSettings {
@@ -636,6 +611,8 @@ struct DashboardView: View {
                     currencyContext: store.currencyDisplayContext
                 )
                 .id("card-by-agent")
+                RecapCardView(snapshot: snapshot)
+                    .id("card-recap")
                 if !snapshot.agentRecentDays.isEmpty {
                     DailySpikeBarStripView(
                         days: snapshot.agentRecentDays,
@@ -2646,6 +2623,9 @@ struct BottomDockBarView: View {
     struct ExportMenuAvailability: Equatable {
         let showMonthlyImage: Bool
         let showYearlyImage: Bool
+        let showHTMLReport: Bool
+        let showWeeklyHTML: Bool
+        let showMonthlyHTML: Bool
         let showCSVDetail: Bool
         let showMonthlyCSV: Bool
         let showYearlyCSV: Bool
@@ -2658,25 +2638,31 @@ struct BottomDockBarView: View {
     }
 
     static func exportMenuAvailability(
+        weeksCount: Int = 0,
         monthsCount: Int,
         yearsCount: Int,
         hasSubscriptions: Bool,
         isExporting: Bool
     ) -> ExportMenuAvailability {
+        let hasWeeks = weeksCount > 0
         let hasMonths = monthsCount > 0
         let hasYears = yearsCount > 0
+        let hasHTML = hasWeeks || hasMonths
         let hasUsageHistory = hasMonths || hasYears
-        let hasAnyExportableData = hasUsageHistory || hasSubscriptions
+        let hasAnyExportableData = hasUsageHistory || hasWeeks || hasSubscriptions
         return ExportMenuAvailability(
             showMonthlyImage: hasMonths,
             showYearlyImage: hasYears,
+            showHTMLReport: hasHTML,
+            showWeeklyHTML: hasWeeks,
+            showMonthlyHTML: hasMonths,
             showCSVDetail: hasUsageHistory,
             showMonthlyCSV: hasMonths,
             showYearlyCSV: hasYears,
             showJSONData: hasUsageHistory,
             showMonthlyJSON: hasMonths,
             showYearlyJSON: hasYears,
-            showCopyImage: hasAnyExportableData,
+            showCopyImage: hasUsageHistory || hasSubscriptions,
             showSubscriptionLedger: hasSubscriptions,
             isDisabled: !hasAnyExportableData || isExporting
         )
@@ -2685,6 +2671,7 @@ struct BottomDockBarView: View {
     private func exportMenu(_ snapshot: UsageSnapshot, activePeriod: PeriodSnapshot) -> some View {
         let activeYear = snapshot.calendar.component(.year, from: activePeriod.calendarStartDate)
         let availability = Self.exportMenuAvailability(
+            weeksCount: snapshot.weeks.count,
             monthsCount: snapshot.months.count,
             yearsCount: snapshot.years.count,
             hasSubscriptions: !store.subscriptions.isEmpty,
@@ -2699,6 +2686,7 @@ struct BottomDockBarView: View {
                     .accessibilityLabel(L("Export reports"))
             } else {
                 Menu {
+                    exportHTMLMenuSection(snapshot, availability: availability)
                     exportImageMenuSections(snapshot, availability: availability)
                     exportCopyImageSection(snapshot, activeYear: activeYear, availability: availability)
                     exportDataMenuSections(snapshot, availability: availability)

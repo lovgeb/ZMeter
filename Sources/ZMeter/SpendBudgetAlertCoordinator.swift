@@ -114,20 +114,30 @@ final class SpendBudgetAlertCoordinator {
         defaults.set(enabled, forKey: notificationsEnabledDefaultsKey)
     }
 
-    @discardableResult
-    func requestAuthorizationIfNeeded() async -> Bool {
+    func authorizationStatus() async -> SpendBudgetNotificationAuthStatus {
+        await center.authorizationStatus()
+    }
+
+    func requestAuthorizationStatusIfNeeded() async -> SpendBudgetNotificationAuthStatus {
         let status = await center.authorizationStatus()
         switch status {
-        case .authorized:
-            return true
-        case .denied:
-            return false
+        case .authorized, .denied:
+            return status
         case .notDetermined:
-            guard !isRequestingAuthorization else { return false }
+            guard !isRequestingAuthorization else { return .notDetermined }
             isRequestingAuthorization = true
             defer { isRequestingAuthorization = false }
-            return await center.requestAuthorization()
+            if await center.requestAuthorization() {
+                return .authorized
+            }
+            let refreshed = await center.authorizationStatus()
+            return refreshed == .authorized ? .authorized : .denied
         }
+    }
+
+    @discardableResult
+    func requestAuthorizationIfNeeded() async -> Bool {
+        await requestAuthorizationStatusIfNeeded() == .authorized
     }
 
     func evaluateAndNotify(

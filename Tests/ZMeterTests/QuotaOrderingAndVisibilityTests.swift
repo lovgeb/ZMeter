@@ -6,7 +6,7 @@ import XCTest
 final class QuotaOrderingAndVisibilityTests: XCTestCase {
     private let fixedNow = Date(timeIntervalSince1970: 1_770_000_000)
 
-    private func makeQuota(
+    func makeQuota(
         provider: String,
         canonicalKey: String,
         accountKey: String? = nil,
@@ -48,7 +48,7 @@ final class QuotaOrderingAndVisibilityTests: XCTestCase {
         )
     }
 
-    private func makeIsolatedDefaults() throws -> UserDefaults {
+    func makeIsolatedDefaults() throws -> UserDefaults {
         let suiteName = "QuotaOrderingAndVisibilityTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         addTeardownBlock {

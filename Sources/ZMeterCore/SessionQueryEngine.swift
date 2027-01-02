@@ -30,6 +30,7 @@ public enum SessionQueryEngine {
                 continue
             }
             if let normalizedProject, !matchesProject(session, target: normalizedProject) { continue }
+            if let sessionIDsFilter = query.sessionIDsFilter, !sessionIDsFilter.contains(session.id) { continue }
             if !searchTokens.isEmpty, !matchesSearch(session, tokens: searchTokens) { continue }
             filtered.append(session)
         }

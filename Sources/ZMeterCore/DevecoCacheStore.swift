@@ -99,12 +99,24 @@ struct DevecoCacheStore {
         cache.hasPendingLegacyMigration
     }
 
+    var coldGeneration: UInt64 {
+        cache.coldGeneration
+    }
+
     subscript(sessionID: String) -> DevecoCachedSession? {
         cache[sessionID]
     }
 
     func forEachSession(_ body: (String, DevecoCachedSession) -> Void) {
         cache.forEachEntry(body)
+    }
+
+    func forEachColdSession(_ body: (String, DevecoCachedSession) -> Void) {
+        cache.forEachColdEntry(body)
+    }
+
+    func forEachHotSession(_ body: (String, DevecoCachedSession) -> Void) {
+        cache.forEachHotEntry(body)
     }
 
     mutating func load(name: String, in directory: URL, now: Date = Date()) {

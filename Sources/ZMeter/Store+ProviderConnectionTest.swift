@@ -25,6 +25,20 @@ extension Store {
                 if self.providerWebCredentialPresence != presence {
                     self.providerWebCredentialPresence = presence
                 }
+                if let claudePresence = presence["claude"] {
+                    if claudePresence.hasSessionKey {
+                        if self.claudeOrganizations.isEmpty, !self.isLoadingClaudeOrganizations {
+                            self.loadClaudeOrganizations(forceRefresh: false)
+                        }
+                    } else if !self.claudeOrganizations.isEmpty {
+                        self.claudeOrganizations = []
+                    }
+                    if claudePresence.hasOAuthToken {
+                        self.refreshClaudeOAuthOrganizationID()
+                    } else {
+                        self.claudeOAuthOrganizationID = nil
+                    }
+                }
             }
         }
     }
@@ -61,6 +75,10 @@ extension Store {
             cancelBrowserOAuthSignIn(forProvider: targetKey, clearNotice: true)
         }
         providerStatusNotices.removeValue(forKey: targetKey)
+        if targetKey == "claude" {
+            clearClaudeOrganizationState(clearSavedPreference: true)
+            claudeOAuthOrganizationID = nil
+        }
         if targetKey == "z.ai" {
             quotaStatusNotice = nil
         }
@@ -184,6 +202,7 @@ extension Store {
                     fromSave: fromSave,
                     isCustomEndpoint: isCustomEndpoint
                 )
+                syncClaudeOrganizationsAfterProbe(probe, targetKey: context.targetKey)
             }
         case let .failure(error):
             if !isDraftProbe, (error as? ProviderConnectionTestError) == .missingCredential {
