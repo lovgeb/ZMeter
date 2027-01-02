@@ -51,10 +51,15 @@ public enum ProviderConnectionProbe {
     public static let defaultTimeout: TimeInterval = 10
 
     private static let endpointStrings: [String: String] = [
+        "amp": DirectAPIBalancePoller.ampBalanceURLString,
         "copilot": "https://api.github.com/copilot_internal/user",
         "cursor": "https://cursor.com/api/usage-summary",
+        "droid": DirectAPIBalancePoller.factoryDroidLimitsURLString,
+        "zed": DirectAPIBalancePoller.zedUserMeURLString,
         "deepseek": "https://api.deepseek.com/user/balance",
+        "kiro": DirectAPIBalancePoller.kiroUsageLimitsURLString,
         "openrouter": "https://openrouter.ai/api/v1/credits",
+        "warp": DirectAPIBalancePoller.warpGraphQLURLString,
         "mistral": "https://api.mistral.ai/v1/models",
         "cohere": "https://api.cohere.com/v2/models",
         "perplexity": "https://api.perplexity.ai/models",

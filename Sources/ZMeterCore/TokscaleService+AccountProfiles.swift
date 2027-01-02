@@ -81,6 +81,7 @@ public extension TokscaleService {
                     tokscaleResult: Self.mergeTokscaleResult(fetched.tokscale, profileQuotas: fetched.profileTok),
                     ompResult: Self.mergeOmpResult(fetched.omp, profileQuotas: fetched.profileOmp),
                     agyResult: fetched.agy,
+                    ampResult: fetched.amp,
                     extensionResults: fetched.extensions,
                     directAPIResults: fetched.directAPI,
                     webSessionResults: fetched.webSession,
@@ -283,7 +284,9 @@ extension TokscaleService {
                 environment: environmentProvider(),
                 localConfigURL: localConfigURL,
                 cursorStateDBURL: cursorStateDBURL,
-                ghAuthTokenProvider: ghAuthTokenProvider
+                kiroDatabaseURL: kiroDatabaseURL,
+                ghAuthTokenProvider: ghAuthTokenProvider,
+                ampSecretsURL: ampSecretsURL
             )
         }
         return ProviderCredentialRegistry.resolvedEnvironment(
@@ -292,7 +295,9 @@ extension TokscaleService {
             environment: environmentProvider(),
             localConfigURL: localConfigURL,
             cursorStateDBURL: cursorStateDBURL,
-            ghAuthTokenProvider: ghAuthTokenProvider
+            kiroDatabaseURL: kiroDatabaseURL,
+            ghAuthTokenProvider: ghAuthTokenProvider,
+            ampSecretsURL: ampSecretsURL
         )
     }
 

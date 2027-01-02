@@ -2024,6 +2024,9 @@ struct DashboardView: View {
 
     private func quotaMetricSubtitle(_ item: QuotaRowMetricItem) -> String? {
         var parts: [String] = []
+        if item.window == nil, item.percent != nil, !item.value.isEmpty, !item.value.hasSuffix("%") {
+            parts.append(item.value)
+        }
         if let pace = item.pace, let forecast = QuotaPaceFormatter.forecastLine(for: pace) {
             parts.append(forecast)
         }

@@ -8,6 +8,10 @@ public enum DirectAPIMetricLabel: String, CaseIterable, Codable, Equatable, Send
     case paid = "Paid"
     case granted = "Granted"
     case used = "Used"
+    case monthly = "Monthly"
+    case bonus = "Bonus"
+    case addOn = "Add-on"
+    case overage = "Overage"
 
     public func localized(chinese: Bool = prefersChinese) -> String {
         if chinese, let translated = diagnosticsZhMap[rawValue] {
