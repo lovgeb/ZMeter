@@ -25,7 +25,7 @@ from pathlib import Path
 REQUIRED_LOCALES = ("en", "zh-Hans", "zh-Hant", "ja", "ko", "de", "fr", "es")
 
 FORMAT_SPEC_RE = re.compile(
-    r"%%|%(?:(?P<pos>\d+)\$)?[-+# 0']*(?:\*|\d+)?(?:\.(?:\*|\d+))?"
+    r"%%|%(?:(?P<pos>\d+)\$)?[-+#0']*(?:\*|\d+)?(?:\.(?:\*|\d+))?"
     r"(?P<length>hh|h|ll|l|q|L|z|t|j)?(?P<type>[@dDuUxXoOfeEgGcCsSp])"
 )
 

@@ -561,16 +561,47 @@ struct QuotaSettingsView: View {
     }
 
     private func refreshCadenceSection() -> some View {
-        SettingsMenuPickerRow(
-            title: L("Refresh"),
-            selection: Binding(
-                get: { store.quotaSettings.refreshInterval },
-                set: { store.setRefreshInterval($0) }
-            ),
-            footnote: L("Auto: 1 min on power, 3 min on battery (3× slower when idle)")
-        ) {
-            ForEach(RefreshInterval.allCases) { interval in
-                Text(interval.displayTitle()).tag(interval)
+        let cadenceFootnote = L(
+            "Auto: 1 min on power, 3 min on battery (3× slower when idle, 30 min in Low Power Mode or thermal pressure)"
+        )
+        return VStack(alignment: .leading, spacing: 6) {
+            SettingsMenuPickerRow(
+                title: L("Refresh"),
+                selection: Binding(
+                    get: { store.quotaSettings.refreshInterval },
+                    set: { store.setRefreshInterval($0) }
+                ),
+                footnote: cadenceFootnote
+            ) {
+                ForEach(RefreshInterval.allCases) { interval in
+                    Text(interval.displayTitle()).tag(interval)
+                }
+            }
+
+            if let reason = store.autoRefreshConstraintReason {
+                let warningColor = ZColor.warning(for: colorScheme)
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: reason.settingsSymbolName)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(warningColor)
+                        .padding(.top, 1)
+                        .accessibilityHidden(true)
+                    Text(reason.settingsNoticeText())
+                        .font(ZType.microMedium)
+                        .foregroundStyle(warningColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    warningColor.opacity(colorScheme == .dark ? 0.14 : 0.10),
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5)
+                }
             }
         }
     }
@@ -606,23 +637,14 @@ struct QuotaSettingsView: View {
                     .foregroundStyle(Color.secondary.opacity(0.82))
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
-                Button {
-                    store.openLogs()
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "doc.text")
-                            .font(.system(size: 9, weight: .medium))
-                        Text(L("Open Logs"))
-                            .font(ZType.microSemibold)
+                HStack(spacing: 6) {
+                    diagnosticsFooterButton(iconName: "doc.text", title: L("Open Logs")) {
+                        store.openLogs()
                     }
-                    .foregroundStyle(.primary)
+                    diagnosticsFooterButton(iconName: "doc.on.clipboard", title: L("Copy Diagnostics")) {
+                        store.copyDiagnostics()
+                    }
                 }
-                .buttonStyle(HoverPillButtonStyle(
-                    horizontalPadding: 6,
-                    verticalPadding: 2.5,
-                    cornerRadius: 5,
-                    baseOpacity: 0.08
-                ))
             }
             if store.quotaHealth.hasFailure {
                 Text(store.quotaHealth.failureSummary())
@@ -641,6 +663,30 @@ struct QuotaSettingsView: View {
                     .foregroundStyle(Color.secondary.opacity(0.76))
             }
         }
+    }
+
+    private func diagnosticsFooterButton(
+        iconName: String,
+        title: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Image(systemName: iconName)
+                    .font(.system(size: 9, weight: .medium))
+                Text(title)
+                    .font(ZType.microSemibold)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .buttonStyle(HoverPillButtonStyle(
+            horizontalPadding: 6,
+            verticalPadding: 2.5,
+            cornerRadius: 5,
+            baseOpacity: 0.08
+        ))
     }
 
     private func portablePreferencesSection() -> some View {
@@ -1492,25 +1538,28 @@ struct QuotaSettingsView: View {
         }
     }
 
-    @ViewBuilder
     private func topBarSection(
         enabledSupplementary: [ProviderQuota],
         availableSupplementary: [ProviderQuota],
         hasMenuBarQuotas: Bool
     ) -> some View {
-        if enabledSupplementary.isEmpty, availableSupplementary.isEmpty {
-            topBarEmptyHeader(hasMenuBarQuotas: hasMenuBarQuotas)
-        } else if enabledSupplementary.isEmpty {
-            topBarCollapsedOnlySection(
-                availableSupplementary: availableSupplementary,
-                hasMenuBarQuotas: hasMenuBarQuotas
-            )
-        } else {
-            topBarActiveSection(
-                enabledSupplementary: enabledSupplementary,
-                availableSupplementary: availableSupplementary,
-                hasMenuBarQuotas: hasMenuBarQuotas
-            )
+        VStack(alignment: .leading, spacing: 10) {
+            popoverOverviewSettingsSection()
+
+            if enabledSupplementary.isEmpty, availableSupplementary.isEmpty {
+                topBarEmptyHeader(hasMenuBarQuotas: hasMenuBarQuotas)
+            } else if enabledSupplementary.isEmpty {
+                topBarCollapsedOnlySection(
+                    availableSupplementary: availableSupplementary,
+                    hasMenuBarQuotas: hasMenuBarQuotas
+                )
+            } else {
+                topBarActiveSection(
+                    enabledSupplementary: enabledSupplementary,
+                    availableSupplementary: availableSupplementary,
+                    hasMenuBarQuotas: hasMenuBarQuotas
+                )
+            }
         }
     }
 

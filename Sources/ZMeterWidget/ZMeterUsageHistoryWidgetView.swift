@@ -20,6 +20,7 @@ struct ZMeterUsageHistoryWidgetEntryView: View {
                 ZMeterEmptyWidgetView(isCompact: false)
             }
         }
+        .statusColorPreferences(entry.snapshot?.displaySettings.statusColors ?? .default)
         .widgetURL(WidgetDeepLink.dashboardURL)
         .zmeterWidgetBackground()
     }
@@ -31,6 +32,8 @@ struct ZMeterUsageHistoryWidgetView: View {
     let isLarge: Bool
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.statusColorPreferences) private var statusColorPreferences
     @Environment(\.widgetRenderingMode) private var renderingMode
 
     private var visibleBars: [WidgetDailyUsageBar] {
@@ -75,7 +78,14 @@ struct ZMeterUsageHistoryWidgetView: View {
 
     private var headerRow: some View {
         let isFullColor = renderingMode.isFullColor
-        let positiveColor = isFullColor ? SharedQuotaColors.positive(for: colorScheme) : .primary
+        let highContrast = statusColorPreferences.effectiveHighContrast(for: colorSchemeContrast)
+        let positiveColor = isFullColor
+            ? SharedQuotaColors.positive(
+                for: colorScheme,
+                highContrast: highContrast,
+                overrides: statusColorPreferences.overrides
+            )
+            : .primary
         let todayText = "\(SharedTokenFormatter.tokens(todayTokens)) \(L("today"))"
         let avgText = "\(widgetL("Avg", zh: "日均")) \(SharedTokenFormatter.tokens(averageTokens))/d"
 
@@ -119,8 +129,13 @@ struct ZMeterUsageHistoryWidgetView: View {
         let isFullColor = renderingMode.isFullColor
         let isDark = colorScheme == .dark
         let gridOpacity: Double = isFullColor ? (isDark ? 0.08 : 0.07) : 0.16
+        let highContrast = statusColorPreferences.effectiveHighContrast(for: colorSchemeContrast)
         let bottomColor: Color = isFullColor
-            ? SharedQuotaColors.positive(for: colorScheme)
+            ? SharedQuotaColors.positive(
+                for: colorScheme,
+                highContrast: highContrast,
+                overrides: statusColorPreferences.overrides
+            )
             : .primary
         let topColor: Color = isFullColor
             ? Color(red: 0.08, green: 0.72, blue: 0.65)
@@ -176,7 +191,14 @@ struct ZMeterUsageHistoryWidgetView: View {
 
     private var axisLabelsRow: some View {
         let isFullColor = renderingMode.isFullColor
-        let todayColor = isFullColor ? SharedQuotaColors.positive(for: colorScheme) : .primary
+        let highContrast = statusColorPreferences.effectiveHighContrast(for: colorSchemeContrast)
+        let todayColor = isFullColor
+            ? SharedQuotaColors.positive(
+                for: colorScheme,
+                highContrast: highContrast,
+                overrides: statusColorPreferences.overrides
+            )
+            : .primary
         let labels = isLarge ? ["30d", "20d", "10d"] : ["14d", "10d", "5d"]
 
         return HStack {

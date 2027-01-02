@@ -21,6 +21,7 @@ struct ZMeterBurnDownWidgetEntryView: View {
                 ZMeterEmptyWidgetView(isCompact: false)
             }
         }
+        .statusColorPreferences(entry.snapshot?.displaySettings.statusColors ?? .default)
         .widgetURL(WidgetDeepLink.dashboardURL)
         .zmeterWidgetBackground()
     }
@@ -33,6 +34,8 @@ struct ZMeterBurnDownWidgetView: View {
     let isLarge: Bool
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.statusColorPreferences) private var statusColorPreferences
     @Environment(\.widgetRenderingMode) private var renderingMode
 
     var body: some View {
@@ -113,7 +116,9 @@ struct ZMeterBurnDownWidgetView: View {
             pace: pace,
             isWeekly: isWeekly,
             isFullColor: renderingMode.isFullColor,
-            colorScheme: colorScheme
+            colorScheme: colorScheme,
+            highContrast: statusColorPreferences.effectiveHighContrast(for: colorSchemeContrast),
+            overrides: statusColorPreferences.overrides
         )
     }
 
@@ -175,6 +180,8 @@ private struct ZMeterBurnDownChartPlot: View {
     let now: Date
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.statusColorPreferences) private var statusColorPreferences
     @Environment(\.widgetRenderingMode) private var renderingMode
 
     var body: some View {
@@ -229,7 +236,9 @@ private struct ZMeterBurnDownChartPlot: View {
             pace: pace,
             isWeekly: isWeekly,
             isFullColor: isFullColor,
-            colorScheme: colorScheme
+            colorScheme: colorScheme,
+            highContrast: statusColorPreferences.effectiveHighContrast(for: colorSchemeContrast),
+            overrides: statusColorPreferences.overrides
         )
         let gridOpacity: Double = isFullColor ? (colorScheme == .dark ? 0.08 : 0.07) : 0.16
         let guideColor = Color.secondary.opacity(isFullColor ? 0.45 : 0.55)

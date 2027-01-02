@@ -155,7 +155,7 @@ final class LocalizationCatalogParityTests: XCTestCase {
     }
 
     private func formatSpecifiers(in text: String) -> [String] {
-        let pattern = #"%%|%(?:\d+\$)?[-+# 0']*(?:\*|\d+)?(?:\.(?:\*|\d+))?"#
+        let pattern = #"%%|%(?:\d+\$)?[-+#0']*(?:\*|\d+)?(?:\.(?:\*|\d+))?"#
             + #"(?:hh|h|ll|l|q|L|z|t|j)?([@dDuUxXoOfeEgGcCsSp])"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
         let range = NSRange(text.startIndex ..< text.endIndex, in: text)

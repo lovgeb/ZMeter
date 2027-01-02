@@ -13,8 +13,16 @@ struct ZMeterWidgetStaleBadge: View {
     let isFullColor: Bool
     let colorScheme: ColorScheme
 
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.statusColorPreferences) private var statusColorPreferences
+
     var body: some View {
-        let warning = SharedQuotaColors.warning(for: colorScheme)
+        let highContrast = statusColorPreferences.effectiveHighContrast(for: colorSchemeContrast)
+        let warning = SharedQuotaColors.warning(
+            for: colorScheme,
+            highContrast: highContrast,
+            overrides: statusColorPreferences.overrides
+        )
         let textColor: Color = isFullColor ? warning : .primary
         let fillColor: Color = isFullColor
             ? warning.opacity(colorScheme == .dark ? 0.16 : 0.14)
