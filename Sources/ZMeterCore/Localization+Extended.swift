@@ -280,5 +280,20 @@ let zhMapExtended: [String: String] = [
     "Keychain access is disabled. Enable Keychain access to test this profile.":
         "钥匙串访问已禁用。启用钥匙串访问以测试此账号配置。",
     "Keychain access is disabled — removing this profile cannot clear its saved Keychain key.":
-        "钥匙串访问已禁用 — 删除此账号配置无法清除其已保存的钥匙串密钥。"
+        "钥匙串访问已禁用 — 删除此账号配置无法清除其已保存的钥匙串密钥。",
+    "Space": "空格",
+    "Active tokens": "已启用项",
+    "Add token": "添加项",
+    "Separators": "分隔符",
+    "Gauge": "仪表",
+    "5h %": "5h %",
+    "Weekly %": "周 %",
+    "Auto %": "自动 %",
+    "Pace ETA": "耗尽预计",
+    "Global": "全局",
+    "Global (%@)": "全局（%@）",
+    "Use Current Layout": "使用当前布局",
+    "5h % · Weekly %": "5h % · 周 %",
+    "5h % · Pace ETA · Reset": "5h % · 耗尽预计 · 重置",
+    "Remove %@": "移除 %@"
 ]

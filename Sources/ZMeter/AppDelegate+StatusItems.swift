@@ -35,7 +35,7 @@ extension AppDelegate {
         return content.layoutMode.resolve(
             shownCount: content.mode.items.count,
             sourceMode: store.quotaSettings.statusBarSourceMode,
-            readoutMode: content.readoutMode
+            readoutLayout: content.readoutLayout
         ).effectiveMode == .separateItems
     }
 

@@ -197,6 +197,8 @@ struct StatusBarContent: Equatable {
     let formattedSpendReadout: String
     let spendAccessibilitySummary: String?
     let readoutMode: StatusBarReadoutMode
+    let readoutLayout: StatusBarReadoutLayout
+    let providerReadoutLayouts: [String: StatusBarReadoutLayout]
     let quotaOrientation: StatusBarQuotaOrientation
     let resetTimeDisplayStyle: ResetTimeDisplayStyle
     let paceSchedule: QuotaPaceSchedule
@@ -219,6 +221,18 @@ struct StatusBarContent: Equatable {
         )
     }
 
+    var activeReadoutLayout: StatusBarReadoutLayout {
+        StatusBarView.resolvedLayout(
+            for: mode.items.first,
+            baseLayout: readoutLayout,
+            providerLayouts: providerReadoutLayouts
+        )
+    }
+
+    var showsGauge: Bool {
+        activeReadoutLayout.includesGauge || readoutText == nil
+    }
+
     init(
         mode: StatusBarQuotaMode,
         layoutMode: StatusBarLayoutMode = .mergedHorizontal,
@@ -227,6 +241,8 @@ struct StatusBarContent: Equatable {
         formattedSpendReadout: String = "—",
         spendAccessibilitySummary: String? = nil,
         readoutMode: StatusBarReadoutMode = .tokens,
+        readoutLayout: StatusBarReadoutLayout? = nil,
+        providerReadoutLayouts: [String: StatusBarReadoutLayout] = [:],
         quotaOrientation: StatusBarQuotaOrientation = .remaining,
         resetTimeDisplayStyle: ResetTimeDisplayStyle = .countdown,
         paceSchedule: QuotaPaceSchedule? = nil,
@@ -246,6 +262,9 @@ struct StatusBarContent: Equatable {
         self.formattedSpendReadout = formattedSpendReadout
         self.spendAccessibilitySummary = spendAccessibilitySummary
         self.readoutMode = readoutMode
+        let resolvedLayout = (readoutLayout ?? StatusBarReadoutLayout.preset(for: readoutMode)).sanitized
+        self.readoutLayout = resolvedLayout
+        self.providerReadoutLayouts = providerReadoutLayouts
         self.quotaOrientation = quotaOrientation
         self.resetTimeDisplayStyle = resetTimeDisplayStyle
         let resolvedSchedule = (paceSchedule ?? mode.paceSchedule).sanitized
@@ -263,13 +282,17 @@ struct StatusBarContent: Equatable {
         self.hidePersonalInfo = hidePersonalInfo
         self.highContrastStatusColors = highContrastStatusColors
         self.statusColorOverrides = statusColorOverrides.sanitized
+        let evaluationContext = StatusBarTokenEvaluationContext(
+            tokens: formattedTodayTokens, spend: formattedSpendReadout, quotaOrientation: quotaOrientation,
+            resetTimeDisplayStyle: resetTimeDisplayStyle, paceSchedule: resolvedSchedule, now: statusBarNow
+        )
         readoutText = StatusBarView.readoutText(
-            mode: mode, tokens: formattedTodayTokens, spend: formattedSpendReadout, readoutMode: readoutMode,
-            quotaOrientation: quotaOrientation, resetTimeDisplayStyle: resetTimeDisplayStyle, now: statusBarNow
+            mode: mode, readoutLayout: resolvedLayout,
+            providerReadoutLayouts: providerReadoutLayouts, context: evaluationContext
         )
         stackedRowReadouts = StatusBarView.stackedRowReadouts(
-            mode: mode, layoutMode: layoutMode, readoutMode: readoutMode,
-            quotaOrientation: quotaOrientation, resetTimeDisplayStyle: resetTimeDisplayStyle, now: statusBarNow
+            mode: mode, layoutMode: layoutMode, readoutLayout: resolvedLayout,
+            providerReadoutLayouts: providerReadoutLayouts, context: evaluationContext
         )
         accessibilityText = StatusBarView.accessibilityText(
             tokens: formattedTodayTokens, mode: mode, allQuotas: allQuotas, hidePersonalInfo: hidePersonalInfo,
@@ -287,6 +310,8 @@ struct StatusBarContent: Equatable {
             && lhs.formattedSpendReadout == rhs.formattedSpendReadout
             && lhs.spendAccessibilitySummary == rhs.spendAccessibilitySummary
             && lhs.readoutMode == rhs.readoutMode
+            && lhs.readoutLayout == rhs.readoutLayout
+            && lhs.providerReadoutLayouts == rhs.providerReadoutLayouts
             && lhs.quotaOrientation == rhs.quotaOrientation
             && lhs.resetTimeDisplayStyle == rhs.resetTimeDisplayStyle
             && lhs.paceSchedule == rhs.paceSchedule
@@ -355,6 +380,8 @@ final class StatusBarState: ObservableObject {
             formattedSpendReadout: formattedSpend,
             spendAccessibilitySummary: spendSummary,
             readoutMode: quotaSettings.readoutMode,
+            readoutLayout: quotaSettings.effectiveReadoutLayout,
+            providerReadoutLayouts: quotaSettings.providerReadoutLayouts,
             quotaOrientation: quotaSettings.quotaOrientation,
             resetTimeDisplayStyle: quotaSettings.resetTimeDisplayStyle,
             paceSchedule: quotaSettings.paceSchedule,
@@ -392,17 +419,19 @@ struct StatusBarView: View {
                 stackedRowsView(content: content, rows: rows)
             } else {
                 HStack(alignment: .center, spacing: 5) {
-                    StatusBarQuotaGauge(
-                        mode: content.mode,
-                        isStale: content.quotaHealth.isDegraded,
-                        quotaOrientation: content.quotaOrientation,
-                        paceSchedule: content.paceSchedule,
-                        now: content.paceReferenceDate,
-                        providerSeverities: content.providerStatuses.mapValues(\.severity),
-                        layoutMode: .mergedHorizontal,
-                        showMonogramForSingleItem: content.showsMonogramForSingleItem,
-                        statusColorPreferences: colorPreferences
-                    )
+                    if content.showsGauge {
+                        StatusBarQuotaGauge(
+                            mode: content.mode,
+                            isStale: content.quotaHealth.isDegraded,
+                            quotaOrientation: content.quotaOrientation,
+                            paceSchedule: content.paceSchedule,
+                            now: content.paceReferenceDate,
+                            providerSeverities: content.providerStatuses.mapValues(\.severity),
+                            layoutMode: .mergedHorizontal,
+                            showMonogramForSingleItem: content.showsMonogramForSingleItem,
+                            statusColorPreferences: colorPreferences
+                        )
+                    }
                     if let readout = content.readoutText {
                         Text(readout)
                             .font(.system(size: 12, weight: .medium).monospacedDigit())
@@ -419,6 +448,8 @@ struct StatusBarView: View {
         .animation(nil, value: content.mode)
         .animation(nil, value: content.layoutMode)
         .animation(nil, value: content.readoutMode)
+        .animation(nil, value: content.readoutLayout)
+        .animation(nil, value: content.providerReadoutLayouts)
         .animation(nil, value: content.quotaOrientation)
         .animation(nil, value: content.resetTimeDisplayStyle)
         .animation(nil, value: content.highContrastStatusColors)
@@ -439,25 +470,22 @@ struct StatusBarView: View {
         locale: Locale? = nil,
         chinese: Bool = prefersChinese
     ) -> String? {
-        switch readoutMode {
-        case .iconOnly:
-            nil
-        case .tokens:
-            tokens
-        case .spend:
-            spend
-        case .percent, .resetCountdown, .percentAndReset:
-            quotaItemReadout(
-                for: mode.items.first,
-                readoutMode: readoutMode,
-                quotaOrientation: quotaOrientation,
-                resetTimeDisplayStyle: resetTimeDisplayStyle,
-                now: now,
-                calendar: calendar,
-                locale: locale,
-                chinese: chinese
-            )
-        }
+        let context = StatusBarTokenEvaluationContext(
+            tokens: tokens,
+            spend: spend,
+            quotaOrientation: quotaOrientation,
+            resetTimeDisplayStyle: resetTimeDisplayStyle,
+            paceSchedule: mode.paceSchedule,
+            now: now,
+            calendar: calendar,
+            locale: locale,
+            chinese: chinese
+        )
+        return readoutText(
+            mode: mode,
+            readoutLayout: StatusBarReadoutLayout.preset(for: readoutMode),
+            context: context
+        )
     }
 
     static func quotaItemReadout(
@@ -470,41 +498,20 @@ struct StatusBarView: View {
         locale: Locale? = nil,
         chinese: Bool = prefersChinese
     ) -> String {
-        switch readoutMode {
-        case .percent:
-            return primaryPercentText(for: item, quotaOrientation: quotaOrientation) ?? "—"
-        case .resetCountdown:
-            return primaryResetText(
-                for: item,
-                style: resetTimeDisplayStyle,
-                now: now,
-                calendar: calendar,
-                locale: locale,
-                chinese: chinese
-            ) ?? "—"
-        case .percentAndReset:
-            let percentPart = primaryPercentText(for: item, quotaOrientation: quotaOrientation)
-            let resetPart = primaryResetText(
-                for: item,
-                style: resetTimeDisplayStyle,
-                now: now,
-                calendar: calendar,
-                locale: locale,
-                chinese: chinese
-            )
-            switch (percentPart, resetPart) {
-            case let (pct?, reset?):
-                return "\(pct) · \(reset)"
-            case let (pct?, nil):
-                return pct
-            case let (nil, reset?):
-                return reset
-            case (nil, nil):
-                return "—"
-            }
-        case .iconOnly, .tokens, .spend:
-            return "—"
-        }
+        guard readoutMode.isPerProviderReadout else { return "—" }
+        let context = StatusBarTokenEvaluationContext(
+            quotaOrientation: quotaOrientation,
+            resetTimeDisplayStyle: resetTimeDisplayStyle,
+            now: now,
+            calendar: calendar,
+            locale: locale,
+            chinese: chinese
+        )
+        return evaluateLayout(
+            StatusBarReadoutLayout.preset(for: readoutMode),
+            item: item,
+            context: context
+        ) ?? "—"
     }
 
     static func primaryPercentText(

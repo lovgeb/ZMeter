@@ -173,7 +173,7 @@ public enum SpendBudgetFormatter {
         {
             return dailyAccessibilityText(eval: eval, currencyContext: currencyContext, chinese: chinese)
         }
-        guard settings.readoutMode == .spend, let todaySpendUSD, todaySpendUSD.isFinite else { return nil }
+        guard settings.includesSpendInStatusBar, let todaySpendUSD, todaySpendUSD.isFinite else { return nil }
         let formatted = Fmt.currency(
             max(0, todaySpendUSD),
             currency: currencyContext.currency,

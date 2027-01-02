@@ -44,6 +44,20 @@ public enum StatusBarLayoutMode: String, Codable, CaseIterable, Identifiable, Eq
         sourceMode: StatusBarQuotaSourceMode,
         readoutMode: StatusBarReadoutMode
     ) -> StatusBarLayoutResolution {
+        resolve(
+            shownCount: shownCount,
+            sourceMode: sourceMode,
+            readoutLayout: StatusBarReadoutLayout.preset(for: readoutMode)
+        )
+    }
+
+    /// Evaluates whether this layout mode can be rendered for the given provider count,
+    /// source mode, and effective readout token layout, or whether it falls back to `.mergedHorizontal`.
+    public func resolve(
+        shownCount: Int,
+        sourceMode: StatusBarQuotaSourceMode,
+        readoutLayout: StatusBarReadoutLayout
+    ) -> StatusBarLayoutResolution {
         switch self {
         case .mergedHorizontal:
             StatusBarLayoutResolution(
@@ -56,7 +70,7 @@ public enum StatusBarLayoutMode: String, Codable, CaseIterable, Identifiable, Eq
             Self.resolveMergedStacked(
                 shownCount: shownCount,
                 sourceMode: sourceMode,
-                readoutMode: readoutMode
+                readoutLayout: readoutLayout
             )
         }
     }
@@ -88,7 +102,7 @@ public enum StatusBarLayoutMode: String, Codable, CaseIterable, Identifiable, Eq
     private static func resolveMergedStacked(
         shownCount: Int,
         sourceMode: StatusBarQuotaSourceMode,
-        readoutMode: StatusBarReadoutMode
+        readoutLayout: StatusBarReadoutLayout
     ) -> StatusBarLayoutResolution {
         if sourceMode == .autoLimiting {
             return StatusBarLayoutResolution(
@@ -104,11 +118,12 @@ public enum StatusBarLayoutMode: String, Codable, CaseIterable, Identifiable, Eq
                 fallbackReason: .stackedRequiresTwoProviders(currentCount: shownCount)
             )
         }
-        guard readoutMode.isPerProviderReadout else {
+        guard readoutLayout.isPerProviderStackedCompatible else {
+            let fallbackMode = readoutLayout.matchingReadoutMode ?? (readoutLayout.hasTextMetrics ? .tokens : .iconOnly)
             return StatusBarLayoutResolution(
                 requestedMode: .mergedStacked,
                 effectiveMode: .mergedHorizontal,
-                fallbackReason: .stackedRequiresPerProviderReadout(readoutMode)
+                fallbackReason: .stackedRequiresPerProviderReadout(fallbackMode)
             )
         }
         return StatusBarLayoutResolution(
