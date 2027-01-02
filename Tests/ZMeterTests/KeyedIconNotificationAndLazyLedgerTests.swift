@@ -189,6 +189,8 @@ final class KeyedIconNotificationTests: XCTestCase {
         }
 
         AgentIcon.requestLoad(for: "antigravity-cli")
+        // First flush completes the bundled asset miss; second flush completes the app-icon fallback load.
+        flushIconQueue()
         flushIconQueue()
 
         XCTAssertEqual(counts["antigravity-cli"], 1)

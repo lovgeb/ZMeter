@@ -34,7 +34,7 @@ final class AgentIconNotificationCenter {
                 return Empty<Void, Never>().eraseToAnyPublisher()
             }
             let entry = MainActor.assumeIsolated {
-                retainChannel(forKey: key)
+                self.retainChannel(forKey: key)
             }
             return entry.subject
                 .handleEvents(receiveCancel: { [weak self] in
