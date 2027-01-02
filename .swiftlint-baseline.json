@@ -1010,9 +1010,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/KeychainCredentialControls.swift",
-        "line": 589
+        "line": 476
       },
-      "reason": "File should contain 400 lines or less: currently contains 589",
+      "reason": "File should contain 400 lines or less: currently contains 476",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
@@ -1627,7 +1627,7 @@
         "file": "Sources/ZMeter/SubscriptionLedgerWindowView.swift",
         "line": 92
       },
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 736 lines",
+      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 714 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -1657,11 +1657,11 @@
         "file": "Sources/ZMeter/SubscriptionLedgerWindowView.swift",
         "line": 634
       },
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 102 lines",
+      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 81 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
-      "severity": "error"
+      "severity": "warning"
     }
   },
   {
@@ -1670,9 +1670,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/SubscriptionLedgerWindowView.swift",
-        "line": 895
+        "line": 872
       },
-      "reason": "File should contain 400 lines or less: currently contains 895",
+      "reason": "File should contain 400 lines or less: currently contains 872",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",

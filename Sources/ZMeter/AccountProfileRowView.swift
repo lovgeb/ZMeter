@@ -30,7 +30,12 @@ struct AccountProfileRowView: View {
                 if isPendingDelete {
                     profileIdentity
                     Spacer(minLength: 4)
-                    deleteConfirmationControls(criticalColor: criticalColor)
+                    InlineDestructiveConfirmationRow(
+                        style: .compactSolid,
+                        confirmTitle: L("Delete"),
+                        onCancel: onCancelDelete,
+                        onConfirm: onConfirmDelete
+                    )
                 } else if isRenaming {
                     renameEditor(shape: shape)
                 } else {
@@ -227,37 +232,6 @@ extension AccountProfileRowView {
 }
 
 private extension AccountProfileRowView {
-    func deleteConfirmationControls(criticalColor: Color) -> some View {
-        HStack(spacing: 6) {
-            Button {
-                onCancelDelete()
-            } label: {
-                Text(L("Cancel"))
-                    .font(ZType.microMedium)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 3)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .fixedSize(horizontal: true, vertical: false)
-
-            Button {
-                onConfirmDelete()
-            } label: {
-                Text(L("Delete"))
-                    .font(ZType.microSemibold)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(criticalColor, in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .fixedSize(horizontal: true, vertical: false)
-        }
-        .layoutPriority(1)
-    }
-
     @ViewBuilder
     func renameEditor(shape: RoundedRectangle) -> some View {
         TextField(L("Profile label"), text: $renameDraft)

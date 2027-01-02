@@ -205,4 +205,25 @@ final class AccountProfileConfirmationAndErrorTests: XCTestCase {
         XCTAssertEqual(draft, "")
         XCTAssertFalse(isEditing)
     }
+
+    func testPendingDeleteStateGenericTransitions() {
+        var pending: String?
+        var deleted: [String] = []
+        XCTAssertFalse(PendingDeleteState.confirm("a", pendingID: &pending) { deleted.append("a") })
+        PendingDeleteState.arm("a", pendingID: &pending)
+        PendingDeleteState.arm("b", pendingID: &pending)
+        XCTAssertEqual(pending, "b")
+        XCTAssertFalse(PendingDeleteState.confirm("a", pendingID: &pending) { deleted.append("a") })
+        PendingDeleteState.cancel(pendingID: &pending)
+        XCTAssertNil(pending)
+
+        let entryID = UUID()
+        var pendingUUID: UUID?
+        var confirmed = false
+        PendingDeleteState.arm(entryID, pendingID: &pendingUUID)
+        XCTAssertTrue(PendingDeleteState.confirm(entryID, pendingID: &pendingUUID) { confirmed = true })
+        XCTAssertNil(pendingUUID)
+        XCTAssertTrue(confirmed)
+        XCTAssertTrue(deleted.isEmpty)
+    }
 }
