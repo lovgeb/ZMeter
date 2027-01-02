@@ -1244,30 +1244,33 @@ struct StackedBars: View {
     var onSelectDay: ((DayContribution) -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
+    @State private var callbacks = StackedBarsCallbacks()
+    @State private var widthBox = StackedBarsWidthBox()
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .bottom) {
+        syncedStaticLayer()
+            .equatable()
+            .background(alignment: .bottom) {
                 StackedBarsHoverOverlay(
                     days: days,
                     hoveredDayDate: hoveredDayDate,
                     colorScheme: colorScheme
                 )
-                makeStaticLayer(
-                    height: geo.size.height,
-                    colorScheme: colorScheme,
-                    prefersChinese: prefersChinese
-                )
-                .equatable()
+            }
+            .background {
+                GeometryReader { geo in
+                    recordPlotWidth(geo.size.width)
+                }
             }
             .frame(maxHeight: .infinity, alignment: .bottom)
             .contentShape(Rectangle())
             .onContinuousHover(coordinateSpace: .local) { phase in
                 guard let onHoverDay else { return }
+                let width = widthBox.width
                 switch phase {
                 case let .active(location):
-                    guard !days.isEmpty, geo.size.width > 0 else { return }
-                    let idx = min(max(Int(location.x / geo.size.width * CGFloat(days.count)), 0), days.count - 1)
+                    guard !days.isEmpty, width > 0 else { return }
+                    let idx = min(max(Int(location.x / width * CGFloat(days.count)), 0), days.count - 1)
                     let target = days[idx]
                     if target.date != hoveredDayDate {
                         onHoverDay(target)
@@ -1278,16 +1281,39 @@ struct StackedBars: View {
                     }
                 }
             }
-        }
+    }
+
+    private func syncedStaticLayer() -> StackedBarsStaticLayer {
+        callbacks.update(
+            displayName: displayName,
+            dateLabel: dateLabel,
+            onSelectDay: onSelectDay
+        )
+        return makeStaticLayer(
+            height: nil,
+            colorScheme: colorScheme,
+            prefersChinese: prefersChinese,
+            callbacks: callbacks
+        )
+    }
+
+    private func recordPlotWidth(_ width: CGFloat) -> Color {
+        widthBox.width = width
+        return .clear
     }
 
     func makeStaticLayer(
-        height: CGFloat,
+        height: CGFloat?,
         colorScheme: ColorScheme,
         prefersChinese: Bool,
-        onLayoutEvaluated: (() -> Void)? = nil
+        callbacks: StackedBarsCallbacks? = nil
     ) -> StackedBarsStaticLayer {
-        StackedBarsStaticLayer(
+        let resolvedCallbacks = callbacks ?? StackedBarsCallbacks(
+            displayName: displayName,
+            dateLabel: dateLabel,
+            onSelectDay: onSelectDay
+        )
+        return StackedBarsStaticLayer(
             days: days,
             height: height,
             usesThemeColors: usesThemeColors,
@@ -1295,10 +1321,8 @@ struct StackedBars: View {
             highlightedSeries: highlightedSeries,
             colorScheme: colorScheme,
             prefersChinese: prefersChinese,
-            displayName: displayName,
-            dateLabel: dateLabel,
-            onSelectDay: onSelectDay,
-            onLayoutEvaluated: onLayoutEvaluated
+            hasSelectAction: onSelectDay != nil,
+            callbacks: resolvedCallbacks
         )
     }
 

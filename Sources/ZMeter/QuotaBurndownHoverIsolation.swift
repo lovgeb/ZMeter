@@ -38,6 +38,22 @@ struct QuotaBurndownPlotMetrics: Equatable {
     }
 }
 
+/// Lightweight reference-type counter for instrumenting static plot
+/// evaluations without placing closure fields on `Equatable` view structs.
+final class ChartEvaluationCounter {
+    private(set) var count = 0
+
+    func record() {
+        count += 1
+    }
+}
+
+/// Observable hover state owned via `@State` in `QuotaBurndownInteractiveContent`
+/// so only the header readout and marker overlay subscribe to hover updates.
+final class QuotaBurndownHoverState: ObservableObject {
+    @Published var hoveredIndex: Int?
+}
+
 /// Equatable static plot layer for `QuotaBurndownSparkline` containing the
 /// reference guides, burndown curve fill/stroke, and full `screenPoints`
 /// projection so hover index changes never rebuild static paths.
@@ -46,7 +62,7 @@ struct QuotaBurndownStaticPlotLayer: View, Equatable {
     let size: CGSize
     let accentColor: Color
     let colorScheme: ColorScheme
-    var onPlotEvaluated: (() -> Void)?
+    var evaluationCounter: ChartEvaluationCounter?
 
     static func == (lhs: QuotaBurndownStaticPlotLayer, rhs: QuotaBurndownStaticPlotLayer) -> Bool {
         lhs.geometry == rhs.geometry
@@ -76,7 +92,7 @@ struct QuotaBurndownStaticPlotLayer: View, Equatable {
     }
 
     private func computeScreenPoints(metrics: QuotaBurndownPlotMetrics) -> [CGPoint] {
-        onPlotEvaluated?()
+        evaluationCounter?.record()
         return Self.screenPoints(for: geometry, metrics: metrics)
     }
 
@@ -151,9 +167,10 @@ struct QuotaBurndownStaticPlotLayer: View, Equatable {
     }
 }
 
-/// Interactive child view below `QuotaBurndownSparkline` that owns transient
-/// hover state so scrubbing updates only the header readout and marker overlay
-/// without re-running `QuotaBurndownGeometry.make` or rebuilding static paths.
+/// Interactive child view below `QuotaBurndownSparkline` that holds transient
+/// hover state without subscribing to it, so scrubbing updates only the header
+/// readout and marker overlay without re-running `QuotaBurndownGeometry.make`
+/// or rebuilding `QuotaBurndownStaticPlotLayer`.
 struct QuotaBurndownInteractiveContent: View {
     let geometry: QuotaBurndownGeometry
     let lastCapturedAt: Date?
@@ -161,34 +178,69 @@ struct QuotaBurndownInteractiveContent: View {
     let orientation: StatusBarQuotaOrientation
     let now: Date
     let colorScheme: ColorScheme
-    var onStaticPlotEvaluated: (() -> Void)?
+    var evaluationCounter: ChartEvaluationCounter?
     var hoverTestSubject: PassthroughSubject<Int?, Never>?
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var hoveredIndex: Int?
+    @State private var hoverState = QuotaBurndownHoverState()
 
     var body: some View {
-        let activeHoveredPoint: QuotaBurndownGeometry.NormalizedPoint? = hoveredIndex.flatMap { idx in
-            geometry.points.indices.contains(idx) ? geometry.points[idx] : nil
-        }
-
-        let content = VStack(alignment: .leading, spacing: 4) {
-            headerRow(hoveredPoint: activeHoveredPoint)
+        VStack(alignment: .leading, spacing: 4) {
+            QuotaBurndownHeaderRow(
+                geometry: geometry,
+                lastCapturedAt: lastCapturedAt,
+                accentColor: accentColor,
+                orientation: orientation,
+                now: now,
+                colorScheme: colorScheme,
+                hoverState: hoverState
+            )
             if !geometry.points.isEmpty {
-                plotArea(hoveredPoint: activeHoveredPoint)
+                plotArea
             }
-        }
-
-        if let hoverTestSubject {
-            content.onReceive(hoverTestSubject) { newIndex in
-                hoveredIndex = newIndex
-            }
-        } else {
-            content
         }
     }
 
-    private func headerRow(hoveredPoint: QuotaBurndownGeometry.NormalizedPoint?) -> some View {
+    private var plotArea: some View {
+        GeometryReader { geo in
+            let metrics = QuotaBurndownPlotMetrics(size: geo.size)
+
+            QuotaBurndownStaticPlotLayer(
+                geometry: geometry,
+                size: geo.size,
+                accentColor: accentColor,
+                colorScheme: colorScheme,
+                evaluationCounter: evaluationCounter
+            )
+            .equatable()
+            .overlay {
+                QuotaBurndownHoverOverlay(
+                    geometry: geometry,
+                    metrics: metrics,
+                    accentColor: accentColor,
+                    colorScheme: colorScheme,
+                    hoverState: hoverState,
+                    hoverTestSubject: hoverTestSubject
+                )
+            }
+        }
+        .frame(height: 36)
+    }
+}
+
+private struct QuotaBurndownHeaderRow: View {
+    let geometry: QuotaBurndownGeometry
+    let lastCapturedAt: Date?
+    let accentColor: Color
+    let orientation: StatusBarQuotaOrientation
+    let now: Date
+    let colorScheme: ColorScheme
+    @ObservedObject var hoverState: QuotaBurndownHoverState
+
+    var body: some View {
+        let hoveredPoint: QuotaBurndownGeometry.NormalizedPoint? = hoverState.hoveredIndex.flatMap { idx in
+            geometry.points.indices.contains(idx) ? geometry.points[idx] : nil
+        }
+
         HStack(alignment: .center, spacing: 6) {
             if let hoveredPoint {
                 let stamp = QuotaBurndownSparkline.formatTimestamp(hoveredPoint.sample.capturedAt, now: now)
@@ -239,65 +291,6 @@ struct QuotaBurndownInteractiveContent: View {
         }
     }
 
-    private func plotArea(hoveredPoint: QuotaBurndownGeometry.NormalizedPoint?) -> some View {
-        GeometryReader { geo in
-            let metrics = QuotaBurndownPlotMetrics(size: geo.size)
-
-            ZStack {
-                QuotaBurndownStaticPlotLayer(
-                    geometry: geometry,
-                    size: geo.size,
-                    accentColor: accentColor,
-                    colorScheme: colorScheme,
-                    onPlotEvaluated: onStaticPlotEvaluated
-                )
-                .equatable()
-
-                sampleMarkersLayer(metrics: metrics, hoveredPoint: hoveredPoint)
-            }
-            .contentShape(Rectangle())
-            .onContinuousHover(coordinateSpace: .local) { phase in
-                handleHover(phase: phase, width: metrics.width, insetX: metrics.insetX, points: geometry.points)
-            }
-        }
-        .frame(height: 36)
-    }
-
-    @ViewBuilder
-    private func sampleMarkersLayer(
-        metrics: QuotaBurndownPlotMetrics,
-        hoveredPoint: QuotaBurndownGeometry.NormalizedPoint?
-    ) -> some View {
-        if hoveredPoint == nil, let lastSample = geometry.points.last {
-            Circle()
-                .fill(accentColor)
-                .frame(width: 4.5, height: 4.5)
-                .position(metrics.screenPoint(for: lastSample))
-        }
-
-        if let hoveredPoint {
-            let point = metrics.screenPoint(for: hoveredPoint)
-            let hoverLineColor = Color.primary.opacity(colorScheme == .dark ? 0.32 : 0.24)
-            Path { path in
-                path.move(to: CGPoint(x: point.x, y: metrics.insetY))
-                path.addLine(to: CGPoint(x: point.x, y: metrics.insetY + metrics.plotHeight))
-            }
-            .stroke(hoverLineColor, lineWidth: 0.75)
-
-            Circle()
-                .fill(accentColor)
-                .frame(width: 6, height: 6)
-                .overlay {
-                    Circle()
-                        .strokeBorder(
-                            colorScheme == .dark ? Color.black.opacity(0.65) : Color.white,
-                            lineWidth: 1
-                        )
-                }
-                .position(point)
-        }
-    }
-
     private func formattedPercent(fromRemaining remainingPercent: Double) -> String {
         QuotaOrientationFormatter.labeledPercent(
             fromRemaining: remainingPercent,
@@ -307,32 +300,89 @@ struct QuotaBurndownInteractiveContent: View {
             orientation: orientation
         ) ?? ""
     }
+}
 
-    private func handleHover(
-        phase: HoverPhase,
-        width: CGFloat,
-        insetX: CGFloat,
-        points: [QuotaBurndownGeometry.NormalizedPoint]
-    ) {
+private struct QuotaBurndownHoverOverlay: View {
+    let geometry: QuotaBurndownGeometry
+    let metrics: QuotaBurndownPlotMetrics
+    let accentColor: Color
+    let colorScheme: ColorScheme
+    @ObservedObject var hoverState: QuotaBurndownHoverState
+    var hoverTestSubject: PassthroughSubject<Int?, Never>?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let hoveredPoint: QuotaBurndownGeometry.NormalizedPoint? = hoverState.hoveredIndex.flatMap { idx in
+            geometry.points.indices.contains(idx) ? geometry.points[idx] : nil
+        }
+
+        let overlayContent = ZStack {
+            if hoveredPoint == nil, let lastSample = geometry.points.last {
+                Circle()
+                    .fill(accentColor)
+                    .frame(width: 4.5, height: 4.5)
+                    .position(metrics.screenPoint(for: lastSample))
+            }
+
+            if let hoveredPoint {
+                let point = metrics.screenPoint(for: hoveredPoint)
+                let hoverLineColor = Color.primary.opacity(colorScheme == .dark ? 0.32 : 0.24)
+                Path { path in
+                    path.move(to: CGPoint(x: point.x, y: metrics.insetY))
+                    path.addLine(to: CGPoint(x: point.x, y: metrics.insetY + metrics.plotHeight))
+                }
+                .stroke(hoverLineColor, lineWidth: 0.75)
+
+                Circle()
+                    .fill(accentColor)
+                    .frame(width: 6, height: 6)
+                    .overlay {
+                        Circle()
+                            .strokeBorder(
+                                colorScheme == .dark ? Color.black.opacity(0.65) : Color.white,
+                                lineWidth: 1
+                            )
+                    }
+                    .position(point)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onContinuousHover(coordinateSpace: .local) { phase in
+            handleHover(phase: phase)
+        }
+
+        if let hoverTestSubject {
+            overlayContent.onReceive(hoverTestSubject) { newIndex in
+                hoverState.hoveredIndex = newIndex
+            }
+        } else {
+            overlayContent
+        }
+    }
+
+    private func handleHover(phase: HoverPhase) {
+        let points = geometry.points
         guard !points.isEmpty else { return }
         let anim = ZMotion.micro(reduceMotion: reduceMotion)
         switch phase {
         case let .active(location):
             let nearest = QuotaBurndownGeometry.nearestSampleIndex(
                 atLocationX: location.x,
-                width: width,
-                insetX: insetX,
+                width: metrics.width,
+                insetX: metrics.insetX,
                 points: points
             )
-            if nearest != hoveredIndex {
+            if nearest != hoverState.hoveredIndex {
                 withAnimation(anim) {
-                    hoveredIndex = nearest
+                    hoverState.hoveredIndex = nearest
                 }
             }
         case .ended:
-            if hoveredIndex != nil {
+            if hoverState.hoveredIndex != nil {
                 withAnimation(anim) {
-                    hoveredIndex = nil
+                    hoverState.hoveredIndex = nil
                 }
             }
         }

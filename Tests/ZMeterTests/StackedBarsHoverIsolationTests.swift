@@ -21,31 +21,27 @@ final class StackedBarsHoverIsolationTests: XCTestCase {
 
     private struct HoverTestHarness: View {
         @ObservedObject var model: HoverTestModel
-        let onLayoutEvaluated: () -> Void
+        let callbacks: StackedBarsCallbacks
 
         var body: some View {
-            GeometryReader { geo in
-                ZStack(alignment: .bottom) {
-                    StackedBarsHoverOverlay(
-                        days: model.days,
-                        hoveredDayDate: model.hoveredDayDate,
-                        colorScheme: model.colorScheme
-                    )
-                    StackedBarsStaticLayer(
-                        days: model.days,
-                        height: geo.size.height,
-                        usesThemeColors: true,
-                        modelColors: nil,
-                        highlightedSeries: model.highlightedSeries,
-                        colorScheme: model.colorScheme,
-                        prefersChinese: model.prefersChinese,
-                        displayName: { AgentStyle.displayName(for: $0) },
-                        dateLabel: { Fmt.shortDay($0, includeYear: true) },
-                        onSelectDay: { _ in },
-                        onLayoutEvaluated: onLayoutEvaluated
-                    )
-                    .equatable()
-                }
+            StackedBarsStaticLayer(
+                days: model.days,
+                height: nil,
+                usesThemeColors: true,
+                modelColors: nil,
+                highlightedSeries: model.highlightedSeries,
+                colorScheme: model.colorScheme,
+                prefersChinese: model.prefersChinese,
+                hasSelectAction: true,
+                callbacks: callbacks
+            )
+            .equatable()
+            .background(alignment: .bottom) {
+                StackedBarsHoverOverlay(
+                    days: model.days,
+                    hoveredDayDate: model.hoveredDayDate,
+                    colorScheme: model.colorScheme
+                )
             }
             .frame(width: 360, height: 44)
         }
@@ -174,9 +170,15 @@ final class StackedBarsHoverIsolationTests: XCTestCase {
         let days = makeThirtyDaySeries()
         let model = HoverTestModel(days: days)
         var layoutEvalCount = 0
+        let callbacks = StackedBarsCallbacks(
+            displayName: { AgentStyle.displayName(for: $0) },
+            dateLabel: { Fmt.shortDay($0, includeYear: true) },
+            onSelectDay: { _ in },
+            onLayoutEvaluated: { layoutEvalCount += 1 }
+        )
 
         let hosting = NSHostingView(
-            rootView: HoverTestHarness(model: model, onLayoutEvaluated: { layoutEvalCount += 1 })
+            rootView: HoverTestHarness(model: model, callbacks: callbacks)
         )
         hosting.frame = NSRect(x: 0, y: 0, width: 360, height: 44)
         pumpLayout(hosting)

@@ -34,7 +34,7 @@ private struct BurndownTestHarness: View {
     let now: Date
     let hoverSubject: PassthroughSubject<Int?, Never>
     let onGeometryEvaluated: () -> Void
-    let onStaticPlotEvaluated: () -> Void
+    let plotCounter: ChartEvaluationCounter
 
     var body: some View {
         let geometry = computeGeometry()
@@ -45,7 +45,7 @@ private struct BurndownTestHarness: View {
             orientation: model.orientation,
             now: now,
             colorScheme: model.colorScheme,
-            onStaticPlotEvaluated: onStaticPlotEvaluated,
+            evaluationCounter: plotCounter,
             hoverTestSubject: hoverSubject
         )
         .frame(width: model.width)
@@ -129,14 +129,14 @@ final class QuotaBurndownHoverIsolationTests: XCTestCase {
             size: plotSize,
             accentColor: .blue,
             colorScheme: .dark,
-            onPlotEvaluated: {}
+            evaluationCounter: ChartEvaluationCounter()
         )
         let layerB = QuotaBurndownStaticPlotLayer(
             geometry: baseGeometry,
             size: plotSize,
             accentColor: .blue,
             colorScheme: .dark,
-            onPlotEvaluated: nil
+            evaluationCounter: nil
         )
         XCTAssertEqual(layerA, layerB)
         XCTAssertNotEqual(
@@ -190,7 +190,7 @@ final class QuotaBurndownHoverIsolationTests: XCTestCase {
         let model = BurndownTestModel(series: fixture.series)
         let hoverSubject = PassthroughSubject<Int?, Never>()
         var geometryEvalCount = 0
-        var staticPlotEvalCount = 0
+        let plotCounter = ChartEvaluationCounter()
 
         let hosting = NSHostingView(
             rootView: BurndownTestHarness(
@@ -200,13 +200,13 @@ final class QuotaBurndownHoverIsolationTests: XCTestCase {
                 now: fixture.now,
                 hoverSubject: hoverSubject,
                 onGeometryEvaluated: { geometryEvalCount += 1 },
-                onStaticPlotEvaluated: { staticPlotEvalCount += 1 }
+                plotCounter: plotCounter
             )
         )
         hosting.frame = NSRect(x: 0, y: 0, width: 320, height: 64)
         pumpLayout(hosting)
         let initialGeometryCount = geometryEvalCount
-        let initialPlotCount = staticPlotEvalCount
+        let initialPlotCount = plotCounter.count
         XCTAssertGreaterThanOrEqual(initialGeometryCount, 1)
         XCTAssertGreaterThanOrEqual(initialPlotCount, 1)
 
@@ -218,17 +218,17 @@ final class QuotaBurndownHoverIsolationTests: XCTestCase {
         pumpLayout(hosting)
 
         XCTAssertEqual(geometryEvalCount, initialGeometryCount)
-        XCTAssertEqual(staticPlotEvalCount, initialPlotCount)
+        XCTAssertEqual(plotCounter.count, initialPlotCount)
 
         model.orientation = .used
         pumpLayout(hosting)
         XCTAssertGreaterThan(geometryEvalCount, initialGeometryCount)
-        XCTAssertGreaterThan(staticPlotEvalCount, initialPlotCount)
+        XCTAssertGreaterThan(plotCounter.count, initialPlotCount)
 
-        let afterOrientationPlot = staticPlotEvalCount
+        let afterOrientationPlot = plotCounter.count
         model.colorScheme = .light
         pumpLayout(hosting)
-        XCTAssertGreaterThan(staticPlotEvalCount, afterOrientationPlot)
+        XCTAssertGreaterThan(plotCounter.count, afterOrientationPlot)
     }
 
     func testPlotMetricsSinglePointMatchesFullProjection() {
