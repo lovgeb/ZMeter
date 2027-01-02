@@ -94,7 +94,7 @@ struct DashboardView: View {
                             ),
                             searchFocusRequestID: store.settingsSearchFocusRequestID,
                             isRecordingShortcut: store.isRecordingGlobalHotkey,
-                            hasUnsavedProviderDrafts: store.hasUnsavedProviderKeyDrafts,
+                            hasUnsavedProviderDrafts: store.hasUnsavedProviderDrafts,
                             hasUnsavedAdvancedDrafts: store.hasUnsavedExtensionSecretDrafts,
                             onBack: {
                                 withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {

@@ -17,7 +17,7 @@ final class SettingsWindowProviderDraftTests: XCTestCase {
     }
 
     @MainActor
-    private func makeIsolatedStore() -> Store {
+    func makeIsolatedStore() -> Store {
         let name = "com.zmeter.tests.settings.drafts.\(UUID().uuidString)"
         suiteName = name
         let defaults = UserDefaults(suiteName: name) ?? UserDefaults()
@@ -240,6 +240,75 @@ final class SettingsWindowProviderDraftTests: XCTestCase {
                 hasUnsavedProviderDrafts: store.hasUnsavedProviderKeyDrafts,
                 hasUnsavedAdvancedDrafts: store.hasUnsavedExtensionSecretDrafts
             )
+        )
+    }
+}
+
+@MainActor
+extension SettingsWindowProviderDraftTests {
+    func testHasUnsavedProviderDraftsAggregatesAllFourDraftTypes() throws {
+        let store = makeIsolatedStore()
+        let custom = try XCTUnwrap(store.addCustomProvider(displayName: "Gateway"))
+        XCTAssertFalse(store.hasUnsavedProviderDrafts)
+        assertProviderDotState(store: store, expectedProviders: false, expectedAdvanced: false)
+
+        store.setProviderKeyDraft("sk-kimi-draft", forProvider: "kimi")
+        XCTAssertTrue(store.hasUnsavedProviderDrafts)
+        assertProviderDotState(store: store, expectedProviders: true, expectedAdvanced: false)
+        store.clearProviderKeyDraft(forProvider: "kimi")
+        XCTAssertFalse(store.hasUnsavedProviderDrafts)
+
+        store.setSessionKeyDraft("sk-ant-sid01-draft", forProvider: "claude")
+        XCTAssertTrue(store.hasUnsavedProviderDrafts)
+        assertProviderDotState(store: store, expectedProviders: true, expectedAdvanced: false)
+        store.clearSessionKeyDraft(forProvider: "claude")
+        XCTAssertFalse(store.hasUnsavedProviderDrafts)
+
+        store.setOAuthCallbackDraft("http://127.0.0.1:4321/callback?code=abc", forProvider: "claude")
+        XCTAssertTrue(store.hasUnsavedProviderDrafts)
+        assertProviderDotState(store: store, expectedProviders: true, expectedAdvanced: false)
+        store.setOAuthCallbackDraft("", forProvider: "claude")
+        XCTAssertFalse(store.hasUnsavedProviderDrafts)
+
+        var endpointDraft = CustomProviderEndpointDraft(from: nil)
+        endpointDraft.urlString = "https://gateway.example.com/v1/credits"
+        store.setCustomEndpointDraft(endpointDraft, forProvider: custom.key)
+        XCTAssertTrue(store.hasUnsavedProviderDrafts)
+        assertProviderDotState(store: store, expectedProviders: true, expectedAdvanced: false)
+        store.clearCustomEndpointDraft(forProvider: custom.key)
+        XCTAssertFalse(store.hasUnsavedProviderDrafts)
+
+        store.setProviderEnvVarDraft("GATEWAY_API_KEY", forProvider: custom.key)
+        XCTAssertTrue(store.hasUnsavedProviderDrafts)
+        assertProviderDotState(store: store, expectedProviders: true, expectedAdvanced: false)
+        store.clearProviderEnvVarDraft(forProvider: custom.key)
+        XCTAssertFalse(store.hasUnsavedProviderDrafts)
+
+        store.setExtensionSecretDraft("ext-token-draft", extensionID: "acme", secretID: "api_key")
+        XCTAssertFalse(store.hasUnsavedProviderDrafts)
+        assertProviderDotState(store: store, expectedProviders: false, expectedAdvanced: true)
+    }
+
+    private func assertProviderDotState(
+        store: Store,
+        expectedProviders: Bool,
+        expectedAdvanced: Bool
+    ) {
+        XCTAssertEqual(
+            SettingsNavigationHeader.showsUnsavedDot(
+                for: .providers,
+                hasUnsavedProviderDrafts: store.hasUnsavedProviderDrafts,
+                hasUnsavedAdvancedDrafts: store.hasUnsavedExtensionSecretDrafts
+            ),
+            expectedProviders
+        )
+        XCTAssertEqual(
+            SettingsNavigationHeader.showsUnsavedDot(
+                for: .advanced,
+                hasUnsavedProviderDrafts: store.hasUnsavedProviderDrafts,
+                hasUnsavedAdvancedDrafts: store.hasUnsavedExtensionSecretDrafts
+            ),
+            expectedAdvanced
         )
     }
 }
