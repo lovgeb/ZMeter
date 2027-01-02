@@ -51,7 +51,42 @@ extension QuotaSettingsView {
                     statusColorOverrideRow(level: level, settings: settings)
                 }
             }
+
+            statusColorSurfacePreviewStrip(settings: settings)
         }
+    }
+
+    private func statusColorSurfacePreviewStrip(settings: QuotaDisplaySettings) -> some View {
+        let effectiveHighContrast = settings.highContrastStatusColors || colorSchemeContrast == .increased
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let fillOpacity = colorScheme == .dark ? 0.06 : 0.04
+        let borderOpacity = colorScheme == .dark ? 0.12 : 0.09
+        return HStack(alignment: .center, spacing: 8) {
+            Text(L("Menu Bar · Popover · Widgets"))
+                .font(ZType.microMedium)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            HStack(spacing: 5) {
+                ForEach(StatusColorLevel.allCases, id: \.self) { level in
+                    Capsule()
+                        .fill(
+                            SharedQuotaColors.color(
+                                for: level,
+                                colorScheme: colorScheme,
+                                highContrast: effectiveHighContrast,
+                                overrides: settings.statusColorOverrides
+                            )
+                        )
+                        .frame(width: 24, height: 6)
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background { shape.fill(Color.primary.opacity(fillOpacity)) }
+        .overlay { shape.strokeBorder(Color.primary.opacity(borderOpacity), lineWidth: 0.75) }
+        .accessibilityElement(children: .combine)
     }
 
     private func statusColorOverrideRow(level: StatusColorLevel, settings: QuotaDisplaySettings) -> some View {

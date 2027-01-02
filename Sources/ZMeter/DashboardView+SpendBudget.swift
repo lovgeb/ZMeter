@@ -2,12 +2,24 @@ import SwiftUI
 import ZMeterCore
 
 extension DashboardView {
+    private func spendBudgetAccentColor(for severity: SpendBudgetSeverity) -> Color {
+        severity == .overage
+            ? ZColor.critical(
+                for: colorScheme,
+                contrast: colorSchemeContrast,
+                preferences: statusColorPreferences
+            )
+            : ZColor.warning(
+                for: colorScheme,
+                contrast: colorSchemeContrast,
+                preferences: statusColorPreferences
+            )
+    }
+
     @ViewBuilder
     func spendBudgetBanner() -> some View {
         if let breach = store.topVisibleSpendBudgetBreach {
-            let accentColor = breach.severity == .overage
-                ? ZColor.critical(for: colorScheme)
-                : ZColor.warning(for: colorScheme)
+            let accentColor = spendBudgetAccentColor(for: breach.severity)
             let iconName = breach.severity == .overage
                 ? "exclamationmark.triangle.fill"
                 : "exclamationmark.triangle"
