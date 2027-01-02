@@ -268,6 +268,8 @@ private extension ProvidersAndKeysSectionView {
         let inputValue = binding.wrappedValue
         let trimmedDraft = inputValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasKeychain = store.hasKeychainKey(forProvider: key)
+        let source = store.keySource(forProvider: key)
+        let isKiroLocalConfig = key == "kiro" && source == .localConfig
         let keychainDisabled = store.isKeychainAccessDisabled
         let capability = store.runtimeCapability(forProvider: key)
         let supportsCustomEnv = capability.supportsCustomEnvVarConfiguration
@@ -275,9 +277,16 @@ private extension ProvidersAndKeysSectionView {
         let hasEnvVarDraft = supportsCustomEnv && store.hasUnsavedProviderEnvVarDraft(forProvider: key)
         let canSave = ((!trimmedDraft.isEmpty && !keychainDisabled) || hasEnvVarDraft)
             && envVarValid && !store.isTestingAPIKey
-        let placeholder = hasKeychain ? L("Saved in Keychain — enter to replace") : item.inputPlaceholder
+        let placeholder = apiKeyPlaceholder(
+            for: item,
+            hasKeychain: hasKeychain,
+            isKiroLocalConfig: isKiroLocalConfig
+        )
 
         return AnyView(VStack(alignment: .leading, spacing: 6) {
+            if isKiroLocalConfig {
+                kiroLocalConfigNotice()
+            }
             if supportsCustomEnv {
                 providerEnvVarField(for: key, isDisabled: store.isTestingAPIKey) {
                     guard canSave else { return }
@@ -306,6 +315,32 @@ private extension ProvidersAndKeysSectionView {
                 keychainDisabledNotice()
             }
         })
+    }
+
+    func apiKeyPlaceholder(
+        for item: ProviderListItem,
+        hasKeychain: Bool,
+        isKiroLocalConfig: Bool
+    ) -> String {
+        if hasKeychain {
+            return L("Saved in Keychain — enter to replace")
+        }
+        if isKiroLocalConfig {
+            return L("Optional Keychain override token")
+        }
+        return item.inputPlaceholder
+    }
+
+    func kiroLocalConfigNotice() -> some View {
+        HStack(alignment: .center, spacing: 5) {
+            Image(systemName: "checkmark.circle")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(ZColor.positive(for: colorScheme))
+            Text(L("Auto-detected from local kiro-cli token database"))
+                .font(ZType.micro)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     func toggleAddDropdown() {

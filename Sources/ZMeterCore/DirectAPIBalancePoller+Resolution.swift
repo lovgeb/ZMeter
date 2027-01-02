@@ -4,6 +4,7 @@ extension DirectAPIBalancePoller {
     struct TargetResolutionOptions {
         let pausedProviderKeys: Set<String>
         let customProviders: [CustomProviderEntry]
+        let kiroDatabaseURL: URL?
         let ghAuthTokenProvider: (() -> String?)?
         let backoff: QuotaBackoffContext
     }
@@ -14,11 +15,13 @@ extension DirectAPIBalancePoller {
         localConfigURL: URL,
         pausedProviderKeys: Set<String>,
         customProviders: [CustomProviderEntry] = [],
+        kiroDatabaseURL: URL? = nil,
         ghAuthTokenProvider: (() -> String?)? = nil
     ) -> [PollTarget] {
         let options = TargetResolutionOptions(
             pausedProviderKeys: pausedProviderKeys,
             customProviders: customProviders,
+            kiroDatabaseURL: kiroDatabaseURL,
             ghAuthTokenProvider: ghAuthTokenProvider,
             backoff: QuotaBackoffContext()
         )
@@ -61,6 +64,7 @@ extension DirectAPIBalancePoller {
                 keychain: backgroundKeychain,
                 environment: environment,
                 localConfigURL: localConfigURL,
+                kiroDatabaseURL: options.kiroDatabaseURL,
                 ghAuthTokenProvider: options.ghAuthTokenProvider
             )
             if let key = resolved.key, !key.isEmpty {

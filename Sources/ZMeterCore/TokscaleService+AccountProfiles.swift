@@ -283,6 +283,7 @@ extension TokscaleService {
                 environment: environmentProvider(),
                 localConfigURL: localConfigURL,
                 cursorStateDBURL: cursorStateDBURL,
+                kiroDatabaseURL: kiroDatabaseURL,
                 ghAuthTokenProvider: ghAuthTokenProvider
             )
         }
@@ -292,6 +293,7 @@ extension TokscaleService {
             environment: environmentProvider(),
             localConfigURL: localConfigURL,
             cursorStateDBURL: cursorStateDBURL,
+            kiroDatabaseURL: kiroDatabaseURL,
             ghAuthTokenProvider: ghAuthTokenProvider
         )
     }

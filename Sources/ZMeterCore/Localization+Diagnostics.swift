@@ -8,6 +8,13 @@ let diagnosticsZhMap: [String: String] = [
     "Paid": "充值",
     "Granted": "赠送",
     "Used": "已用",
+    "Monthly": "月度",
+    "Bonus": "赠送额度",
+    "Add-on": "加量包",
+    "Overage": "超额",
+    "Enter Warp API key (wk-...)": "输入 Warp API 密钥（wk-...）",
+    "Optional Keychain override token": "可选钥匙串覆盖令牌",
+    "Auto-detected from local kiro-cli token database": "已从本地 kiro-cli 令牌数据库自动检测",
 
     // Direct API error guidance
     "Invalid API endpoint URL": "API 端点地址无效",

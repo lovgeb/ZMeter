@@ -25,6 +25,7 @@ extension TokscaleService {
             pausedProviderKeys: pausedDirectProviders,
             customProviders: customProviders,
             runner: resolvedAsyncDirectAPIRunner,
+            kiroDatabaseURL: kiroDatabaseURL,
             ghAuthTokenProvider: ghAuthTokenProvider,
             backoffStore: backoffStore,
             ignoreBackoff: ignoreBackoff,

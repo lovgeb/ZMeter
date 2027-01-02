@@ -121,6 +121,19 @@ public enum ProviderCatalog {
             agentIDs: ["cursor"],
             searchAliases: ["anysphere"],
             isBuiltInCredentialProvider: true
+        ),
+        ProviderCatalogEntry(
+            key: "kiro",
+            iconClientID: "kiro",
+            agentIDs: ["kiro"],
+            searchAliases: ["amazon", "aws"],
+            isBuiltInCredentialProvider: true
+        ),
+        ProviderCatalogEntry(
+            key: "warp",
+            iconClientID: "warp",
+            agentIDs: ["warp"],
+            isBuiltInCredentialProvider: true
         )
     ]
 
@@ -139,7 +152,6 @@ public enum ProviderCatalog {
         ProviderCatalogEntry(key: "hermes", agentIDs: ["hermes"], searchAliases: ["nous"]),
         ProviderCatalogEntry(key: "jcode", agentIDs: ["jcode"]),
         ProviderCatalogEntry(key: "kilocode", agentIDs: ["kilocode", "kilo"], searchAliases: ["kilo", "kilo code"]),
-        ProviderCatalogEntry(key: "kiro", agentIDs: ["kiro"], searchAliases: ["amazon", "aws"]),
         ProviderCatalogEntry(key: "micode", agentIDs: ["micode", "mcode"], searchAliases: ["mimo", "xiaomi", "小米"]),
         ProviderCatalogEntry(key: "omp", agentIDs: ["omp"], searchAliases: ["oh my pi"]),
         ProviderCatalogEntry(key: "openchamber", agentIDs: ["openchamber"]),
@@ -150,7 +162,6 @@ public enum ProviderCatalog {
         ProviderCatalogEntry(key: "roocode", agentIDs: ["roocode"], searchAliases: ["roo code", "roo"]),
         ProviderCatalogEntry(key: "t3", agentIDs: ["t3"], searchAliases: ["t3 code"]),
         ProviderCatalogEntry(key: "trae", agentIDs: ["trae"], searchAliases: ["bytedance", "字节"]),
-        ProviderCatalogEntry(key: "warp", agentIDs: ["warp"]),
         ProviderCatalogEntry(key: "zed", agentIDs: ["zed"])
     ]
 
