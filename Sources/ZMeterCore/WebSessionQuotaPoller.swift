@@ -171,10 +171,7 @@ public enum WebSessionQuotaPoller {
         timeout: TimeInterval = DirectAPIHTTPTransport.defaultTimeout,
         runner: DirectAPIHTTPTransport.ResponseRunner? = nil
     ) throws -> [ClaudeOrganization] {
-        guard case let .sessionKey(rawSecret) = credential else {
-            throw DirectAPIBalanceError.authenticationFailed(statusCode: 401)
-        }
-        guard let cookieHeader = normalizeCookieHeader(raw: rawSecret, providerKey: "claude") else {
+        guard let cookieHeader = claudeSessionCookieHeader(from: credential) else {
             throw DirectAPIBalanceError.authenticationFailed(statusCode: 401)
         }
         let execute: DirectAPIHTTPTransport.ResponseRunner = runner ?? { request in

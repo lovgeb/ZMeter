@@ -290,6 +290,11 @@ extension WebSessionQuotaPoller {
         return try parseClaudeUsageResponse(fallbackResp.body)
     }
 
+    static func claudeSessionCookieHeader(from credential: WebSessionCredential) -> String? {
+        guard case let .sessionKey(rawSecret) = credential else { return nil }
+        return normalizeCookieHeader(raw: rawSecret, providerKey: "claude")
+    }
+
     private static func normalizePreferredOrganizationID(_ raw: String?) -> String? {
         let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines)
         return (trimmed?.isEmpty == false) ? trimmed : nil
