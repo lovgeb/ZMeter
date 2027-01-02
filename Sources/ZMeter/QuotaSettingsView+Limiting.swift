@@ -2,6 +2,14 @@ import SwiftUI
 import ZMeterCore
 import ZMeterShared
 
+struct AutoLimitingProviderRowState: Equatable {
+    let accountKey: String
+    let displayName: String
+    let isEligible: Bool
+    let isLimitingProvider: Bool
+    let limitingWindow: QuotaWindowKind?
+}
+
 private struct LimitingMetricChipStyle {
     let label: String
     let percentText: String
@@ -137,7 +145,7 @@ extension QuotaSettingsView {
                 .padding(.top, 2)
 
             VStack(spacing: 0) {
-                ForEach(Array(allDetectedWindowQuotas.enumerated()), id: \.element.canonicalKey) { index, quota in
+                ForEach(Array(allDetectedWindowQuotas.enumerated()), id: \.element.accountKey) { index, quota in
                     if index > 0 {
                         Divider()
                             .opacity(0.45)
@@ -205,42 +213,64 @@ extension QuotaSettingsView {
         .accessibilityElement(children: .combine)
     }
 
+    static func autoLimitingRowState(
+        for quota: ProviderQuota,
+        in allQuotas: [ProviderQuota],
+        settings: QuotaDisplaySettings,
+        limitingSelection: LimitingQuotaSelection?
+    ) -> AutoLimitingProviderRowState {
+        let accountKey = quota.accountKey
+        let isEligible = !settings.isProviderHidden(accountKey)
+        let isLimitingProvider = isEligible && limitingSelection?.providerKey == accountKey
+        let displayName = quota.displayTitle(in: allQuotas, hidePersonalInfo: settings.hidePersonalInfo)
+        return AutoLimitingProviderRowState(
+            accountKey: accountKey,
+            displayName: displayName,
+            isEligible: isEligible,
+            isLimitingProvider: isLimitingProvider,
+            limitingWindow: isLimitingProvider ? limitingSelection?.window : nil
+        )
+    }
+
     private func autoLimitingProviderRow(
         quota: ProviderQuota,
         colorScheme: ColorScheme,
         reduceMotion: Bool
     ) -> some View {
-        let settings = store.quotaSettings
-        let isEligible = !settings.isProviderHidden(quota.canonicalKey)
-        let limitingSelection = store.limitingQuotaSelection
-        let isLimitingProvider = isEligible && limitingSelection?.providerKey == quota.canonicalKey
-        let actionHint = isEligible ? L("Exclude from auto-selection") : L("Include in auto-selection")
+        let rowState = Self.autoLimitingRowState(
+            for: quota,
+            in: store.quotas,
+            settings: store.quotaSettings,
+            limitingSelection: store.limitingQuotaSelection
+        )
+        let actionHint = rowState.isEligible ? L("Exclude from auto-selection") : L("Include in auto-selection")
         return Button {
             withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
-                if isEligible {
-                    store.hideQuotaProvider(quota.canonicalKey)
+                if rowState.isEligible {
+                    store.hideQuotaProvider(rowState.accountKey)
                 } else {
-                    store.unhideQuotaProvider(quota.canonicalKey)
+                    store.unhideQuotaProvider(rowState.accountKey)
                 }
             }
         } label: {
             HStack(alignment: .center, spacing: 7) {
-                Image(systemName: isEligible ? "checkmark.square.fill" : "square")
+                Image(systemName: rowState.isEligible ? "checkmark.square.fill" : "square")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(
-                        isEligible
+                        rowState.isEligible
                             ? SharedQuotaColors.positive(for: colorScheme)
                             : Color.secondary.opacity(0.65)
                     )
-                Text(quota.provider)
-                    .font(isLimitingProvider ? ZType.rowTitleBold : ZType.rowTitle)
-                    .foregroundStyle(isEligible ? .primary : .secondary)
+                Text(rowState.displayName)
+                    .font(rowState.isLimitingProvider ? ZType.rowTitleBold : ZType.rowTitle)
+                    .foregroundStyle(rowState.isEligible ? .primary : .secondary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
                 Spacer(minLength: 6)
                 autoLimitingWindowReadout(
                     quota: quota,
-                    limitingWindow: isLimitingProvider ? limitingSelection?.window : nil,
-                    isEligible: isEligible,
+                    limitingWindow: rowState.limitingWindow,
+                    isEligible: rowState.isEligible,
                     colorScheme: colorScheme
                 )
             }
@@ -250,7 +280,7 @@ extension QuotaSettingsView {
         }
         .buttonStyle(.plain)
         .help(actionHint)
-        .accessibilityLabel(quota.provider)
+        .accessibilityLabel(rowState.displayName)
         .accessibilityHint(actionHint)
     }
 

@@ -175,11 +175,15 @@ final class LimitingQuotaIntegrationTests: XCTestCase {
 
     private func makeSimpleWindowQuota(
         provider: String,
+        accountKey: String? = nil,
+        accountLabel: String? = nil,
         sessionRemaining: Double,
         weeklyRemaining: Double
     ) -> ProviderQuota {
         ProviderQuota(
             provider: provider,
+            accountKey: accountKey,
+            accountLabel: accountLabel,
             plan: "Pro",
             sessionRemainingPercent: sessionRemaining,
             sessionResetsAt: anchorNow.addingTimeInterval(2 * 3600),
@@ -231,5 +235,130 @@ final class LimitingQuotaIntegrationTests: XCTestCase {
 
         XCTAssertEqual(StatusBarQuotaSourceMode.frontmostApp.shortTitle(chinese: false), "Frontmost App")
         XCTAssertEqual(StatusBarQuotaSourceMode.frontmostApp.shortTitle(chinese: true), "当前应用")
+    }
+}
+
+extension LimitingQuotaIntegrationTests {
+    private func makeMultiAccountClaudeQuotas() -> (work: ProviderQuota, personal: ProviderQuota) {
+        let work = makeSimpleWindowQuota(
+            provider: "Claude",
+            accountKey: "claude:work",
+            accountLabel: "Work",
+            sessionRemaining: 50,
+            weeklyRemaining: 64
+        )
+        let personal = makeSimpleWindowQuota(
+            provider: "Claude",
+            accountKey: "claude:personal",
+            accountLabel: "Personal",
+            sessionRemaining: 74,
+            weeklyRemaining: 12
+        )
+        return (work, personal)
+    }
+
+    func testAutoLimitingMultiAccountSelectionRowStateAndRedaction() throws {
+        let (claudeWork, claudePersonal) = makeMultiAccountClaudeQuotas()
+        let duplicatePersonal = makeSimpleWindowQuota(
+            provider: "Claude",
+            accountKey: "claude:personal",
+            accountLabel: "Personal",
+            sessionRemaining: 95,
+            weeklyRemaining: 95
+        )
+        let codex = makeSimpleWindowQuota(provider: "Codex", sessionRemaining: 65, weeklyRemaining: 71)
+        let quotas = [claudeWork, claudePersonal, duplicatePersonal, codex]
+
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = Store(defaults: defaults, now: { [anchorNow] in anchorNow })
+        store.quotas = quotas
+        store.setStatusBarSourceMode(.autoLimiting)
+
+        let selection = try XCTUnwrap(store.limitingQuotaSelection)
+        XCTAssertEqual(selection.providerKey, "claude:personal")
+        XCTAssertEqual(selection.window, .weekly)
+
+        let workRow = QuotaSettingsView.autoLimitingRowState(
+            for: claudeWork, in: quotas, settings: store.quotaSettings, limitingSelection: selection
+        )
+        let personalRow = QuotaSettingsView.autoLimitingRowState(
+            for: claudePersonal, in: quotas, settings: store.quotaSettings, limitingSelection: selection
+        )
+        XCTAssertEqual(workRow.displayName, "Claude (Work)")
+        XCTAssertTrue(workRow.isEligible)
+        XCTAssertFalse(workRow.isLimitingProvider)
+        XCTAssertEqual(personalRow.displayName, "Claude (Personal)")
+        XCTAssertTrue(personalRow.isLimitingProvider)
+        XCTAssertEqual(personalRow.limitingWindow, .weekly)
+
+        store.quotaSettings.setHidePersonalInfo(true)
+        let redactedWork = QuotaSettingsView.autoLimitingRowState(
+            for: claudeWork, in: quotas, settings: store.quotaSettings, limitingSelection: selection
+        )
+        let redactedPersonal = QuotaSettingsView.autoLimitingRowState(
+            for: claudePersonal, in: quotas, settings: store.quotaSettings, limitingSelection: selection
+        )
+        let bannerName = PersonalInfoRedaction.limitingProviderName(
+            providerKey: selection.providerKey, fallbackName: selection.providerName, in: quotas, hidePersonalInfo: true
+        )
+        XCTAssertEqual(redactedWork.displayName, "Claude #1")
+        XCTAssertEqual(redactedPersonal.displayName, "Claude #2")
+        XCTAssertEqual(bannerName, "Claude #2")
+    }
+
+    func testAutoLimitingPerAccountHideAndUnhide() {
+        let (claudeWork, claudePersonal) = makeMultiAccountClaudeQuotas()
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = Store(defaults: defaults, now: { [anchorNow] in anchorNow })
+        store.quotas = [claudeWork, claudePersonal]
+        store.setStatusBarSourceMode(.autoLimiting)
+        XCTAssertEqual(store.limitingQuotaSelection?.providerKey, "claude:personal")
+
+        store.hideQuotaProvider("claude:personal")
+        XCTAssertTrue(store.quotaSettings.isProviderHidden("claude:personal"))
+        XCTAssertFalse(store.quotaSettings.isProviderHidden("claude:work"))
+        XCTAssertEqual(store.limitingQuotaSelection?.providerKey, "claude:work")
+
+        let hiddenPersonalRow = QuotaSettingsView.autoLimitingRowState(
+            for: claudePersonal,
+            in: store.quotas,
+            settings: store.quotaSettings,
+            limitingSelection: store.limitingQuotaSelection
+        )
+        XCTAssertFalse(hiddenPersonalRow.isEligible)
+        XCTAssertFalse(hiddenPersonalRow.isLimitingProvider)
+
+        store.unhideQuotaProvider("claude:personal")
+        XCTAssertFalse(store.quotaSettings.isProviderHidden("claude:personal"))
+        XCTAssertEqual(store.limitingQuotaSelection?.providerKey, "claude:personal")
+    }
+
+    func testHideProviderPreservesProfileSuffixesAndFallbackAccountKey() {
+        let zaiTeam = makeSimpleWindowQuota(
+            provider: "Z.ai",
+            accountKey: "z.ai:team",
+            accountLabel: "Team",
+            sessionRemaining: 80,
+            weeklyRemaining: 70
+        )
+        let googlePersonal = makeSimpleWindowQuota(
+            provider: "Antigravity",
+            accountKey: "google-one:personal",
+            accountLabel: "Personal",
+            sessionRemaining: 60,
+            weeklyRemaining: 50
+        )
+        var settings = QuotaDisplaySettings(
+            statusBarProviderKeys: ["z.ai:team"],
+            hasCustomized: true
+        )
+        settings.hideProvider("z.ai:team", detected: [zaiTeam, googlePersonal])
+        XCTAssertEqual(settings.hiddenProviderKeys, ["z.ai:team"])
+        XCTAssertTrue(settings.isProviderHidden("z.ai:team"))
+        XCTAssertFalse(settings.isProviderHidden("z.ai"))
+        XCTAssertEqual(settings.statusBarProviderKeys, ["google-one:personal"])
     }
 }

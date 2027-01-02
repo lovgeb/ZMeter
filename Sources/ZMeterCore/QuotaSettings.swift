@@ -565,7 +565,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         detected: [ProviderQuota],
         context: QuotaDefaultContext = .empty
     ) {
-        let key = QuotaParser.canonicalKey(for: rawKey)
+        let key = QuotaParser.accountKey(for: rawKey)
         guard !key.isEmpty else { return }
         let wasInStatusBar = statusBarProviderKeys.contains(key)
         hideProvider(key)
@@ -574,7 +574,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         let hiddenSet = Set(hiddenProviderKeys)
         let visibleWindow = Self.uniqueWindowQuotas(from: detected, hiddenSet: hiddenSet)
         guard let replacement = Self.rankWindowQuotas(visibleWindow, context: context).first else { return }
-        let replacementKey = replacement.canonicalKey
+        let replacementKey = replacement.accountKey
         statusBarProviderKeys.append(replacementKey)
         todayCardProviderKeys.removeAll { $0 == replacementKey }
     }
