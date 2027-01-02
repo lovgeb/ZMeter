@@ -17,6 +17,7 @@ public final class QuotaBackoffStore: @unchecked Sendable {
     public static let defaultsKey = "quotaRateLimitBackoffV1"
     public static let baseBackoffSeconds: TimeInterval = 60
     public static let maxBackoffSeconds: TimeInterval = 900
+    public static let maxRetryAfterSeconds: TimeInterval = DirectAPIHTTPTransport.maxRetryAfterSeconds
 
     private let defaults: UserDefaults
     private let storageKey: String
@@ -25,16 +26,22 @@ public final class QuotaBackoffStore: @unchecked Sendable {
 
     public init(
         defaults: UserDefaults = .standard,
-        storageKey: String = QuotaBackoffStore.defaultsKey
+        storageKey: String = QuotaBackoffStore.defaultsKey,
+        now: Date = Date()
     ) {
         self.defaults = defaults
         self.storageKey = storageKey
-        entries = Self.loadEntries(from: defaults, key: storageKey)
+        let loaded = Self.loadEntries(from: defaults, key: storageKey, now: now)
+        entries = loaded.entries
+        if loaded.didClamp {
+            persistLocked()
+        }
     }
 
     /// Computes exponential backoff (60s, 120s, 240s, 480s, capped at 900s) and applies
-    /// `Retry-After` strictly as a floor-raiser so values like `Retry-After: 0` never
-    /// shorten the exponential cooldown.
+    /// `Retry-After` strictly as a bounded floor-raiser (capped at `maxRetryAfterSeconds`)
+    /// so values like `Retry-After: 0` never shorten the exponential cooldown and extreme
+    /// headers can never lock out polling indefinitely.
     public static func backoffDelay(
         consecutive429Count: Int,
         retryAfter: TimeInterval? = nil
@@ -43,7 +50,8 @@ public final class QuotaBackoffStore: @unchecked Sendable {
         let exponent = min(clampedCount - 1, 10)
         let exponential = min(maxBackoffSeconds, baseBackoffSeconds * pow(2.0, Double(exponent)))
         if let retryAfter, retryAfter.isFinite, retryAfter > 0 {
-            return max(exponential, retryAfter)
+            let cappedRetryAfter = min(retryAfter, maxRetryAfterSeconds)
+            return max(exponential, cappedRetryAfter)
         }
         return exponential
     }
@@ -67,7 +75,8 @@ public final class QuotaBackoffStore: @unchecked Sendable {
         defer { lock.unlock() }
         guard let entry = entries[source.rawValue] else { return nil }
         let remaining = entry.retryAfterDeadline.timeIntervalSince(now)
-        return remaining > 0 ? remaining : nil
+        guard remaining.isFinite, remaining > 0 else { return nil }
+        return min(remaining, Self.maxRetryAfterSeconds)
     }
 
     @discardableResult
@@ -107,7 +116,16 @@ public final class QuotaBackoffStore: @unchecked Sendable {
     public func activeBackoffEntries(at now: Date = Date()) -> [String: Entry] {
         lock.lock()
         defer { lock.unlock() }
-        return entries.filter { $0.value.retryAfterDeadline > now }
+        let maxDeadline = now.addingTimeInterval(Self.maxRetryAfterSeconds)
+        var active: [String: Entry] = [:]
+        for (key, entry) in entries where entry.retryAfterDeadline > now {
+            let clampedDeadline = min(entry.retryAfterDeadline, maxDeadline)
+            active[key] = Entry(
+                consecutive429Count: entry.consecutive429Count,
+                retryAfterDeadline: clampedDeadline
+            )
+        }
+        return active
     }
 
     private func persistLocked() {
@@ -119,11 +137,30 @@ public final class QuotaBackoffStore: @unchecked Sendable {
         defaults.set(data, forKey: storageKey)
     }
 
-    private static func loadEntries(from defaults: UserDefaults, key: String) -> [String: Entry] {
+    private static func loadEntries(
+        from defaults: UserDefaults,
+        key: String,
+        now: Date = Date()
+    ) -> (entries: [String: Entry], didClamp: Bool) {
         guard let data = defaults.data(forKey: key), let decoded = try? JSONDecoder().decode(
             [String: Entry].self,
             from: data
-        ) else { return [:] }
-        return decoded
+        ) else { return ([:], false) }
+        let maxDeadline = now.addingTimeInterval(maxRetryAfterSeconds)
+        var sanitized: [String: Entry] = [:]
+        var didClamp = false
+        for (sourceKey, entry) in decoded {
+            let referenceInterval = entry.retryAfterDeadline.timeIntervalSinceReferenceDate
+            if !referenceInterval.isFinite || entry.retryAfterDeadline > maxDeadline {
+                sanitized[sourceKey] = Entry(
+                    consecutive429Count: entry.consecutive429Count,
+                    retryAfterDeadline: maxDeadline
+                )
+                didClamp = true
+            } else {
+                sanitized[sourceKey] = entry
+            }
+        }
+        return (sanitized, didClamp)
     }
 }

@@ -35,8 +35,13 @@ public enum DirectAPIBalanceError: Error, Equatable, Sendable {
         case let .authenticationFailed(statusCode):
             return "HTTP \(statusCode) authentication failed"
         case let .rateLimited(retryAfter):
-            if let retryAfter, retryAfter.isFinite, retryAfter > 0 {
-                return "HTTP 429 rate limited (retry after \(Int(ceil(retryAfter)))s)"
+            if let retryAfter,
+               retryAfter.isFinite,
+               retryAfter > 0,
+               let seconds = SafeNumerics.safeSaturatingRoundedInt(ceil(retryAfter)),
+               seconds > 0
+            {
+                return "HTTP 429 rate limited (retry after \(seconds)s)"
             }
             return "HTTP 429 rate limited"
         case let .httpStatus(code):
