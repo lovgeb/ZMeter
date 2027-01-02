@@ -283,7 +283,6 @@ extension LocalizationAndFormattingTests {
             "Error": "错误",
             "Stale quota data": "配额数据已过期",
             "Follow Menu Bar": "跟随状态栏",
-            "+%d more": "+%d 项",
             "Click to launch and refresh usage.": "点击启动并刷新用量。"
         ]
 
@@ -294,8 +293,13 @@ extension LocalizationAndFormattingTests {
             XCTAssertFalse(chineseValue.contains("智能体"))
         }
 
+        // `+%d more` is backed by `Localizable.stringsdict`, so raw `L(_:)` returns the format rule key `%#@count@`.
+        XCTAssertEqual(LocalizationCatalog.stringsTable(for: .zhHans)["+%d more"], "+%d 项")
+        XCTAssertEqual(LocalizationCatalog.stringsTable(for: .en)["+%d more"], "+%d more")
         XCTAssertEqual(String(format: L("+%d more", chinese: true), 3), "+3 项")
         XCTAssertEqual(String(format: L("+%d more", chinese: false), 3), "+3 more")
+        XCTAssertEqual(LPlural("+%d more", count: 3, language: .zhHans), "+3 项")
+        XCTAssertEqual(LPlural("+%d more", count: 3, language: .en), "+3 more")
 
         if !AppLanguage.hasEnvironmentOverride {
             defer { AppLanguage.setUserPreference(.system) }

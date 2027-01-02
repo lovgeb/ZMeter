@@ -18,10 +18,7 @@ public enum DirectAPIMetricLabel: String, CaseIterable, Codable, Equatable, Send
     case overage = "Overage"
 
     public func localized(chinese: Bool = prefersChinese) -> String {
-        if chinese, let translated = diagnosticsZhMap[rawValue] {
-            return translated
-        }
-        return L(rawValue, chinese: chinese)
+        L(rawValue, chinese: chinese)
     }
 
     public static func localizedLabel(for rawLabel: String, chinese: Bool = prefersChinese) -> String {
