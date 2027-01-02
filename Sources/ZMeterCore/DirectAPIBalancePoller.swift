@@ -20,12 +20,16 @@ public struct DirectAPICategorizedError: Equatable, Sendable {
 /// Native direct HTTP API balance poller with typed provider adapters for pay-as-you-go API keys.
 public enum DirectAPIBalancePoller {
     public static let defaultMaxConcurrency = 3
-    public static let supportedProviderKeys: [String] = ["deepseek", "openrouter", "copilot"]
+    public static let supportedProviderKeys: [String] = [
+        "deepseek", "openrouter", "copilot", "warp", "kiro", "amp", "droid", "zed"
+    ]
 
     static let deepSeekBalanceURLString = "https://api.deepseek.com/user/balance"
     static let openRouterCreditsURLString = "https://openrouter.ai/api/v1/credits"
     static let openRouterAuthKeyURLString = "https://openrouter.ai/api/v1/auth/key"
     static let copilotUserURLString = "https://api.github.com/copilot_internal/user"
+    static let warpGraphQLURLString = "https://app.warp.dev/graphql/v2?op=GetRequestLimitInfo"
+    static let kiroUsageLimitsURLString = "https://codewhisperer.us-east-1.amazonaws.com/"
 
     enum OpenRouterBalanceRoute: Equatable, Sendable {
         case credits
@@ -81,12 +85,22 @@ public enum DirectAPIBalancePoller {
         }
 
         switch providerKey {
+        case "amp":
+            return try fetchAmpQuota(apiKey: trimmedKey, timeout: timeout, runner: execute)
         case "deepseek":
             return try fetchDeepSeekBalance(apiKey: trimmedKey, timeout: timeout, runner: execute)
+        case "droid":
+            return try fetchFactoryDroidQuota(apiKey: trimmedKey, timeout: timeout, runner: execute)
         case "openrouter":
             return try fetchOpenRouterBalance(apiKey: trimmedKey, timeout: timeout, runner: execute)
         case "copilot":
             return try fetchCopilotQuota(apiKey: trimmedKey, timeout: timeout, runner: execute)
+        case "warp":
+            return try fetchWarpQuota(apiKey: trimmedKey, timeout: timeout, runner: execute)
+        case "kiro":
+            return try fetchKiroQuota(apiKey: trimmedKey, timeout: timeout, runner: execute)
+        case "zed":
+            return try fetchZedQuota(apiKey: trimmedKey, timeout: timeout, runner: execute)
         default:
             throw DirectAPIBalanceError.invalidURL
         }
@@ -100,11 +114,13 @@ public enum DirectAPIBalancePoller {
         keychain: APIKeyStoring,
         environment: [String: String],
         localConfigURL: URL,
+        ampSecretsURL: URL? = nil,
         pausedProviderKeys: Set<String> = [],
         customProviders: [CustomProviderEntry] = [],
         maxConcurrency: Int = defaultMaxConcurrency,
         queue: DispatchQueue = DispatchQueue.global(qos: .utility),
         runner: DirectAPIHTTPTransport.ResponseRunner? = nil,
+        kiroDatabaseURL: URL? = nil,
         ghAuthTokenProvider: (() -> String?)? = nil,
         backoffStore: QuotaBackoffStore? = nil,
         ignoreBackoff: Bool = false,
@@ -117,12 +133,14 @@ public enum DirectAPIBalancePoller {
             keychain: keychain,
             environment: environment,
             localConfigURL: localConfigURL,
+            ampSecretsURL: ampSecretsURL,
             pausedProviderKeys: pausedProviderKeys,
             customProviders: customProviders,
             maxConcurrency: maxConcurrency,
             queue: queue,
             group: group,
             runner: runner,
+            kiroDatabaseURL: kiroDatabaseURL,
             ghAuthTokenProvider: ghAuthTokenProvider,
             backoffStore: backoffStore,
             ignoreBackoff: ignoreBackoff,
@@ -169,6 +187,21 @@ public extension DirectAPIBalancePoller {
         default:
             return code.isEmpty ? "\(sign)$\(formatted)" : "\(sign)\(code) \(formatted)"
         }
+    }
+
+    static func formatCreditCount(_ amount: Double) -> String {
+        let safeAmount = amount.isFinite ? max(0, amount) : 0
+        let roundedWhole = safeAmount.rounded()
+        let isWhole = abs(safeAmount - roundedWhole) < 0.005
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = true
+        formatter.minimumFractionDigits = 0
+        formatter.maximumFractionDigits = isWhole ? 0 : 1
+        let value = isWhole ? roundedWhole : safeAmount
+        return formatter.string(from: NSNumber(value: value))
+            ?? String(format: isWhole ? "%.0f" : "%.1f", locale: Locale(identifier: "en_US_POSIX"), value)
     }
 }
 

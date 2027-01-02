@@ -47,9 +47,12 @@ final class MultiProviderKeychainTests: XCTestCase {
         let registeredKeys = ProviderCredentialRegistry.builtInProviders.map(\.canonicalKey)
         XCTAssertEqual(
             registeredKeys,
-            ["z.ai", "google-one", "claude", "codex", "copilot", "kimi", "minimax", "opencode-go", "cursor"]
+            [
+                "z.ai", "google-one", "claude", "codex", "copilot",
+                "kimi", "minimax", "opencode-go", "cursor", "kiro", "warp", "amp", "droid", "zed"
+            ]
         )
-        XCTAssertEqual(Set(ProviderCredentialRegistry.builtInProviders.map(\.keychainAccount)).count, 9)
+        XCTAssertEqual(Set(ProviderCredentialRegistry.builtInProviders.map(\.keychainAccount)).count, 14)
     }
 
     func testMultiProviderResolutionPrecedenceAndTokscaleEnvInjection() throws {

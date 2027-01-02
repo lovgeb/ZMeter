@@ -5,6 +5,7 @@ extension TokscaleService {
         var tokscale: Result<[ProviderQuota], Error> = .failure(TokscaleError.binaryNotFound)
         var omp: Result<OmpUsageParser.ParsedResult, TokscaleError>?
         var agy: Result<ProviderQuota?, TokscaleError>?
+        var amp: Result<ProviderQuota?, TokscaleError>?
         var extensions: [(id: String, result: Result<[ProviderQuota], Error>)] = []
         var directAPI: [(provider: String, result: Result<[ProviderQuota], Error>)] = []
         var webSession: [(provider: String, result: Result<[ProviderQuota], Error>)] = []
@@ -28,6 +29,11 @@ extension TokscaleService {
         async let agy = runOnDispatchQueue(queue) { [self] in
             runOptionalCLIQuota(tool: .agy) { try AgyUsageParser.parse(data: $0) }
         }
+        async let amp = runOnDispatchQueue(queue) { [self] in
+            runOptionalCLIQuota(tool: .amp) { data -> ProviderQuota? in
+                try AmpUsageParser.parse(data: data)
+            }
+        }
         async let extensions = runEnabledExtensionsAsync(on: queue)
         async let profileResults = pollActiveProfilesAsync(profiles, on: queue)
         async let directAPI = pollDirectAPIBalancesAsync(
@@ -42,6 +48,7 @@ extension TokscaleService {
             tokscale: tokscale,
             omp: omp,
             agy: agy,
+            amp: amp,
             extensions: extensions,
             directAPI: directAPI,
             webSession: webSession,

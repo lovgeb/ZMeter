@@ -268,16 +268,21 @@ private extension ProvidersAndKeysSectionView {
         let inputValue = binding.wrappedValue
         let trimmedDraft = inputValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasKeychain = store.hasKeychainKey(forProvider: key)
+        let isKiroLocalConfig = key == "kiro" && store.keySource(forProvider: key) == .localConfig
         let keychainDisabled = store.isKeychainAccessDisabled
-        let capability = store.runtimeCapability(forProvider: key)
-        let supportsCustomEnv = capability.supportsCustomEnvVarConfiguration
+        let supportsCustomEnv = store.runtimeCapability(forProvider: key).supportsCustomEnvVarConfiguration
         let envVarValid = !supportsCustomEnv || isEnvVarDraftValid(for: key)
         let hasEnvVarDraft = supportsCustomEnv && store.hasUnsavedProviderEnvVarDraft(forProvider: key)
         let canSave = ((!trimmedDraft.isEmpty && !keychainDisabled) || hasEnvVarDraft)
             && envVarValid && !store.isTestingAPIKey
-        let placeholder = hasKeychain ? L("Saved in Keychain — enter to replace") : item.inputPlaceholder
+        let placeholder = apiKeyPlaceholder(
+            for: item,
+            hasKeychain: hasKeychain,
+            isKiroLocalConfig: isKiroLocalConfig
+        )
 
         return AnyView(VStack(alignment: .leading, spacing: 6) {
+            if isKiroLocalConfig { kiroLocalConfigNotice(colorScheme: colorScheme) }
             if supportsCustomEnv {
                 providerEnvVarField(for: key, isDisabled: store.isTestingAPIKey) {
                     guard canSave else { return }
@@ -286,11 +291,7 @@ private extension ProvidersAndKeysSectionView {
             }
             KeychainSecretFieldView(placeholder: placeholder, text: binding, isDisabled: keychainDisabled) {
                 guard canSave else { return }
-                if supportsCustomEnv {
-                    submitUnmappedProviderKeyOrEnvVar(for: item)
-                } else {
-                    submitProviderKey(for: item)
-                }
+                submitAPIKeyDraft(for: item, supportsCustomEnv: supportsCustomEnv)
             }
             providerActionRow(
                 for: item,
@@ -299,13 +300,17 @@ private extension ProvidersAndKeysSectionView {
                 hasKeychain: hasKeychain,
                 onRemove: onRemove
             )
-            if supportsCustomEnv {
-                referenceOnlyGuidance(for: item, hasKeychain: hasKeychain)
-            }
-            if keychainDisabled {
-                keychainDisabledNotice()
-            }
+            if supportsCustomEnv { referenceOnlyGuidance(for: item, hasKeychain: hasKeychain) }
+            if key == "zed" { zedNonInteractiveCaption }
+            if keychainDisabled { keychainDisabledNotice() }
         })
+    }
+
+    private var zedNonInteractiveCaption: some View {
+        Text(L("Polls cloud.zed.dev using ZMeter Keychain token (non-interactive in background)."))
+            .font(ZType.micro)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     func toggleAddDropdown() {
