@@ -62,6 +62,52 @@ final class QuotaBackoffTests: XCTestCase {
         XCTAssertNil(DirectAPIHTTPTransport.parseRetryAfter("-15", now: now))
         XCTAssertNil(DirectAPIHTTPTransport.parseRetryAfter("12.5", now: now))
         XCTAssertNil(DirectAPIHTTPTransport.parseRetryAfter("not-a-date", now: now))
+
+        let cap = DirectAPIHTTPTransport.maxRetryAfterSeconds
+        XCTAssertEqual(DirectAPIHTTPTransport.parseRetryAfter("9223372036854775807", now: now), cap)
+        XCTAssertEqual(DirectAPIHTTPTransport.parseRetryAfter("99999999999999999999999999999", now: now), cap)
+        XCTAssertEqual(DirectAPIHTTPTransport.parseRetryAfter("00000000000000000000000000000000", now: now), 0)
+        XCTAssertEqual(DirectAPIHTTPTransport.parseRetryAfter("00000000000000000000000000000120", now: now), 120)
+        XCTAssertEqual(DirectAPIHTTPTransport.parseRetryAfter("Fri, 31 Dec 9999 23:59:59 GMT", now: now), cap)
+        XCTAssertNil(DirectAPIHTTPTransport.clampRetryAfter(.infinity))
+        XCTAssertNil(DirectAPIHTTPTransport.clampRetryAfter(.nan))
+        XCTAssertEqual(DirectAPIHTTPTransport.clampRetryAfter(-10), 0)
+    }
+
+    func testRateLimitedRedactedDescriptionHandlesOverflowAndNonFiniteValues() {
+        let desc = { (val: TimeInterval?) in DirectAPIBalanceError.rateLimited(retryAfter: val).redactedDescription }
+        let maxExpected = "HTTP 429 rate limited (retry after \(Int.max)s)"
+        XCTAssertEqual(desc(9_223_372_036_854_775_808.0), maxExpected)
+        XCTAssertEqual(desc(.greatestFiniteMagnitude), maxExpected)
+        XCTAssertEqual(desc(75.2), "HTTP 429 rate limited (retry after 76s)")
+        for fallback: TimeInterval? in [nil, 0, -5, .infinity, -.infinity, .nan] {
+            XCTAssertEqual(desc(fallback), "HTTP 429 rate limited")
+        }
+    }
+
+    func testQuotaBackoffStoreCapsExtremeRetryAfterAndHealsPoisonedDeadlines() throws {
+        let defaults = try makeIsolatedDefaults()
+        let baseDate = Date(timeIntervalSince1970: 1_760_000_000)
+        let source = QuotaSource.directAPI(provider: "deepseek")
+        let cap = QuotaBackoffStore.maxRetryAfterSeconds
+        let capDeadline = baseDate.addingTimeInterval(cap)
+
+        XCTAssertEqual(QuotaBackoffStore.backoffDelay(consecutive429Count: 1, retryAfter: cap * 10), cap)
+        XCTAssertEqual(QuotaBackoffStore.backoffDelay(consecutive429Count: 1, retryAfter: .infinity), 60)
+        XCTAssertEqual(QuotaBackoffStore.backoffDelay(consecutive429Count: 1, retryAfter: .nan), 60)
+
+        let entry = QuotaBackoffStore.Entry(consecutive429Count: 3, retryAfterDeadline: .distantFuture)
+        let encoded = try JSONEncoder().encode([source.rawValue: entry])
+        defaults.set(encoded, forKey: QuotaBackoffStore.defaultsKey)
+
+        let healed = QuotaBackoffStore(defaults: defaults, now: baseDate)
+        XCTAssertEqual(healed.entry(for: source)?.retryAfterDeadline, capDeadline)
+        XCTAssertEqual(healed.remainingBackoff(for: source, at: baseDate), cap)
+        XCTAssertEqual(healed.activeBackoffEntries(at: baseDate)[source.rawValue]?.retryAfterDeadline, capDeadline)
+        XCTAssertFalse(healed.isInBackoff(for: source, at: capDeadline))
+
+        let reloaded = QuotaBackoffStore(defaults: defaults, now: baseDate.addingTimeInterval(600))
+        XCTAssertEqual(reloaded.entry(for: source)?.retryAfterDeadline, capDeadline)
     }
 
     func testDirectAPIHTTPTransportCapturesRetryAfterHeaderOnStreamingPath() async throws {
