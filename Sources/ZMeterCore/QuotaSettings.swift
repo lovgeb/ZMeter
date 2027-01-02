@@ -209,6 +209,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var statusBarStyle: StatusBarQuotaStyle = .rings
     public var ringStyle: StatusBarRingStyle = .rainbowSegments
     public var readoutMode: StatusBarReadoutMode = .tokens
+    public var readoutLayout: StatusBarReadoutLayout?
+    public var providerReadoutLayouts: [String: StatusBarReadoutLayout] = [:]
     public var quotaOrientation: StatusBarQuotaOrientation = .remaining
     public var resetTimeDisplayStyle: ResetTimeDisplayStyle = .countdown
     public var providerStyles: [String: StatusBarProviderStyle] = [:]
@@ -251,6 +253,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         statusBarStyle: StatusBarQuotaStyle = .rings,
         ringStyle: StatusBarRingStyle = .rainbowSegments,
         readoutMode: StatusBarReadoutMode = .tokens,
+        readoutLayout: StatusBarReadoutLayout? = nil,
+        providerReadoutLayouts: [String: StatusBarReadoutLayout] = [:],
         quotaOrientation: StatusBarQuotaOrientation = .remaining,
         resetTimeDisplayStyle: ResetTimeDisplayStyle = .countdown,
         providerStyles: [String: StatusBarProviderStyle] = [:],
@@ -290,6 +294,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.statusBarStyle = statusBarStyle
         self.ringStyle = ringStyle
         self.readoutMode = readoutMode
+        self.readoutLayout = readoutLayout?.sanitized
+        self.providerReadoutLayouts = Self.sanitizeProviderReadoutLayouts(providerReadoutLayouts)
         self.quotaOrientation = quotaOrientation
         self.resetTimeDisplayStyle = resetTimeDisplayStyle
         self.providerStyles = Self.sanitizeProviderStyles(providerStyles)
@@ -302,8 +308,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             limit: Self.maxStatusBarProviders
         )
         self.todayCardProviderKeys = Self.sanitizeKeys(
-            todayCardProviderKeys.filter { !hiddenSet.contains(QuotaParser.accountKey(for: $0)) },
-            limit: nil
+            todayCardProviderKeys.filter { !hiddenSet.contains(QuotaParser.accountKey(for: $0)) }, limit: nil
         )
         self.hasCustomized = hasCustomized
         self.appLanguage = appLanguage
@@ -321,8 +326,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         let cleanedCustomProviders = Self.sanitizeCustomProviders(customProviders)
         self.customProviders = cleanedCustomProviders
         self.customProviderEnvVars = Self.sanitizeCustomProviderEnvVars(
-            customProviderEnvVars,
-            customProviders: cleanedCustomProviders
+            customProviderEnvVars, customProviders: cleanedCustomProviders
         )
         self.dailySpendCapUSD = SpendBudgetSanitizer.sanitizeCapUSD(dailySpendCapUSD)
         self.monthlySpendCapUSD = SpendBudgetSanitizer.sanitizeCapUSD(monthlySpendCapUSD)
@@ -343,6 +347,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case statusBarStyle
         case ringStyle
         case readoutMode
+        case readoutLayout
+        case providerReadoutLayouts
         case quotaOrientation
         case resetTimeDisplayStyle
         case providerStyles
@@ -470,15 +476,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             container.decodeIfPresent([String: Double].self, forKey: .agentMonthlySpendCapsUSD) ?? [:]
         )
         let auxiliary = Self.decodeAuxiliarySettings(from: container, customProviders: customProviders)
-        customProviderEnvVars = auxiliary.customProviderEnvVars
-        preferredCurrency = auxiliary.preferredCurrency
-        localRuntimeSettings = auxiliary.localRuntimeSettings
-        hidePersonalInfo = auxiliary.hidePersonalInfo
-        disableKeychainAccess = auxiliary.disableKeychainAccess
-        networkProxyURL = auxiliary.networkProxyURL
-        highContrastStatusColors = auxiliary.highContrastStatusColors
-        statusColorOverrides = auxiliary.statusColorOverrides
-        claudeOrganizationID = auxiliary.claudeOrganizationID
+        applyAuxiliarySettings(auxiliary)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -598,6 +596,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         hiddenProviderKeys.removeAll { $0 == key }
         hiddenMetricLabels.removeValue(forKey: key)
         providerStyles.removeValue(forKey: key)
+        providerReadoutLayouts.removeValue(forKey: key)
         if removedFromStatusBar, statusBarProviderKeys.isEmpty, todayCardProviderKeys.isEmpty {
             hasCustomized = false
         }
@@ -722,7 +721,9 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     }
 
     public var showsLiveResetCountdownInStatusBar: Bool {
-        readoutMode.showsResetCountdown && resetTimeDisplayStyle.displaysCountdown
+        allEffectiveReadoutLayouts.contains {
+            ($0.includesResetClock && resetTimeDisplayStyle.displaysCountdown) || $0.includesPaceETA
+        }
     }
 
     public mutating func setStatusBarSourceMode(_ mode: StatusBarQuotaSourceMode) {
@@ -731,6 +732,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
 
     public mutating func setReadoutMode(_ mode: StatusBarReadoutMode) {
         readoutMode = mode
+        readoutLayout = nil
     }
 
     public mutating func setQuotaOrientation(_ orientation: StatusBarQuotaOrientation) {
@@ -924,6 +926,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             statusBarStyle: statusBarStyle,
             ringStyle: ringStyle,
             readoutMode: readoutMode,
+            readoutLayout: readoutLayout,
+            providerReadoutLayouts: providerReadoutLayouts,
             quotaOrientation: quotaOrientation,
             resetTimeDisplayStyle: resetTimeDisplayStyle,
             providerStyles: providerStyles,

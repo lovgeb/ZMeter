@@ -145,6 +145,22 @@ extension QuotaDisplaySettings {
         let highContrastStatusColors: Bool
         let statusColorOverrides: StatusColorOverrides
         let claudeOrganizationID: String?
+        let readoutLayout: StatusBarReadoutLayout?
+        let providerReadoutLayouts: [String: StatusBarReadoutLayout]
+    }
+
+    mutating func applyAuxiliarySettings(_ auxiliary: DecodedAuxiliarySettings) {
+        customProviderEnvVars = auxiliary.customProviderEnvVars
+        preferredCurrency = auxiliary.preferredCurrency
+        localRuntimeSettings = auxiliary.localRuntimeSettings
+        hidePersonalInfo = auxiliary.hidePersonalInfo
+        disableKeychainAccess = auxiliary.disableKeychainAccess
+        networkProxyURL = auxiliary.networkProxyURL
+        highContrastStatusColors = auxiliary.highContrastStatusColors
+        statusColorOverrides = auxiliary.statusColorOverrides
+        claudeOrganizationID = auxiliary.claudeOrganizationID
+        readoutLayout = auxiliary.readoutLayout
+        providerReadoutLayouts = auxiliary.providerReadoutLayouts
     }
 
     static func decodeAuxiliarySettings(
@@ -183,6 +199,7 @@ extension QuotaDisplaySettings {
         let claudeOrganizationID = Self.sanitizeClaudeOrganizationID(
             (try? container.decodeIfPresent(String.self, forKey: .claudeOrganizationID)) ?? nil
         )
+        let layouts = decodeReadoutLayouts(from: container)
         return DecodedAuxiliarySettings(
             customProviderEnvVars: customProviderEnvVars,
             preferredCurrency: preferredCurrency,
@@ -192,8 +209,24 @@ extension QuotaDisplaySettings {
             networkProxyURL: networkProxyURL,
             highContrastStatusColors: highContrastStatusColors,
             statusColorOverrides: statusColorOverrides,
-            claudeOrganizationID: claudeOrganizationID
+            claudeOrganizationID: claudeOrganizationID,
+            readoutLayout: layouts.global,
+            providerReadoutLayouts: layouts.perProvider
         )
+    }
+
+    private static func decodeReadoutLayouts(
+        from container: KeyedDecodingContainer<CodingKeys>
+    ) -> (global: StatusBarReadoutLayout?, perProvider: [String: StatusBarReadoutLayout]) {
+        let global = (try? container.decodeIfPresent(
+            StatusBarReadoutLayout.self,
+            forKey: .readoutLayout
+        ))?.sanitized
+        let rawProviders = (try? container.decodeIfPresent(
+            [String: StatusBarReadoutLayout].self,
+            forKey: .providerReadoutLayouts
+        )) ?? [:]
+        return (global, Self.sanitizeProviderReadoutLayouts(rawProviders))
     }
 
     func encodePrivacyAndStatusColors(to container: inout KeyedEncodingContainer<CodingKeys>) throws {
@@ -209,6 +242,13 @@ extension QuotaDisplaySettings {
             Self.sanitizeClaudeOrganizationID(claudeOrganizationID),
             forKey: .claudeOrganizationID
         )
+        if let sanitizedLayout = readoutLayout?.sanitized {
+            try container.encode(sanitizedLayout, forKey: .readoutLayout)
+        }
+        let sanitizedProviderLayouts = Self.sanitizeProviderReadoutLayouts(providerReadoutLayouts)
+        if !sanitizedProviderLayouts.isEmpty {
+            try container.encode(sanitizedProviderLayouts, forKey: .providerReadoutLayouts)
+        }
     }
 
     func encodeSpendCaps(to container: inout KeyedEncodingContainer<CodingKeys>) throws {

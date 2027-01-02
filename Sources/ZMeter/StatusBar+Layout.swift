@@ -49,6 +49,16 @@ extension StatusBarContent {
         return readoutMode
     }
 
+    /// Returns the effective token layout for an individual item in `.separateItems` layout.
+    /// Global tokens (`.tokens`, `.spend`) attach only when `includeGlobalReadout` is `true`;
+    /// per-provider tokens remain visible on every item.
+    static func separateItemReadoutLayout(
+        for layout: StatusBarReadoutLayout,
+        includeGlobalReadout: Bool
+    ) -> StatusBarReadoutLayout {
+        includeGlobalReadout ? layout.sanitized : layout.omittingGlobalTokens()
+    }
+
     /// Produces a single-provider `StatusBarContent` for an independent per-provider `NSStatusItem`.
     func sliced(
         for item: StatusBarQuotaItem,
@@ -69,10 +79,17 @@ extension StatusBarContent {
         } else {
             [:]
         }
-        let effectiveReadoutMode = Self.separateItemReadoutMode(
-            for: readoutMode,
+        let itemBaseLayout = StatusBarView.resolvedLayout(
+            for: item,
+            baseLayout: readoutLayout,
+            providerLayouts: providerReadoutLayouts
+        )
+        let effectiveLayout = Self.separateItemReadoutLayout(
+            for: itemBaseLayout,
             includeGlobalReadout: includeGlobalReadout
         )
+        let effectiveReadoutMode = effectiveLayout.matchingReadoutMode
+            ?? Self.separateItemReadoutMode(for: readoutMode, includeGlobalReadout: includeGlobalReadout)
         return StatusBarContent(
             mode: singleMode,
             layoutMode: .mergedHorizontal,
@@ -81,6 +98,8 @@ extension StatusBarContent {
             formattedSpendReadout: formattedSpendReadout,
             spendAccessibilitySummary: spendAccessibilitySummary,
             readoutMode: effectiveReadoutMode,
+            readoutLayout: effectiveLayout,
+            providerReadoutLayouts: [:],
             quotaOrientation: quotaOrientation,
             resetTimeDisplayStyle: resetTimeDisplayStyle,
             paceSchedule: paceSchedule,
@@ -220,8 +239,7 @@ extension StatusBarView {
     }
 
     /// Returns two per-provider compact readout strings when `mergedStacked` is active with
-    /// exactly two providers and a per-provider readout mode (`.percent`, `.resetCountdown`,
-    /// `.percentAndReset`). Returns `nil` for 0/1/3 providers or global/icon-only readouts.
+    /// exactly two providers and a per-provider readout mode or token layout.
     static func stackedRowReadouts(
         mode: StatusBarQuotaMode,
         layoutMode: StatusBarLayoutMode,
@@ -233,22 +251,41 @@ extension StatusBarView {
         locale: Locale? = nil,
         chinese: Bool = prefersChinese
     ) -> [String]? {
+        let context = StatusBarTokenEvaluationContext(
+            quotaOrientation: quotaOrientation,
+            resetTimeDisplayStyle: resetTimeDisplayStyle,
+            paceSchedule: mode.paceSchedule,
+            now: now,
+            calendar: calendar,
+            locale: locale,
+            chinese: chinese
+        )
+        return stackedRowReadouts(
+            mode: mode,
+            layoutMode: layoutMode,
+            readoutLayout: StatusBarReadoutLayout.preset(for: readoutMode),
+            context: context
+        )
+    }
+
+    static func stackedRowReadouts(
+        mode: StatusBarQuotaMode,
+        layoutMode: StatusBarLayoutMode,
+        readoutLayout: StatusBarReadoutLayout,
+        providerReadoutLayouts: [String: StatusBarReadoutLayout] = [:],
+        context: StatusBarTokenEvaluationContext
+    ) -> [String]? {
         guard layoutMode.resolve(
             shownCount: mode.items.count,
             sourceMode: .pinned,
-            readoutMode: readoutMode
+            readoutLayout: readoutLayout
         ).effectiveMode == .mergedStacked else { return nil }
-        return mode.items.map { item in
-            quotaItemReadout(
-                for: item,
-                readoutMode: readoutMode,
-                quotaOrientation: quotaOrientation,
-                resetTimeDisplayStyle: resetTimeDisplayStyle,
-                now: now,
-                calendar: calendar,
-                locale: locale,
-                chinese: chinese
-            )
+        let resolvedLayouts = mode.items.map { item in
+            resolvedLayout(for: item, baseLayout: readoutLayout, providerLayouts: providerReadoutLayouts)
+        }
+        guard resolvedLayouts.allSatisfy(\.isPerProviderStackedCompatible) else { return nil }
+        return zip(mode.items, resolvedLayouts).map { item, itemLayout in
+            evaluateLayout(itemLayout, item: item, context: context) ?? "—"
         }
     }
 
@@ -267,8 +304,15 @@ extension StatusBarView {
         )
         VStack(alignment: .leading, spacing: 0.5) {
             ForEach(Array(zip(content.mode.items, rows).enumerated()), id: \.element.0.id) { _, pair in
+                let rowLayout = Self.resolvedLayout(
+                    for: pair.0,
+                    baseLayout: content.readoutLayout,
+                    providerLayouts: content.providerReadoutLayouts
+                )
                 HStack(alignment: .center, spacing: 3) {
-                    gauge.stackedRowGauge(for: pair.0)
+                    if rowLayout.includesGauge {
+                        gauge.stackedRowGauge(for: pair.0)
+                    }
                     Text(pair.1)
                         .font(.system(size: 9, weight: .semibold).monospacedDigit())
                         .lineLimit(1)

@@ -195,5 +195,20 @@ let zhMapExtended: [String: String] = [
     "Keychain access was canceled.": "已取消钥匙串访问。",
     "Failed to save imported Zed credential to Keychain.": "无法将导入的 Zed 凭据保存至钥匙串。",
     "Could not read Zed credential from Keychain (status %d).": "无法从钥匙串读取 Zed 凭据（状态码 %d）。",
-    "Imported Zed credential from Keychain": "已从钥匙串导入 Zed 凭据"
+    "Imported Zed credential from Keychain": "已从钥匙串导入 Zed 凭据",
+    "Space": "空格",
+    "Active tokens": "已启用项",
+    "Add token": "添加项",
+    "Separators": "分隔符",
+    "Gauge": "仪表",
+    "5h %": "5h %",
+    "Weekly %": "周 %",
+    "Auto %": "自动 %",
+    "Pace ETA": "耗尽预计",
+    "Global": "全局",
+    "Global (%@)": "全局（%@）",
+    "Use Current Layout": "使用当前布局",
+    "5h % · Weekly %": "5h % · 周 %",
+    "5h % · Pace ETA · Reset": "5h % · 耗尽预计 · 重置",
+    "Remove %@": "移除 %@"
 ]
