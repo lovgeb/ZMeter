@@ -6,7 +6,7 @@
 import Foundation
 
 /// Reads regular local files with an explicit upper byte cap using a single opened
-/// POSIX file descriptor (`open` + `fstat` + bounded chunked `read`/`pread`) to avoid
+/// POSIX file descriptor (`open` + `fstat` + bounded chunked `pread`) to avoid
 /// TOCTOU races, FIFO/device blocking, and unbounded memory allocation.
 public enum BoundedFileReader {
     /// Snapshot of POSIX file identity and modification metadata for a verified regular file.
@@ -51,7 +51,7 @@ public enum BoundedFileReader {
     ///   - maxBytes: Maximum permitted file size in bytes. Files larger than this limit are rejected.
     ///   - followSymlinks: When `false`, opens with `O_NOFOLLOW` so symlinks are rejected.
     ///     When `true` (default), symlinks are followed only if the opened target is a regular file.
-    ///   - chunkSize: Maximum bytes requested per POSIX `read` call.
+    ///   - chunkSize: Maximum bytes requested per POSIX `pread` call.
     /// - Returns: The file contents, or `nil` if the file does not exist, is not a regular file,
     ///   exceeds `maxBytes`, or cannot be read.
     public static func readData(
@@ -60,38 +60,13 @@ public enum BoundedFileReader {
         followSymlinks: Bool = true,
         chunkSize: Int = defaultChunkSize
     ) -> Data? {
-        guard url.isFileURL, maxBytes >= 0 else { return nil }
-
-        let path = POSIXFileSecurity.trimmedTrailingSlash(url.path(percentEncoded: false))
-        var flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC
-        if !followSymlinks {
-            flags |= O_NOFOLLOW
-        }
-
-        switch POSIXFileSecurity.openVerified(
-            path: path,
-            flags: flags,
-            expectedType: .regularFile
-        ) {
-        case let .opened(opened):
-            defer { close(opened.fileDescriptor) }
-            return readOpenedRegularFile(
-                opened,
-                path: path,
-                maxBytes: maxBytes,
-                chunkSize: chunkSize
-            )
-        case let .openFailed(errorCode):
-            if errorCode == ELOOP {
-                logRejection(path: path, reason: "symlink_disallowed", maxBytes: maxBytes)
-            }
-            return nil
-        case .statFailed:
-            return nil
-        case .unexpectedFileType:
-            logRejection(path: path, reason: "non_regular_file", maxBytes: maxBytes)
-            return nil
-        }
+        readData(
+            at: url,
+            fromOffset: 0,
+            maxBytes: maxBytes,
+            followSymlinks: followSymlinks,
+            chunkSize: chunkSize
+        )?.data
     }
 
     /// Reads verified regular-file POSIX metadata without opening or reading file contents.
@@ -185,32 +160,6 @@ public enum BoundedFileReader {
                 metadata: FileMetadata(fileStat: opened.fileStat),
                 offset: offset
             )
-        case .exceededMaxBytes:
-            logRejection(path: path, reason: "grew_past_max_bytes", maxBytes: maxBytes)
-            return nil
-        case .readFailed:
-            return nil
-        }
-    }
-
-    private static func readOpenedRegularFile(
-        _ opened: POSIXFileSecurity.OpenedDescriptor,
-        path: String,
-        maxBytes: Int,
-        chunkSize: Int
-    ) -> Data? {
-        guard opened.fileStat.st_size >= 0, UInt64(opened.fileStat.st_size) <= UInt64(maxBytes) else {
-            logRejection(path: path, reason: "exceeds_max_bytes", maxBytes: maxBytes)
-            return nil
-        }
-        switch POSIXFileSecurity.readBoundedBytes(
-            from: opened.fileDescriptor,
-            expectedSize: Int(opened.fileStat.st_size),
-            maxBytes: maxBytes,
-            chunkSize: chunkSize
-        ) {
-        case let .data(data):
-            return data
         case .exceededMaxBytes:
             logRejection(path: path, reason: "grew_past_max_bytes", maxBytes: maxBytes)
             return nil

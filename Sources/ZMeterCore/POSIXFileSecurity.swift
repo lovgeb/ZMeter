@@ -191,42 +191,6 @@ enum POSIXFileSecurity {
             }
         }
     }
-
-    /// Reads up to `maxBytes` from `fileDescriptor` in chunks, retrying on `EINTR`,
-    /// and probes one extra byte past `maxBytes` to detect concurrent file growth.
-    static func readBoundedBytes(
-        from fileDescriptor: Int32,
-        expectedSize: Int,
-        maxBytes: Int,
-        chunkSize: Int
-    ) -> BoundedReadResult {
-        let step = max(1, chunkSize)
-        let probeCap = maxBytes < Int.max ? maxBytes + 1 : Int.max
-        let bufferSize = min(step, probeCap)
-        var chunk = [UInt8](repeating: 0, count: bufferSize)
-        var result = Data()
-        if expectedSize > 0 {
-            result.reserveCapacity(expectedSize)
-        }
-
-        while true {
-            let remaining = maxBytes - result.count
-            let toRead = remaining > 0 ? min(chunk.count, remaining) : 1
-            let bytesRead = read(fileDescriptor, &chunk, toRead)
-            if bytesRead > 0 {
-                if remaining == 0 {
-                    return .exceededMaxBytes
-                }
-                result.append(chunk, count: bytesRead)
-            } else if bytesRead == 0 {
-                return .data(result)
-            } else if errno == EINTR {
-                continue
-            } else {
-                return .readFailed(errno)
-            }
-        }
-    }
 }
 
 extension POSIXFileSecurity {
@@ -259,7 +223,7 @@ extension POSIXFileSecurity {
     /// retrying on `EINTR` and probing one extra byte past `maxBytes` to detect concurrent growth.
     static func readBoundedBytes(
         from fileDescriptor: Int32,
-        fromOffset: Int64,
+        fromOffset: Int64 = 0,
         expectedSize: Int,
         maxBytes: Int,
         chunkSize: Int
