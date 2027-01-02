@@ -46,8 +46,10 @@ final class StatusBarReadoutLayoutTests: XCTestCase {
             plan: "Max",
             sessionRemainingPercent: 50,
             sessionResetsAt: now.addingTimeInterval(2 * 3600 + 30 * 60),
+            sessionWindowDuration: QuotaWindowDuration.session,
             weeklyRemainingPercent: 42,
             weeklyResetsAt: now.addingTimeInterval(3 * 86400),
+            weeklyWindowDuration: QuotaWindowDuration.weekly,
             metrics: []
         )
         let mode = StatusBarQuotaMode.rings([quota])
