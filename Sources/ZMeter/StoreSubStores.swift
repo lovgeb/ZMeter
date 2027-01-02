@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import SwiftUI
 import ZMeterCore
@@ -111,6 +112,8 @@ final class QuotaStore: ObservableObject {
     @Published var isQuotaRefreshing = false
     @Published var quotaStatusNotice: Store.QuotaStatusNotice?
     @Published var providerOrderUndoSnapshot: ProviderOrderUndoSnapshot?
+    @Published var autoRefreshConstraintReason: AutoRefreshConstraintReason?
+    @Published var isAutoRefreshConstraintBannerDismissed = false
 
     var onQuotasDidSet: (() -> Void)?
     var onQuotaHealthDidSet: (() -> Void)?
@@ -254,6 +257,8 @@ final class SettingsStore: ObservableObject {
     @Published var settingsExtensionSecretDrafts: [String: String] = [:]
     @Published var settingsCustomEndpointDrafts: [String: CustomProviderEndpointDraft] = [:]
     @Published var settingsProviderEnvVarDrafts: [String: String] = [:]
+    @Published var settingsNetworkProxyDraft: String?
+    @Published var networkProxyProbeState: NetworkProxyProbeState = .idle
     @Published var settingsExpandedProviderKey: String?
     @Published var localAPIServerStatus: LocalAPIServerStatus = .stopped
 
@@ -310,16 +315,48 @@ struct DualStoreObserverView<
     }
 }
 
+/// Reactively injects `StatusColorPreferences` from `QuotaStore` without
+/// subscribing parent views to unrelated quota polling updates.
+private struct StatusColorPreferencesInjector<Content: View>: View {
+    let quotaStore: QuotaStore
+    @State private var statusColors: StatusColorPreferences
+    let content: Content
+
+    init(quotaStore: QuotaStore, content: Content) {
+        self.quotaStore = quotaStore
+        _statusColors = State(initialValue: quotaStore.quotaSettings.statusColors)
+        self.content = content
+    }
+
+    var body: some View {
+        content
+            .statusColorPreferences(statusColors)
+            .onReceive(
+                quotaStore.$quotaSettings
+                    .map(\.statusColors)
+                    .removeDuplicates()
+            ) { next in
+                if statusColors != next {
+                    statusColors = next
+                }
+            }
+    }
+}
+
 @MainActor
 extension View {
-    /// Injects `Store` and all of its domain-scoped `ObservableObject` sub-stores into the SwiftUI environment.
+    /// Injects `Store`, all domain-scoped `ObservableObject` sub-stores, and reactive
+    /// `StatusColorPreferences` into the SwiftUI environment.
     func environmentObjects(from store: Store) -> some View {
-        environmentObject(store)
-            .environmentObject(store.usageStore)
-            .environmentObject(store.quotaStore)
-            .environmentObject(store.liveActivityStore)
-            .environmentObject(store.subscriptionStore)
-            .environmentObject(store.sessionExplorerStore)
-            .environmentObject(store.settingsStore)
+        StatusColorPreferencesInjector(
+            quotaStore: store.quotaStore,
+            content: environmentObject(store)
+                .environmentObject(store.usageStore)
+                .environmentObject(store.quotaStore)
+                .environmentObject(store.liveActivityStore)
+                .environmentObject(store.subscriptionStore)
+                .environmentObject(store.sessionExplorerStore)
+                .environmentObject(store.settingsStore)
+        )
     }
 }

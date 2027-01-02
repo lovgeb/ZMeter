@@ -149,3 +149,51 @@ enum PendingDeleteState {
         return true
     }
 }
+
+/// Mutually exclusive two-step confirmation state for `KeychainActionRowView`
+/// protecting both saved Keychain key removal and provider deletion.
+struct KeychainActionConfirmationGuard: Equatable, Sendable {
+    enum PendingAction: Equatable, Sendable {
+        case removeSavedKey
+        case removeProvider
+    }
+
+    private(set) var pendingAction: PendingAction?
+
+    mutating func requestKeyRemoval(hasSavedKey: Bool, canRemoveSavedKey: Bool, isBusy: Bool) {
+        guard hasSavedKey, canRemoveSavedKey, !isBusy else {
+            pendingAction = nil
+            return
+        }
+        pendingAction = .removeSavedKey
+    }
+
+    mutating func requestProviderRemoval(isBusy: Bool) {
+        guard !isBusy else {
+            pendingAction = nil
+            return
+        }
+        pendingAction = .removeProvider
+    }
+
+    mutating func cancel() {
+        pendingAction = nil
+    }
+
+    @discardableResult
+    mutating func confirm(_ action: PendingAction) -> Bool {
+        guard pendingAction == action else { return false }
+        pendingAction = nil
+        return true
+    }
+
+    mutating func sync(hasSavedKey: Bool, isBusy: Bool) {
+        if isBusy {
+            pendingAction = nil
+            return
+        }
+        if !hasSavedKey, pendingAction == .removeSavedKey {
+            pendingAction = nil
+        }
+    }
+}

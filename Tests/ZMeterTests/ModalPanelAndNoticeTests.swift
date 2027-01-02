@@ -63,6 +63,14 @@ final class ModalPanelAndNoticeTests: XCTestCase {
     }
 
     @MainActor
+    private func waitUntilAsync(timeout: TimeInterval = 1.0, condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+    }
+
+    @MainActor
     func testModalPanelCoordinatorSuspendsPopoverDismissalAcrossNestedAndThrowingPanels() throws {
         let store = try makeTestStore()
         var activationCount = 0
@@ -142,6 +150,40 @@ final class ModalPanelAndNoticeTests: XCTestCase {
         XCTAssertEqual(store.exportNotice?.url, exportedURL)
 
         waitUntil(timeout: 1.0) { store.exportNotice == nil }
+        XCTAssertNil(store.exportNotice)
+    }
+
+    @MainActor
+    func testCopyDiagnosticsSetsClipboardNoticeAndAutoDismissesWhenPopoverOpen() async throws {
+        let store = try makeTestStore()
+        store.exportNoticeDismissDelay = 0.08
+        store.isPopoverOpen = true
+
+        let bundle = await store.copyDiagnostics().value
+        XCTAssertFalse(bundle.isEmpty)
+        XCTAssertEqual(store.exportNotice?.destination, .clipboard(L("diagnostics")))
+
+        try await waitUntilAsync(timeout: 1.0) { store.exportNotice == nil }
+        XCTAssertNil(store.exportNotice)
+    }
+
+    @MainActor
+    func testCopyDiagnosticsDefersAutoDismissUntilPopoverOpens() async throws {
+        let store = try makeTestStore()
+        store.exportNoticeDismissDelay = 0.08
+        store.isPopoverOpen = false
+
+        let bundle = await store.copyDiagnostics().value
+        XCTAssertFalse(bundle.isEmpty)
+        XCTAssertEqual(store.exportNotice?.destination, .clipboard(L("diagnostics")))
+
+        try await Task.sleep(nanoseconds: 160_000_000)
+        XCTAssertEqual(store.exportNotice?.destination, .clipboard(L("diagnostics")))
+
+        store.isPopoverOpen = true
+        XCTAssertEqual(store.exportNotice?.destination, .clipboard(L("diagnostics")))
+
+        try await waitUntilAsync(timeout: 1.0) { store.exportNotice == nil }
         XCTAssertNil(store.exportNotice)
     }
 

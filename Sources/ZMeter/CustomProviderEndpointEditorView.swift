@@ -6,8 +6,13 @@ import ZMeterCore
 struct CustomProviderEndpointEditorView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Binding var draft: CustomProviderEndpointDraft
+    var hasAPIKey: Bool = false
     var isDisabled: Bool = false
     let onSubmit: () -> Void
+
+    private var readiness: CustomProviderEndpointReadiness {
+        draft.readiness(hasAPIKey: hasAPIKey)
+    }
 
     private var fieldBackground: Color {
         Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045)
@@ -15,6 +20,10 @@ struct CustomProviderEndpointEditorView: View {
 
     private var fieldBorder: Color {
         Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.09)
+    }
+
+    private var warningBorder: Color {
+        ZColor.warning(for: colorScheme).opacity(colorScheme == .dark ? 0.55 : 0.65)
     }
 
     var body: some View {
@@ -37,6 +46,10 @@ struct CustomProviderEndpointEditorView: View {
             primaryPathsRow
             usedPathField
             loopbackToggleRow
+
+            if let readinessMessage = readiness.inlineMessage() {
+                readinessBanner(message: readinessMessage)
+            }
         }
         .opacity(isDisabled ? 0.6 : 1)
         .disabled(isDisabled)
@@ -56,7 +69,8 @@ struct CustomProviderEndpointEditorView: View {
         labeledField(L("Endpoint URL")) {
             monospacedTextField(
                 placeholder: "https://gateway.example.com/v1/credits",
-                text: $draft.urlString
+                text: $draft.urlString,
+                isHighlighted: readiness.hasAnyEndpointInput && readiness.hasURLIssue
             )
         }
     }
@@ -106,12 +120,21 @@ struct CustomProviderEndpointEditorView: View {
     }
 
     private var primaryPathsRow: some View {
-        HStack(alignment: .top, spacing: 8) {
+        let highlightMissingPaths = readiness.hasAnyEndpointInput && readiness.isMissingValuePath
+        return HStack(alignment: .top, spacing: 8) {
             labeledField(L("Remaining Path")) {
-                monospacedTextField(placeholder: "data.remaining_usd", text: $draft.remainingPath)
+                monospacedTextField(
+                    placeholder: "data.remaining_usd",
+                    text: $draft.remainingPath,
+                    isHighlighted: highlightMissingPaths
+                )
             }
             labeledField(L("Limit Path")) {
-                monospacedTextField(placeholder: "data.limit_usd", text: $draft.limitPath)
+                monospacedTextField(
+                    placeholder: "data.limit_usd",
+                    text: $draft.limitPath,
+                    isHighlighted: highlightMissingPaths
+                )
             }
         }
     }
@@ -127,10 +150,32 @@ struct CustomProviderEndpointEditorView: View {
             Text(L("Allow local HTTP (localhost / 127.0.0.1)"))
                 .font(ZType.micro)
                 .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .toggleStyle(.switch)
-        .controlSize(.mini)
+        .toggleStyle(ZSwitchStyle())
         .padding(.top, 1)
+    }
+
+    private func readinessBanner(message: String) -> some View {
+        let warningColor = ZColor.warning(for: colorScheme)
+        let bannerShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        return HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(warningColor)
+                .padding(.top, 1)
+            Text(message)
+                .font(ZType.micro)
+                .foregroundStyle(warningColor)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(warningColor.opacity(colorScheme == .dark ? 0.12 : 0.10), in: bannerShape)
+        .overlay {
+            bannerShape.strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.36 : 0.30), lineWidth: 0.5)
+        }
     }
 
     private var presetBinding: Binding<CustomProviderEndpointPreset> {
@@ -158,7 +203,11 @@ struct CustomProviderEndpointEditorView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func monospacedTextField(placeholder: String, text: Binding<String>) -> some View {
+    private func monospacedTextField(
+        placeholder: String,
+        text: Binding<String>,
+        isHighlighted: Bool = false
+    ) -> some View {
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         return TextField(placeholder, text: text)
             .textFieldStyle(.plain)
@@ -169,38 +218,11 @@ struct CustomProviderEndpointEditorView: View {
             .padding(.vertical, 5.5)
             .background(fieldBackground, in: shape)
             .overlay {
-                shape.strokeBorder(fieldBorder, lineWidth: 0.5)
+                shape.strokeBorder(
+                    isHighlighted ? warningBorder : fieldBorder,
+                    lineWidth: isHighlighted ? 0.75 : 0.5
+                )
             }
-    }
-}
-
-struct CustomProviderVerifiedNoticeView: View {
-    @Environment(\.colorScheme) private var colorScheme
-    let notice: Store.QuotaStatusNotice
-
-    var body: some View {
-        if notice.kind == .success {
-            let positive = ZColor.positive(for: colorScheme)
-            let bannerShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-            HStack(alignment: .center, spacing: 5) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(positive)
-                Text(notice.message)
-                    .font(ZType.microMedium)
-                    .foregroundStyle(positive)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(positive.opacity(colorScheme == .dark ? 0.14 : 0.10), in: bannerShape)
-            .overlay {
-                bannerShape.strokeBorder(positive.opacity(colorScheme == .dark ? 0.30 : 0.24), lineWidth: 0.5)
-            }
-        } else {
-            CredentialStatusNoticeView(notice: notice)
-        }
     }
 }
 
@@ -217,6 +239,8 @@ extension ProvidersAndKeysSectionView {
         let inputValue = binding.wrappedValue
         let trimmedDraft = inputValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasKeychain = store.hasKeychainKey(forProvider: key)
+        let source = store.keySource(forProvider: key)
+        let hasAPIKey = !trimmedDraft.isEmpty || hasKeychain || source == .environment || source == .localConfig
         let keychainDisabled = store.isKeychainAccessDisabled
         let hasEndpointDraft = store.hasUnsavedCustomEndpointDraft(forProvider: key)
         let hasEnvVarDraft = store.hasUnsavedProviderEnvVarDraft(forProvider: key)
@@ -237,7 +261,7 @@ extension ProvidersAndKeysSectionView {
                 guard canSave else { return }
                 submitCustomProviderConfiguration(for: item)
             }
-            customProviderEndpointSection(for: item, canSave: canSave)
+            customProviderEndpointSection(for: item, hasAPIKey: hasAPIKey, canSave: canSave)
             customProviderActionRow(
                 for: item,
                 inputValue: inputValue,
@@ -260,11 +284,12 @@ extension ProvidersAndKeysSectionView {
     }
 
     @ViewBuilder
-    func customProviderEndpointSection(for item: ProviderListItem, canSave: Bool) -> some View {
+    func customProviderEndpointSection(for item: ProviderListItem, hasAPIKey: Bool, canSave: Bool) -> some View {
         CardHairline()
             .padding(.vertical, 1)
         CustomProviderEndpointEditorView(
             draft: customEndpointBinding(for: item.key),
+            hasAPIKey: hasAPIKey,
             isDisabled: store.isTestingAPIKey
         ) {
             guard canSave else { return }
@@ -290,11 +315,12 @@ extension ProvidersAndKeysSectionView {
         let hasEnvVarDraft = store.hasUnsavedProviderEnvVarDraft(forProvider: key)
         let envVarValid = isEnvVarDraftValid(for: key)
         let hasAnyDraft = hasKeyDraft || hasEndpointDraft || hasEnvVarDraft
-        let supportsProbe = endpointDraft.isConfiguredForPolling
         let source = store.keySource(forProvider: key)
         let keychainDisabled = store.isKeychainAccessDisabled
         let hasAPIKeyCredential = hasKeychain || source == .environment || source == .localConfig
-        let canTest = supportsProbe && (hasNonEmptyDraft || hasAPIKeyCredential) && !store.isTestingAPIKey
+        let readiness = endpointDraft.readiness(hasAPIKey: hasNonEmptyDraft || hasAPIKeyCredential)
+        let supportsProbe = readiness.isReadyForPolling
+        let canTest = readiness.isReadyForLiveProbe && !store.isTestingAPIKey
         let canSave = ((hasNonEmptyDraft && !keychainDisabled) || hasEndpointDraft || hasEnvVarDraft)
             && envVarValid && !store.isTestingAPIKey
 
@@ -316,15 +342,16 @@ extension ProvidersAndKeysSectionView {
             testTitle: (hasNonEmptyDraft || hasEndpointDraft) ? L("Test draft") : L("Test"),
             canTest: canTest,
             isTestingConnection: store.isTestingKeyTarget("provider-test:\(key)"),
-            onTest: supportsProbe
-                ? {
-                    store.testCustomProviderEndpoint(
-                        forProvider: key,
-                        draft: endpointDraft,
-                        overrideAPIKey: hasNonEmptyDraft ? trimmedDraft : nil
-                    )
-                }
-                : nil,
+            testHelpText: readiness.inlineMessage(),
+            onTest: {
+                guard readiness.isReadyForLiveProbe else { return }
+                store.testCustomProviderEndpoint(
+                    forProvider: key,
+                    draft: endpointDraft,
+                    overrideAPIKey: hasNonEmptyDraft ? trimmedDraft : nil
+                )
+            },
+            removeConfirmationPrompt: hasKeychain ? L("Remove provider and saved key?") : L("Remove provider?"),
             onRemove: onRemove
         )
     }

@@ -4,7 +4,7 @@ import XCTest
 @testable import ZMeterCore
 
 final class QuotaOrderingAndVisibilityTests: XCTestCase {
-    private let fixedNow = Date(timeIntervalSince1970: 1_770_000_000)
+    let fixedNow = Date(timeIntervalSince1970: 1_770_000_000)
 
     func makeQuota(
         provider: String,
@@ -75,6 +75,10 @@ extension QuotaOrderingAndVisibilityTests {
         XCTAssertEqual(decoded.todayCardProviderKeys, ["copilot"])
         XCTAssertEqual(decoded.hiddenProviderKeys, ["codex"])
         XCTAssertTrue(decoded.hiddenMetricLabels.isEmpty)
+        XCTAssertFalse(decoded.popoverOverviewEnabled)
+        XCTAssertEqual(decoded.popoverOverviewStyle, .bars)
+        XCTAssertEqual(decoded.providerSortMode, .defaultOrder)
+        XCTAssertTrue(decoded.restWhenEmptyProviderKeys.isEmpty)
     }
 
     func testHiddenMetricLabelsRoundTripSanitizationAndRemoveAccountCleanup() throws {
