@@ -41,6 +41,11 @@ public final class SessionIndexScanner: @unchecked Sendable {
         let didChange: Bool
     }
 
+    private struct ColdSessionsCache {
+        let generation: UInt64
+        let sortedSessions: [IndexedSession]
+    }
+
     private let queue = DispatchQueue(label: "zmeter.session.index", qos: .utility)
     private let lock = NSLock()
     private let customClaudeRoots: [URL]?
@@ -52,10 +57,12 @@ public final class SessionIndexScanner: @unchecked Sendable {
     private var t3Store: T3SessionIndexStore
     private var cachedPricingFingerprint: String?
     private var cachedSessions: [IndexedSession]?
+    private var cachedColdSessions: ColdSessionsCache?
     private var lastT3Sessions: [IndexedSession] = []
     private var storedLastScanStats = SessionIndexScanStats()
     private var storedLastT3Metrics = T3SessionScanMetrics()
     private var storedSessionRebuildCount = 0
+    private var storedColdSessionRebuildCount = 0
     let dates = ReaderDateParsers()
 
     var nowProvider: () -> Date = Date.init
@@ -102,6 +109,12 @@ public final class SessionIndexScanner: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return storedSessionRebuildCount
+    }
+
+    var coldSessionRebuildCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedColdSessionRebuildCount
     }
 
     var lastT3Metrics: T3SessionScanMetrics {
@@ -161,6 +174,10 @@ public final class SessionIndexScanner: @unchecked Sendable {
         )
         let t3Result = loadT3Sessions(request: t3Request, stats: &stats)
 
+        if syncResult.timeZoneChanged {
+            cachedColdSessions = nil
+        }
+
         let allSessions: [IndexedSession]
         if let cachedSessions, !syncResult.didChange, !t3Result.didChange, !syncResult.timeZoneChanged {
             allSessions = cachedSessions
@@ -186,6 +203,9 @@ public final class SessionIndexScanner: @unchecked Sendable {
     ) -> IncrementalSessionSyncResult {
         let pricingChanged = cachedPricingFingerprint != nil && cachedPricingFingerprint != pricingFingerprint
         cachedPricingFingerprint = pricingFingerprint
+        if pricingChanged {
+            cachedColdSessions = nil
+        }
 
         let request = IncrementalSessionSyncRequest(
             now: now,
@@ -240,18 +260,82 @@ extension SessionIndexScanner {
     }
 
     func collectAllSessions(t3Sessions: [IndexedSession]) -> [IndexedSession] {
+        let coldSessions = sortedColdSessions()
+        var activeSessions: [IndexedSession] = []
+        activeSessions.reserveCapacity(store.hotCount + t3Sessions.count)
+        store.forEachHotEntry { _, entry in
+            if let session = entry.session {
+                activeSessions.append(session)
+            }
+        }
+        activeSessions.append(contentsOf: t3Sessions)
+        activeSessions.sort(by: Self.isOrderedBefore)
+        return Self.mergeSortedSessions(coldSessions, activeSessions)
+    }
+
+    private func sortedColdSessions() -> [IndexedSession] {
+        let currentGeneration = store.coldGeneration
+        if let cachedColdSessions, cachedColdSessions.generation == currentGeneration {
+            return cachedColdSessions.sortedSessions
+        }
+        var coldSessions: [IndexedSession] = []
+        coldSessions.reserveCapacity(store.coldCount)
+        store.forEachColdEntry { _, entry in
+            if let session = entry.session {
+                coldSessions.append(session)
+            }
+        }
+        coldSessions.sort(by: Self.isOrderedBefore)
+        cachedColdSessions = ColdSessionsCache(generation: currentGeneration, sortedSessions: coldSessions)
+        storedColdSessionRebuildCount += 1
+        return coldSessions
+    }
+
+    private static func isOrderedBefore(_ lhs: IndexedSession, _ rhs: IndexedSession) -> Bool {
+        if lhs.startedAt != rhs.startedAt { return lhs.startedAt > rhs.startedAt }
+        return lhs.id < rhs.id
+    }
+
+    private static func mergeSortedSessions(
+        _ lhs: [IndexedSession],
+        _ rhs: [IndexedSession]
+    ) -> [IndexedSession] {
+        if lhs.isEmpty { return rhs }
+        if rhs.isEmpty { return lhs }
+        var merged: [IndexedSession] = []
+        merged.reserveCapacity(lhs.count + rhs.count)
+        var leftIndex = 0
+        var rightIndex = 0
+        while leftIndex < lhs.count, rightIndex < rhs.count {
+            if isOrderedBefore(lhs[leftIndex], rhs[rightIndex]) {
+                merged.append(lhs[leftIndex])
+                leftIndex += 1
+            } else {
+                merged.append(rhs[rightIndex])
+                rightIndex += 1
+            }
+        }
+        if leftIndex < lhs.count {
+            merged.append(contentsOf: lhs[leftIndex...])
+        }
+        if rightIndex < rhs.count {
+            merged.append(contentsOf: rhs[rightIndex...])
+        }
+        return merged
+    }
+
+    func fullReferenceSessions() -> [IndexedSession] {
+        lock.lock()
+        defer { lock.unlock() }
         var sessions: [IndexedSession] = []
-        sessions.reserveCapacity(store.count + t3Sessions.count)
+        sessions.reserveCapacity(store.count + lastT3Sessions.count)
         store.forEachEntry { _, entry in
             if let session = entry.session {
                 sessions.append(session)
             }
         }
-        sessions.append(contentsOf: t3Sessions)
-        sessions.sort { lhs, rhs in
-            if lhs.startedAt != rhs.startedAt { return lhs.startedAt > rhs.startedAt }
-            return lhs.id < rhs.id
-        }
+        sessions.append(contentsOf: lastT3Sessions)
+        sessions.sort(by: Self.isOrderedBefore)
         return sessions
     }
 }
