@@ -221,9 +221,9 @@ private extension ComparePerformanceAndMemoizationTests {
     func legacyDayKeys(for range: ComparisonDateRange, calendar: Calendar) -> [String] {
         let parsers = ReaderDateParsers()
         parsers.syncTimeZone(calendar.timeZone)
-        let parsedStart = parsers.parseISO8601OrDay(range.startKey)
-        let parsedEnd = parsers.parseISO8601OrDay(range.endKey)
-        guard let startDate = parsedStart, let endDate = parsedEnd else {
+        let startDate = parsers.parseISO8601OrDay(range.startKey)
+        let endDate = parsers.parseISO8601OrDay(range.endKey)
+        guard let startDate, let endDate else {
             return range.startKey == range.endKey ? [range.startKey] : [range.startKey, range.endKey]
         }
         let startDay = calendar.startOfDay(for: startDate)
@@ -240,12 +240,8 @@ private extension ComparePerformanceAndMemoizationTests {
         return keys.isEmpty ? [range.startKey] : keys
     }
 
-    func makeSynthetic365DayDataset(
-        dayCount: Int,
-        projectCount: Int,
-        branchesPerProject: Int
-    ) -> (GraphJSON, ProjectUsageSummary) {
-        let anchorDate = DateComponents(
+    func syntheticAnchorDate() -> Date {
+        DateComponents(
             calendar: utcCalendar,
             timeZone: utcCalendar.timeZone,
             year: 2026,
@@ -253,6 +249,14 @@ private extension ComparePerformanceAndMemoizationTests {
             day: 30,
             hour: 12
         ).date ?? Date(timeIntervalSince1970: 1_798_632_000)
+    }
+
+    func makeSynthetic365DayDataset(
+        dayCount: Int,
+        projectCount: Int,
+        branchesPerProject: Int
+    ) -> (GraphJSON, ProjectUsageSummary) {
+        let anchorDate = syntheticAnchorDate()
 
         let projects = (0 ..< projectCount).compactMap { idx in
             ProjectPathSanitizer.sanitize("/Users/dev/work/project-\(idx)")
@@ -267,10 +271,33 @@ private extension ComparePerformanceAndMemoizationTests {
         for dayOffset in 0 ..< dayCount {
             guard let date = utcCalendar.date(byAdding: .day, value: -dayOffset, to: anchorDate) else { continue }
             let dayKey = ComparisonDateRange.formatDayKey(for: date, calendar: utcCalendar)
-            let contribution = makeSyntheticContribution(dayKey: dayKey, dayOffset: dayOffset)
-            totalTokens += contribution.totals.tokens
-            contributions.append(contribution)
-            recordSyntheticProjectUsage(into: &projectUsage, projects: projects, branches: branches, dayKey: dayKey)
+            let tokens = GraphJSON.TokenBreakdown(
+                input: 10000 + dayOffset * 10,
+                output: 5000,
+                cacheRead: 20000,
+                cacheWrite: 1000,
+                reasoning: 0
+            )
+            let row = GraphJSON.ClientRow(
+                client: "claude",
+                modelId: "claude-sonnet-4-6",
+                tokens: tokens,
+                cost: 12.50
+            )
+            totalTokens += tokens.total
+            contributions.append(
+                GraphJSON.Contribution(
+                    date: dayKey,
+                    totals: GraphJSON.Totals(tokens: tokens.total, messages: 25, cost: 12.50),
+                    clients: [row]
+                )
+            )
+            recordSyntheticProjectDay(
+                into: &projectUsage,
+                projects: projects,
+                branches: branches,
+                dayKey: dayKey
+            )
         }
 
         let graph = GraphJSON(
@@ -280,28 +307,7 @@ private extension ComparePerformanceAndMemoizationTests {
         return (graph, projectUsage)
     }
 
-    func makeSyntheticContribution(dayKey: String, dayOffset: Int) -> GraphJSON.Contribution {
-        let tokens = GraphJSON.TokenBreakdown(
-            input: 10000 + dayOffset * 10,
-            output: 5000,
-            cacheRead: 20000,
-            cacheWrite: 1000,
-            reasoning: 0
-        )
-        let row = GraphJSON.ClientRow(
-            client: "claude",
-            modelId: "claude-sonnet-4-6",
-            tokens: tokens,
-            cost: 12.50
-        )
-        return GraphJSON.Contribution(
-            date: dayKey,
-            totals: GraphJSON.Totals(tokens: tokens.total, messages: 25, cost: 12.50),
-            clients: [row]
-        )
-    }
-
-    func recordSyntheticProjectUsage(
+    func recordSyntheticProjectDay(
         into projectUsage: inout ProjectUsageSummary,
         projects: [ProjectIdentity],
         branches: [String],

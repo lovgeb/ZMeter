@@ -9,32 +9,15 @@ struct KeychainAccessSectionView: View {
     var body: some View {
         SettingsGroupCard(L("KEYCHAIN ACCESS")) {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .center, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("Disable Keychain access"))
-                            .font(ZType.rowTitle)
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        Text(L("Skip macOS Keychain and use environment variables or local config"))
-                            .font(ZType.micro)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 6)
-                    Toggle(
-                        "",
-                        isOn: Binding(
-                            get: { store.isKeychainAccessDisabled },
-                            set: { store.setDisableKeychainAccess($0) }
-                        )
-                    )
-                    .labelsHidden()
-                    .toggleStyle(ZSwitchStyle())
-                    .disabled(store.hasKeychainEnvironmentOverride)
-                    .fixedSize()
-                }
-                .hoverRowHighlight()
-                .accessibilityElement(children: .combine)
+                SettingsToggleRow(
+                    title: L("Disable Keychain access"),
+                    subtitle: L("Skip macOS Keychain and use environment variables or local config"),
+                    isOn: Binding(
+                        get: { store.isKeychainAccessDisabled },
+                        set: { store.setDisableKeychainAccess($0) }
+                    ),
+                    isDisabled: store.hasKeychainEnvironmentOverride
+                )
 
                 if store.hasKeychainEnvironmentOverride {
                     Text(L("Overridden by ZMETER_DISABLE_KEYCHAIN_ACCESS environment variable"))

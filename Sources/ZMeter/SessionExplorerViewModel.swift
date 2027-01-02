@@ -44,7 +44,7 @@ final class SessionExplorerViewModel: ObservableObject {
     private var lastAppliedQuery: SessionQuery?
     private var lastAppliedComparisonKey: ComparisonCacheKey?
 
-    private struct QueryCriteria: Equatable {
+    fileprivate struct QueryCriteria: Equatable {
         var datePreset: SessionExplorerDatePreset = .all
         var selectedAgentID: String?
         var selectedModelID: String?
@@ -54,7 +54,7 @@ final class SessionExplorerViewModel: ObservableObject {
         var sortAscending = false
     }
 
-    private struct ComparisonCriteria: Equatable {
+    fileprivate struct ComparisonCriteria: Equatable {
         var mode: SessionExplorerMode
         var rangeA: ComparisonDateRange
         var rangeB: ComparisonDateRange

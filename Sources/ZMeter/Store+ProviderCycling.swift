@@ -5,37 +5,7 @@ import ZMeterCore
 extension Store {
     @discardableResult
     func setCycleProviderHotkey(_ hotkey: GlobalHotkey?) -> Bool {
-        let sanitized: GlobalHotkey?
-        if let hotkey {
-            guard let valid = hotkey.sanitized else {
-                return false
-            }
-            sanitized = valid
-        } else {
-            sanitized = nil
-        }
-
-        if let sanitized, sanitized == quotaSettings.globalHotkey {
-            onGlobalHotkeyCaptureChange?(false)
-            cycleProviderHotkeyState = .conflict(
-                rejected: sanitized,
-                retained: quotaSettings.cycleProviderHotkey,
-                status: GlobalHotkeyManager.conflictStatus
-            )
-            return false
-        }
-
-        if let onCycleProviderHotkeyCommit {
-            guard onCycleProviderHotkeyCommit(sanitized) else {
-                return false
-            }
-        }
-
-        var next = quotaSettings
-        next.setCycleProviderHotkey(sanitized)
-        applyQuotaSettings(next)
-        onCycleProviderHotkeyChange?(quotaSettings.cycleProviderHotkey)
-        return true
+        commitHotkey(hotkey, for: .cycleProvider)
     }
 
     @discardableResult

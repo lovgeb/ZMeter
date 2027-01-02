@@ -21,7 +21,7 @@ enum ProjectPeriodAggregator {
         let model: String
     }
 
-    private struct CostRateAccumulator {
+    struct CostRateAccumulator {
         var tokens = 0
         var costUSD: Double = 0
 

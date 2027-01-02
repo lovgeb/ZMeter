@@ -230,24 +230,13 @@ private extension SpendBudgetSettingsSection {
     }
 
     private func budgetNotificationsRow() -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            Text(L("Budget notifications"))
-                .font(ZType.rowTitle)
-                .foregroundStyle(.primary)
-            Spacer(minLength: 6)
-            Toggle(
-                "",
-                isOn: Binding(
-                    get: { store.spendBudgetNotificationsEnabled },
-                    set: { store.setSpendBudgetNotificationsEnabled($0) }
-                )
+        SettingsToggleRow(
+            title: L("Budget notifications"),
+            isOn: Binding(
+                get: { store.spendBudgetNotificationsEnabled },
+                set: { store.setSpendBudgetNotificationsEnabled($0) }
             )
-            .labelsHidden()
-            .toggleStyle(ZSwitchStyle())
-            .fixedSize()
-        }
-        .hoverRowHighlight()
-        .accessibilityElement(children: .combine)
+        )
     }
 
     private func currencyCapTextField(
@@ -257,8 +246,7 @@ private extension SpendBudgetSettingsSection {
         accessibilityLabel: String? = nil,
         onSubmit: @escaping () -> Void
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        return HStack(spacing: 3) {
+        HStack(spacing: 3) {
             Text(symbol)
                 .font(ZType.micro.monospacedDigit())
                 .foregroundStyle(.secondary)
@@ -271,20 +259,7 @@ private extension SpendBudgetSettingsSection {
                 .onSubmit(onSubmit)
         }
         .frame(width: 82)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 4)
-        .background(
-            colorScheme == .dark
-                ? Color.black.opacity(0.32)
-                : Color.primary.opacity(0.05),
-            in: shape
-        )
-        .overlay {
-            shape.strokeBorder(
-                Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10),
-                lineWidth: 0.5
-            )
-        }
+        .settingsMonospacedFieldChrome(horizontalPadding: 7)
     }
 
     private func agentCapRow(agentKey: String, capUSD: Double) -> some View {

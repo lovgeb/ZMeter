@@ -20,13 +20,19 @@ extension ComparisonDateRange {
         )
     }
 
+    private struct DayKeyComponents {
+        let year: Int
+        let month: Int
+        let day: Int
+    }
+
     static func parseDate(_ string: String, calendar: Calendar) -> Date? {
         let gregorian = gregorianCalendar(for: calendar)
         if let components = parseTenCharDayKeyComponents(string) {
             let maxDay = daysInMonth(year: components.year, month: components.month)
-            guard components.month >= 1, components.month <= 12, components.day >= 1, components.day <= maxDay else {
-                return nil
-            }
+            let validMonth = components.month >= 1 && components.month <= 12
+            let validDay = components.day >= 1 && components.day <= maxDay
+            guard validMonth, validDay else { return nil }
             var dateComponents = DateComponents()
             dateComponents.calendar = gregorian
             dateComponents.timeZone = gregorian.timeZone
@@ -71,16 +77,13 @@ extension ComparisonDateRange {
             zero &+ UInt8(day / 10),
             zero &+ UInt8(day % 10)
         ]
-        return String(bytes: bytes, encoding: .utf8) ?? String(format: "%04d-%02d-%02d", year, month, day)
+        guard let decoded = String(bytes: bytes, encoding: .utf8) else {
+            return String(format: "%04d-%02d-%02d", year, month, day)
+        }
+        return decoded
     }
 
-    private struct ParsedDayKey {
-        let year: Int
-        let month: Int
-        let day: Int
-    }
-
-    private static func parseTenCharDayKeyComponents(_ string: String) -> ParsedDayKey? {
+    private static func parseTenCharDayKeyComponents(_ string: String) -> DayKeyComponents? {
         let utf8 = string.utf8
         guard utf8.count == 10 else { return nil }
         var bytes: [UInt8] = []
@@ -88,23 +91,17 @@ extension ComparisonDateRange {
         for byte in utf8 {
             bytes.append(byte)
         }
-        guard bytes[4] == 45, bytes[7] == 45 else { return nil }
-        let parsedYear = parseDigits(bytes, start: 0, count: 4)
-        let parsedMonth = parseDigits(bytes, start: 5, count: 2)
-        let parsedDay = parseDigits(bytes, start: 8, count: 2)
-        guard let year = parsedYear, let month = parsedMonth, let day = parsedDay else {
-            return nil
-        }
-        return ParsedDayKey(year: year, month: month, day: day)
+        guard bytes[4] == 45, bytes[7] == 45,
+              let yearHigh = parseTwoDigits(bytes[0], bytes[1]),
+              let yearLow = parseTwoDigits(bytes[2], bytes[3]),
+              let month = parseTwoDigits(bytes[5], bytes[6]),
+              let day = parseTwoDigits(bytes[8], bytes[9]) else { return nil }
+        return DayKeyComponents(year: yearHigh * 100 + yearLow, month: month, day: day)
     }
 
-    private static func parseDigits(_ bytes: [UInt8], start: Int, count: Int) -> Int? {
-        var value = 0
-        for offset in 0 ..< count {
-            guard let digit = asciiDigit(bytes[start + offset]) else { return nil }
-            value = value * 10 + digit
-        }
-        return value
+    private static func parseTwoDigits(_ tens: UInt8, _ ones: UInt8) -> Int? {
+        guard let high = asciiDigit(tens), let low = asciiDigit(ones) else { return nil }
+        return high * 10 + low
     }
 
     private static func asciiDigit(_ byte: UInt8) -> Int? {

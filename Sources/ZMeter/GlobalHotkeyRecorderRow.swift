@@ -86,11 +86,8 @@ struct GlobalHotkeyRecorderRow: View {
     @ViewBuilder
     private func inlineFeedbackView() -> some View {
         if isCapturing, let validationError, let message = validationMessage(for: validationError) {
-            feedbackStrip(
-                message: message,
-                tint: ZColor.warning(for: colorScheme)
-            )
-            .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
+            feedbackStrip(message: message)
+                .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
         } else if case let .conflict(rejected, retained, _) = registrationState {
             let rejectedLabel = layoutResolver.displayString(for: rejected)
             let message = if let retained {
@@ -110,8 +107,7 @@ struct GlobalHotkeyRecorderRow: View {
             }
             feedbackStrip(
                 message: message,
-                trailingCaption: layoutCaption,
-                tint: ZColor.warning(for: colorScheme)
+                trailingCaption: layoutCaption
             )
             .transition(ZMotion.shouldReduce(reduceMotion) ? .identity : .opacity)
         }
@@ -249,31 +245,20 @@ private extension GlobalHotkeyRecorderRow {
     func feedbackStrip(
         message: String,
         trailingCaption: String? = nil,
-        tint: Color
+        tone: SettingsInlineNoticeTone = .warning
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        return HStack(alignment: .top, spacing: 6) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(tint)
-                .padding(.top, 1)
-            Text(message)
-                .font(ZType.micro)
-                .foregroundStyle(tint)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
+        SettingsInlineNoticeStrip(
+            tone: tone,
+            iconName: "exclamationmark.triangle.fill",
+            title: message,
+            statusColors: quotaStore.quotaSettings.statusColors
+        ) {
             if let trailingCaption {
                 Text(trailingCaption)
                     .font(ZType.micro)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(tint.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
-        .overlay {
-            shape.strokeBorder(tint.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5)
         }
     }
 

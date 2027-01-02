@@ -51,9 +51,9 @@ extension PeriodComparisonEngineTests {
         calendar: Calendar,
         parsers: ReaderDateParsers
     ) -> [String] {
-        let parsedStart = parsers.parseISO8601OrDay(range.startKey)
-        let parsedEnd = parsers.parseISO8601OrDay(range.endKey)
-        guard let startDate = parsedStart, let endDate = parsedEnd else {
+        let startDate = parsers.parseISO8601OrDay(range.startKey)
+        let endDate = parsers.parseISO8601OrDay(range.endKey)
+        guard let startDate, let endDate else {
             return range.startKey == range.endKey ? [range.startKey] : [range.startKey, range.endKey]
         }
         let startDay = calendar.startOfDay(for: startDate)

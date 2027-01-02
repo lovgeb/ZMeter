@@ -238,31 +238,18 @@ struct KeepAwakeSettingsSection: View {
     }
 
     private func cooldownRow(isAutomatic: Bool) -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            Text(L("Cooldown"))
-                .font(ZType.rowTitle)
-                .foregroundStyle(isAutomatic ? .primary : .secondary)
-            Spacer(minLength: 6)
-            Picker(
-                L("Cooldown"),
-                selection: Binding(
-                    get: { store.quotaSettings.keepAwakeCooldownMinutes },
-                    set: { store.setKeepAwakeCooldownMinutes($0) }
-                )
-            ) {
-                ForEach(QuotaDisplaySettings.keepAwakeCooldownPresets, id: \.self) { minutes in
-                    Text(KeepAwakePresentation.cooldownLabel(minutes: minutes)).tag(minutes)
-                }
+        SettingsMenuPickerRow(
+            title: L("Cooldown"),
+            selection: Binding(
+                get: { store.quotaSettings.keepAwakeCooldownMinutes },
+                set: { store.setKeepAwakeCooldownMinutes($0) }
+            ),
+            isDisabled: !isAutomatic
+        ) {
+            ForEach(QuotaDisplaySettings.keepAwakeCooldownPresets, id: \.self) { minutes in
+                Text(KeepAwakePresentation.cooldownLabel(minutes: minutes)).tag(minutes)
             }
-            .pickerStyle(.menu)
-            .labelsHidden()
-            .controlSize(.small)
-            .fixedSize()
-            .disabled(!isAutomatic)
-            .opacity(isAutomatic ? 1.0 : 0.45)
         }
-        .hoverRowHighlight()
-        .accessibilityElement(children: .combine)
     }
 
     private func preventDisplaySleepRow(isOff: Bool) -> some View {

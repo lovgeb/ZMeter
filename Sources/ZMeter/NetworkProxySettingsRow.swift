@@ -83,27 +83,11 @@ struct NetworkProxySettingsRow: View {
     }
 
     private func proxyTextField() -> some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        return TextField("http://127.0.0.1:7890", text: $proxyInput)
+        TextField("http://127.0.0.1:7890", text: $proxyInput)
             .textFieldStyle(.plain)
             .font(.system(size: 11, weight: .regular, design: .monospaced))
             .frame(maxWidth: .infinity)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                colorScheme == .dark
-                    ? Color.black.opacity(0.32)
-                    : Color.primary.opacity(0.05),
-                in: shape
-            )
-            .overlay {
-                shape.strokeBorder(
-                    validationError != nil
-                        ? ZColor.warning(for: colorScheme).opacity(0.65)
-                        : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10),
-                    lineWidth: validationError != nil ? 0.75 : 0.5
-                )
-            }
+            .settingsMonospacedFieldChrome(isWarning: validationError != nil)
             .onChange(of: proxyInput) { _ in
                 if validationError != nil {
                     validationError = nil

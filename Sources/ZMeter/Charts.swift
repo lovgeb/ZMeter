@@ -221,18 +221,18 @@ final class AgentIconStore: ObservableObject {
 
     @Published private(set) var revision: UInt64 = 0
     @Published private(set) var invalidationGeneration: UInt64 = 0
-
+    let notifications = AgentIconNotificationCenter()
     private nonisolated init() {}
 
-    fileprivate func notifyIconLoaded() {
+    func bumpRevision() {
         revision &+= 1
     }
 
-    fileprivate func notifyInvalidated() {
+    func bumpInvalidationGeneration() {
         invalidationGeneration &+= 1
     }
 
-    fileprivate func resetForTesting() {
+    func resetCountersForTesting() {
         revision = 0
         invalidationGeneration = 0
     }
@@ -350,7 +350,7 @@ enum AgentIcon {
                         let waiters = Self.pendingAssetClients.removeValue(forKey: resolvedID) ?? []
                         if let trimmed {
                             Self.assetCache[resolvedID] = trimmed
-                            AgentIconStore.shared.notifyIconLoaded()
+                            AgentIconStore.shared.notifyIconLoaded(forKey: resolvedID)
                         } else {
                             Self.assetMissing.insert(resolvedID)
                             for waiterID in waiters {
@@ -383,7 +383,7 @@ enum AgentIcon {
                     Self.inFlightApps.remove(clientID)
                     if let image {
                         Self.appCache[clientID] = image
-                        AgentIconStore.shared.notifyIconLoaded()
+                        AgentIconStore.shared.notifyIconLoaded(forKey: clientID)
                     } else {
                         Self.appMissing.insert(clientID)
                     }
@@ -405,15 +405,15 @@ enum AgentIcon {
         let uniqueClientIDs = deduplicatedClientIDs(clientIDs)
         guard !uniqueClientIDs.isEmpty else { return }
 
-        var didAddImage = false
+        var loadedKeys: [String] = []
         let assetsToLoad = uncachedAssetIDs(for: uniqueClientIDs)
         if !assetsToLoad.isEmpty {
             let assetGeneration = assetCacheGeneration
             let customAssetLoader = assetLoader
             let loadedAssets = await loadAssetsOnQueue(assetsToLoad, customLoader: customAssetLoader)
             guard assetGeneration == assetCacheGeneration else { return }
-            if applyLoadedAssets(loadedAssets) {
-                didAddImage = true
+            for resolvedID in applyLoadedAssets(loadedAssets) {
+                loadedKeys.append(resolvedID)
             }
         }
 
@@ -422,13 +422,13 @@ enum AgentIcon {
             let generation = appCacheGeneration
             let customAppLoader = appIconLoader
             let loadedApps = await loadAppsOnQueue(appsToLoad, customLoader: customAppLoader)
-            if generation == appCacheGeneration, applyLoadedApps(loadedApps) {
-                didAddImage = true
+            if generation == appCacheGeneration {
+                loadedKeys.append(contentsOf: applyLoadedApps(loadedApps))
             }
         }
 
-        if didAddImage {
-            AgentIconStore.shared.notifyIconLoaded()
+        if !loadedKeys.isEmpty {
+            AgentIconStore.shared.notifyIconsLoaded(forKeys: loadedKeys)
         }
     }
 
@@ -438,15 +438,15 @@ enum AgentIcon {
         let uniqueClientIDs = deduplicatedClientIDs(clientIDs)
         guard !uniqueClientIDs.isEmpty else { return }
 
-        var didAddImage = false
+        var loadedKeys: [String] = []
         let assetsToLoad = uncachedAssetIDs(for: uniqueClientIDs)
         if !assetsToLoad.isEmpty {
             let customAssetLoader = assetLoader
             let loadedAssets: [(String, TrimmedAsset?)] = queue.sync {
                 Self.loadAssetsBatch(assetsToLoad, customLoader: customAssetLoader)
             }
-            if applyLoadedAssets(loadedAssets) {
-                didAddImage = true
+            for resolvedID in applyLoadedAssets(loadedAssets) {
+                loadedKeys.append(resolvedID)
             }
         }
 
@@ -457,13 +457,13 @@ enum AgentIcon {
             let loadedApps: [(String, NSImage?)] = queue.sync {
                 Self.loadAppsBatch(appsToLoad, customLoader: customAppLoader)
             }
-            if generation == appCacheGeneration, applyLoadedApps(loadedApps) {
-                didAddImage = true
+            if generation == appCacheGeneration {
+                loadedKeys.append(contentsOf: applyLoadedApps(loadedApps))
             }
         }
 
-        if didAddImage {
-            AgentIconStore.shared.notifyIconLoaded()
+        if !loadedKeys.isEmpty {
+            AgentIconStore.shared.notifyIconsLoaded(forKeys: loadedKeys)
         }
     }
 
@@ -500,33 +500,33 @@ enum AgentIcon {
         }
     }
 
-    private static func applyLoadedAssets(_ loadedAssets: [(String, TrimmedAsset?)]) -> Bool {
-        var didAddImage = false
+    private static func applyLoadedAssets(_ loadedAssets: [(String, TrimmedAsset?)]) -> [String] {
+        var loadedKeys: [String] = []
         for (resolvedID, trimmed) in loadedAssets {
             inFlightAssets.remove(resolvedID)
             pendingAssetClients.removeValue(forKey: resolvedID)
             if let trimmed {
                 assetCache[resolvedID] = trimmed
-                didAddImage = true
+                loadedKeys.append(resolvedID)
             } else {
                 assetMissing.insert(resolvedID)
             }
         }
-        return didAddImage
+        return loadedKeys
     }
 
-    private static func applyLoadedApps(_ loadedApps: [(String, NSImage?)]) -> Bool {
-        var didAddImage = false
+    private static func applyLoadedApps(_ loadedApps: [(String, NSImage?)]) -> [String] {
+        var loadedKeys: [String] = []
         for (clientID, image) in loadedApps {
             inFlightApps.remove(clientID)
             if let image {
                 appCache[clientID] = image
-                didAddImage = true
+                loadedKeys.append(clientID)
             } else {
                 appMissing.insert(clientID)
             }
         }
-        return didAddImage
+        return loadedKeys
     }
 
     private nonisolated static func loadAssetsOnQueue(
@@ -839,7 +839,7 @@ struct AgentIconView: View {
     var ringColor: Color?
 
     @Environment(\.colorScheme) private var colorScheme
-    @ObservedObject private var iconStore = AgentIconStore.shared
+    @State private var subscriptionState = AgentIconSubscriptionState()
 
     /// Every variant renders inside the same size×size circle so mixed
     /// sources (brand SVG, app icon, initials) keep one shape and weight.
@@ -848,7 +848,7 @@ struct AgentIconView: View {
         let resolvedID = AgentIcon.assetID(for: clientID)
         let isAntigravityCLI = clientID == "antigravity-cli"
         let showCLIBadge = isAntigravityCLI && size >= 18
-        let loadTaskID = "\(clientID)#\(iconStore.invalidationGeneration)"
+        _ = subscriptionState.revision
         return ZStack {
             if let asset = AgentIcon.cachedAsset(clientID) {
                 if AgentBrand.mono.contains(resolvedID) {
@@ -929,9 +929,9 @@ struct AgentIconView: View {
             }
         }
         .frame(width: size, height: size)
-        .task(id: loadTaskID) {
-            AgentIcon.requestLoad(for: clientID)
-        }
+        // Subscribe only to this icon's keyed channel and cache invalidations
+        // while triggering `.task(id:)` reload on invalidation generation changes.
+        .agentIconNotifications(for: clientID, state: $subscriptionState)
     }
 }
 
@@ -1244,70 +1244,33 @@ struct StackedBars: View {
     var onSelectDay: ((DayContribution) -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var callbacks = StackedBarsCallbacks()
+    @State private var widthBox = StackedBarsWidthBox()
 
     var body: some View {
-        GeometryReader { geo in
-            let maxTotal = max(days.map(\.totalTokens).max() ?? 0, 1)
-            HStack(alignment: .bottom, spacing: 2) {
-                ForEach(days) { day in
-                    let barHeight = day.totalTokens > 0
-                        ? min(geo.size.height, max(2, CGFloat(day.totalTokens) / CGFloat(maxTotal) * geo.size.height))
-                        : 0
-                    let slices = Self.layoutSegments(day.segments, totalBarHeight: barHeight)
-                    let isHovered = hoveredDayDate == day.date
-
-                    ZStack(alignment: .bottom) {
-                        if isHovered {
-                            RoundedRectangle(cornerRadius: 3)
-                                .strokeBorder(
-                                    Color.primary.opacity(colorScheme == .dark ? 0.85 : 0.70),
-                                    lineWidth: 1.25
-                                )
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                        VStack(spacing: 1) {
-                            // slices are ordered largest/primary-first; reversed puts
-                            // the biggest slice at the bottom and any tail cap at top
-                            ForEach(slices.reversed()) { slice in
-                                let sliceOpacity: Double = {
-                                    guard let highlightedSeries else { return 1.0 }
-                                    return (!slice.isTail && slice.model == highlightedSeries) ? 1.0 : 0.22
-                                }()
-                                RoundedRectangle(cornerRadius: 1.5)
-                                    .fill(sliceColor(slice))
-                                    .overlay {
-                                        RoundedRectangle(cornerRadius: 1.5)
-                                            .strokeBorder(sliceBorder(slice), lineWidth: 0.5)
-                                    }
-                                    .frame(height: slice.height)
-                                    .opacity(sliceOpacity)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        onSelectDay?(day)
-                    }
-                    .transaction { $0.animation = nil }
-                    .accessibilityElement()
-                    .accessibilityAddTraits(onSelectDay != nil ? .isButton : [])
-                    .accessibilityLabel(
-                        "\(dateLabel?(day.date) ?? day.date), \(Fmt.tokens(day.totalTokens)) \(L("tok"))"
-                    )
-                    .help(Self.tooltip(day, displayName: displayName, dateLabel: dateLabel))
+        syncedStaticLayer()
+            .equatable()
+            .background(alignment: .bottom) {
+                StackedBarsHoverOverlay(
+                    days: days,
+                    hoveredDayDate: hoveredDayDate,
+                    colorScheme: colorScheme
+                )
+            }
+            .background {
+                GeometryReader { geo in
+                    recordPlotWidth(geo.size.width)
                 }
             }
             .frame(maxHeight: .infinity, alignment: .bottom)
             .contentShape(Rectangle())
             .onContinuousHover(coordinateSpace: .local) { phase in
                 guard let onHoverDay else { return }
+                let width = widthBox.width
                 switch phase {
                 case let .active(location):
-                    guard !days.isEmpty, geo.size.width > 0 else { return }
-                    let idx = min(max(Int(location.x / geo.size.width * CGFloat(days.count)), 0), days.count - 1)
+                    guard !days.isEmpty, width > 0 else { return }
+                    let idx = min(max(Int(location.x / width * CGFloat(days.count)), 0), days.count - 1)
                     let target = days[idx]
                     if target.date != hoveredDayDate {
                         onHoverDay(target)
@@ -1318,22 +1281,49 @@ struct StackedBars: View {
                     }
                 }
             }
-        }
     }
 
-    private func sliceColor(_ slice: RenderedSlice) -> Color {
-        if slice.isTail {
-            return Color.secondary.opacity(colorScheme == .dark ? 0.36 : 0.28)
-        }
-        if let modelColors {
-            return modelColors[slice.model] ?? ModelColor.color(for: slice.model)
-        }
-        return AgentStyle.color(for: slice.model)
+    private func syncedStaticLayer() -> StackedBarsStaticLayer {
+        callbacks.update(
+            displayName: displayName,
+            dateLabel: dateLabel,
+            onSelectDay: onSelectDay
+        )
+        return makeStaticLayer(
+            height: nil,
+            colorScheme: colorScheme,
+            prefersChinese: prefersChinese,
+            callbacks: callbacks
+        )
     }
 
-    private func sliceBorder(_ slice: RenderedSlice) -> Color {
-        guard usesThemeColors, !slice.isTail else { return .clear }
-        return AgentStyle.swatchBorder(for: slice.model, colorScheme: colorScheme)
+    private func recordPlotWidth(_ width: CGFloat) -> Color {
+        widthBox.width = width
+        return .clear
+    }
+
+    func makeStaticLayer(
+        height: CGFloat?,
+        colorScheme: ColorScheme,
+        prefersChinese: Bool,
+        callbacks: StackedBarsCallbacks? = nil
+    ) -> StackedBarsStaticLayer {
+        let resolvedCallbacks = callbacks ?? StackedBarsCallbacks(
+            displayName: displayName,
+            dateLabel: dateLabel,
+            onSelectDay: onSelectDay
+        )
+        return StackedBarsStaticLayer(
+            days: days,
+            height: height,
+            usesThemeColors: usesThemeColors,
+            modelColors: modelColors,
+            highlightedSeries: highlightedSeries,
+            colorScheme: colorScheme,
+            prefersChinese: prefersChinese,
+            hasSelectAction: onSelectDay != nil,
+            callbacks: resolvedCallbacks
+        )
     }
 
     /// Allocates proportional heights inside `totalBarHeight`, collapsing
@@ -1581,8 +1571,6 @@ struct QuotaBurndownSparkline: View {
     var now: Date = .init()
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var hoveredIndex: Int?
 
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -1607,31 +1595,31 @@ struct QuotaBurndownSparkline: View {
         return dayTimeFormatter.string(from: date)
     }
 
-    var body: some View {
+    func makeGeometry() -> QuotaBurndownGeometry {
         let activeSamples = series?.activeSamples ?? []
         let effectiveResetsAt = resetsAt ?? series?.activeCycle?.resetsAt
         let effectiveDuration = windowDuration ?? series?.activeCycle?.windowDuration
-        let geometry = QuotaBurndownGeometry.make(
+        return QuotaBurndownGeometry.make(
             samples: activeSamples,
             resetsAt: effectiveResetsAt,
             windowDuration: effectiveDuration,
             orientation: orientation,
             paceSchedule: paceSchedule
         )
-        let activeHoveredPoint: QuotaBurndownGeometry.NormalizedPoint? = hoveredIndex.flatMap { idx in
-            geometry.points.indices.contains(idx) ? geometry.points[idx] : nil
-        }
+    }
 
-        VStack(alignment: .leading, spacing: 4) {
-            headerRow(
-                geometry: geometry,
-                hoveredPoint: activeHoveredPoint,
-                lastCapturedAt: series?.lastCapturedAt
-            )
-            if !geometry.points.isEmpty {
-                plotArea(geometry: geometry, hoveredPoint: activeHoveredPoint)
-            }
-        }
+    var body: some View {
+        let geometry = makeGeometry()
+        let summary = accessibilitySummary(geometry: geometry, lastCapturedAt: series?.lastCapturedAt)
+
+        QuotaBurndownInteractiveContent(
+            geometry: geometry,
+            lastCapturedAt: series?.lastCapturedAt,
+            accentColor: accentColor,
+            orientation: orientation,
+            now: now,
+            colorScheme: colorScheme
+        )
         .padding(.horizontal, 7)
         .padding(.vertical, 5)
         .background(
@@ -1643,108 +1631,7 @@ struct QuotaBurndownSparkline: View {
                 .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08), lineWidth: 0.5)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilitySummary(geometry: geometry, lastCapturedAt: series?.lastCapturedAt))
-    }
-
-    private func headerRow(
-        geometry: QuotaBurndownGeometry,
-        hoveredPoint: QuotaBurndownGeometry.NormalizedPoint?,
-        lastCapturedAt: Date?
-    ) -> some View {
-        HStack(alignment: .center, spacing: 6) {
-            if let hoveredPoint {
-                let stamp = Self.formatTimestamp(hoveredPoint.sample.capturedAt, now: now)
-                let pctText = formattedPercent(fromRemaining: hoveredPoint.sample.remainingPercent)
-                Text("\(stamp) · \(pctText)")
-                    .font(ZType.microSemibold.monospacedDigit())
-                    .foregroundStyle(accentColor)
-                    .lineLimit(1)
-            } else if !geometry.points.isEmpty, let lastCapturedAt {
-                let stamp = Self.formatTimestamp(lastCapturedAt, now: now)
-                Text("\(L("Captured")) \(stamp)")
-                    .font(ZType.micro.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            } else {
-                Text(L("Waiting for samples"))
-                    .font(ZType.micro)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 4)
-
-            if geometry.points.count >= 2, geometry.hasEvenUseGuide {
-                HStack(alignment: .center, spacing: 3) {
-                    Path { path in
-                        let startY: CGFloat = orientation == .used ? 3.5 : 0.5
-                        let endY: CGFloat = orientation == .used ? 0.5 : 3.5
-                        path.move(to: CGPoint(x: 0, y: startY))
-                        path.addLine(to: CGPoint(x: 10, y: endY))
-                    }
-                    .stroke(
-                        Color.secondary.opacity(colorScheme == .dark ? 0.65 : 0.55),
-                        style: StrokeStyle(lineWidth: 1, dash: [2.5, 2])
-                    )
-                    .frame(width: 10, height: 4)
-                    Text(L("Even pace"))
-                        .font(ZType.micro)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            } else if geometry.points.count == 1 {
-                Text(L("Collecting samples…"))
-                    .font(ZType.micro)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-    }
-
-    private func plotArea(
-        geometry: QuotaBurndownGeometry,
-        hoveredPoint: QuotaBurndownGeometry.NormalizedPoint?
-    ) -> some View {
-        GeometryReader { geo in
-            let width = max(1, geo.size.width)
-            let height = max(1, geo.size.height)
-            let insetX = QuotaBurndownGeometry.effectiveInsetX(forWidth: width)
-            let plotWidth = max(1, width - insetX * 2)
-            let insetY = QuotaBurndownGeometry.plotInsetY
-            let plotHeight = max(1, height - insetY * 2)
-            let screenPoints = geometry.points.map { point in
-                CGPoint(
-                    x: QuotaBurndownGeometry.screenX(
-                        forNormalizedX: point.normalizedX,
-                        width: width,
-                        insetX: insetX
-                    ),
-                    y: insetY + CGFloat(1.0 - point.normalizedY) * plotHeight
-                )
-            }
-
-            ZStack {
-                referenceGuidesLayer(
-                    insetX: insetX,
-                    plotWidth: plotWidth,
-                    insetY: insetY,
-                    plotHeight: plotHeight,
-                    guidePoints: geometry.hasEvenUseGuide ? geometry.evenUseGuidePoints : []
-                )
-                burndownCurveLayer(screenPoints: screenPoints, insetY: insetY, plotHeight: plotHeight)
-                sampleMarkersLayer(
-                    screenPoints: screenPoints,
-                    hoveredPoint: hoveredPoint,
-                    insetY: insetY,
-                    plotHeight: plotHeight
-                )
-            }
-            .contentShape(Rectangle())
-            .onContinuousHover(coordinateSpace: .local) { phase in
-                handleHover(phase: phase, width: width, insetX: insetX, points: geometry.points)
-            }
-        }
-        .frame(height: 36)
+        .accessibilityLabel(summary)
     }
 }
 
@@ -1757,147 +1644,6 @@ private extension QuotaBurndownSparkline {
             fromRemaining: 0,
             orientation: orientation
         ) ?? ""
-    }
-
-    func referenceGuidesLayer(
-        insetX: CGFloat,
-        plotWidth: CGFloat,
-        insetY: CGFloat,
-        plotHeight: CGFloat,
-        guidePoints: [QuotaBurndownGeometry.EvenUseGuidePoint]
-    ) -> some View {
-        let guideColor = Color.secondary.opacity(colorScheme == .dark ? 0.42 : 0.36)
-        let gridColor = Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06)
-        let maxX = insetX + plotWidth
-        return ZStack {
-            Path { path in
-                let midY = insetY + plotHeight * 0.5
-                path.move(to: CGPoint(x: insetX, y: midY))
-                path.addLine(to: CGPoint(x: maxX, y: midY))
-            }
-            .stroke(gridColor, lineWidth: 0.5)
-
-            if guidePoints.count >= 2 {
-                Path { path in
-                    for (index, point) in guidePoints.enumerated() {
-                        let screenPoint = CGPoint(
-                            x: insetX + CGFloat(point.normalizedX) * plotWidth,
-                            y: insetY + CGFloat(1.0 - point.normalizedY) * plotHeight
-                        )
-                        if index == 0 {
-                            path.move(to: screenPoint)
-                        } else {
-                            path.addLine(to: screenPoint)
-                        }
-                    }
-                }
-                .stroke(guideColor, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-            }
-        }
-    }
-
-    @ViewBuilder
-    func burndownCurveLayer(
-        screenPoints: [CGPoint],
-        insetY: CGFloat,
-        plotHeight: CGFloat
-    ) -> some View {
-        if screenPoints.count >= 2, let firstPt = screenPoints.first, let lastPt = screenPoints.last {
-            let fillTopOpacity = colorScheme == .dark ? 0.24 : 0.18
-            Path { path in
-                path.move(to: CGPoint(x: firstPt.x, y: insetY + plotHeight))
-                for point in screenPoints {
-                    path.addLine(to: point)
-                }
-                path.addLine(to: CGPoint(x: lastPt.x, y: insetY + plotHeight))
-                path.closeSubpath()
-            }
-            .fill(
-                LinearGradient(
-                    colors: [accentColor.opacity(fillTopOpacity), accentColor.opacity(0.01)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-
-            Path { path in
-                path.move(to: firstPt)
-                for point in screenPoints.dropFirst() {
-                    path.addLine(to: point)
-                }
-            }
-            .stroke(
-                accentColor,
-                style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
-            )
-        }
-    }
-
-    @ViewBuilder
-    func sampleMarkersLayer(
-        screenPoints: [CGPoint],
-        hoveredPoint: QuotaBurndownGeometry.NormalizedPoint?,
-        insetY: CGFloat,
-        plotHeight: CGFloat
-    ) -> some View {
-        if let lastPt = screenPoints.last, hoveredPoint == nil {
-            Circle()
-                .fill(accentColor)
-                .frame(width: 4.5, height: 4.5)
-                .position(lastPt)
-        }
-
-        if let hoveredIndex, screenPoints.indices.contains(hoveredIndex) {
-            let point = screenPoints[hoveredIndex]
-            let hoverLineColor = Color.primary.opacity(colorScheme == .dark ? 0.32 : 0.24)
-            Path { path in
-                path.move(to: CGPoint(x: point.x, y: insetY))
-                path.addLine(to: CGPoint(x: point.x, y: insetY + plotHeight))
-            }
-            .stroke(hoverLineColor, lineWidth: 0.75)
-
-            Circle()
-                .fill(accentColor)
-                .frame(width: 6, height: 6)
-                .overlay {
-                    Circle()
-                        .strokeBorder(
-                            colorScheme == .dark ? Color.black.opacity(0.65) : Color.white,
-                            lineWidth: 1
-                        )
-                }
-                .position(point)
-        }
-    }
-
-    func handleHover(
-        phase: HoverPhase,
-        width: CGFloat,
-        insetX: CGFloat,
-        points: [QuotaBurndownGeometry.NormalizedPoint]
-    ) {
-        guard !points.isEmpty else { return }
-        let anim = ZMotion.micro(reduceMotion: reduceMotion)
-        switch phase {
-        case let .active(location):
-            let nearest = QuotaBurndownGeometry.nearestSampleIndex(
-                atLocationX: location.x,
-                width: width,
-                insetX: insetX,
-                points: points
-            )
-            if nearest != hoveredIndex {
-                withAnimation(anim) {
-                    hoveredIndex = nearest
-                }
-            }
-        case .ended:
-            if hoveredIndex != nil {
-                withAnimation(anim) {
-                    hoveredIndex = nil
-                }
-            }
-        }
     }
 
     func accessibilitySummary(
