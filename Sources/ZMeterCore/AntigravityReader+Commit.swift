@@ -39,6 +39,13 @@ extension AntigravityReader {
             return finishCommitLocked(dirty: dirty || plan.timeZoneChanged, outcome: outcome, plan: plan, stats: &stats)
         }
     }
+
+    func rebuildCachedSummaryForBenchmark(nowHourStamp: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        var stats = AntigravityScanStats()
+        rebuildCachedSummaryLocked(nowHourStamp: nowHourStamp, stats: &stats)
+    }
 }
 
 private extension AntigravityReader {
@@ -49,6 +56,10 @@ private extension AntigravityReader {
         stats: inout AntigravityScanStats
     ) -> AntigravitySummary {
         cachedTimeZoneID = plan.timeZone.identifier
+        if plan.timeZoneChanged {
+            cachedColdAggregate = nil
+            cachedHotModelReplies = []
+        }
         if cachedBaseSummary == nil || dirty {
             rebuildCachedSummaryLocked(nowHourStamp: plan.cacheWindow.nowHourStamp, stats: &stats)
         }
@@ -131,21 +142,55 @@ private extension AntigravityReader {
     }
 
     func rebuildCachedSummaryLocked(nowHourStamp: String, stats: inout AntigravityScanStats) {
-        var merged = AntigravitySummary()
-        var replies: [AntigravityModelReply] = []
-        cache.forEachEntry { _, entry in
+        let cold = coldAggregateBaseLocked(nowHourStamp: nowHourStamp)
+        var merged = cold.summary
+        var hotReplies: [AntigravityModelReply] = []
+        cache.forEachHotEntry { _, entry in
             merged.merge(entry, mtime: Date(timeIntervalSince1970: entry.mtime), nowHourStamp: nowHourStamp)
             if let modelDate = entry.latestModelDate, let model = entry.latestModel {
-                replies.append(AntigravityModelReply(date: Date(timeIntervalSince1970: modelDate), model: model))
+                hotReplies.append(AntigravityModelReply(date: Date(timeIntervalSince1970: modelDate), model: model))
             }
         }
         dailyRevision &+= 1
         merged.dailyRevision = dailyRevision
         cachedBaseSummary = merged
         cachedSummaryHourStamp = nowHourStamp
-        cachedModelReplies = replies.sorted { $0.date > $1.date }
+        cachedHotModelReplies = hotReplies.sorted { $0.date > $1.date }
         stats.summaryMerges += 1
         storedSummaryMergeCount += 1
+    }
+
+    func coldAggregateBaseLocked(nowHourStamp: String) -> ColdAntigravityAggregate {
+        let currentGeneration = cache.coldGeneration
+        if let cachedColdAggregate,
+           cachedColdAggregate.generation == currentGeneration,
+           cachedColdAggregate.isValid(forHourStamp: nowHourStamp)
+        {
+            return cachedColdAggregate
+        }
+        var summary = AntigravitySummary()
+        var coldReplies: [AntigravityModelReply] = []
+        var coldHourStamps = Set<String>()
+        cache.forEachColdEntry { _, entry in
+            summary.merge(entry, mtime: Date(timeIntervalSince1970: entry.mtime), nowHourStamp: nowHourStamp)
+            if let modelDate = entry.latestModelDate, let model = entry.latestModel {
+                coldReplies.append(AntigravityModelReply(date: Date(timeIntervalSince1970: modelDate), model: model))
+            }
+            if entry.hourTokens > 0 {
+                coldHourStamps.insert(entry.hourStamp)
+            }
+        }
+        let rebuilt = ColdAntigravityAggregate(
+            generation: currentGeneration,
+            hourStamp: nowHourStamp,
+            summary: summary,
+            sortedModelReplies: coldReplies.sorted { $0.date > $1.date },
+            coldHourStamps: coldHourStamps,
+            includedColdCurrentHour: summary.currentHour != nil
+        )
+        cachedColdAggregate = rebuilt
+        storedColdSummaryRebuildCount += 1
+        return rebuilt
     }
 
     func finalizeSummaryLocked(
@@ -170,10 +215,24 @@ private extension AntigravityReader {
     }
 
     func computeLiveModelsLocked(now: Date) -> [String] {
-        guard !cachedModelReplies.isEmpty else { return [] }
+        let hotReplies = cachedHotModelReplies
+        let coldReplies = cachedColdAggregate?.sortedModelReplies ?? []
+        guard !hotReplies.isEmpty || !coldReplies.isEmpty else { return [] }
         var seen = Set<String>()
         var live: [String] = []
-        for reply in cachedModelReplies {
+        var hotIndex = 0
+        var coldIndex = 0
+        while hotIndex < hotReplies.count || coldIndex < coldReplies.count {
+            let reply: AntigravityModelReply
+            if coldIndex >= coldReplies.count
+                || (hotIndex < hotReplies.count && hotReplies[hotIndex].date >= coldReplies[coldIndex].date)
+            {
+                reply = hotReplies[hotIndex]
+                hotIndex += 1
+            } else {
+                reply = coldReplies[coldIndex]
+                coldIndex += 1
+            }
             if now.timeIntervalSince(reply.date) > Self.liveWindow { break }
             if seen.insert(reply.model).inserted { live.append(reply.model) }
         }
@@ -187,6 +246,16 @@ private extension AntigravityReader {
             next.add(ReaderHourStats(tokens: entry.hourTokens, messages: entry.hourMessages))
             current = next
         }
+        let checkCold = cachedColdAggregate == nil
+            || cachedColdAggregate?.coldHourStamps.contains(nowHourStamp) == true
+        if checkCold {
+            cache.forEachColdEntry { _, entry in
+                guard entry.hourStamp == nowHourStamp, entry.hourTokens > 0 else { return }
+                var next = current ?? ReaderHourStats()
+                next.add(ReaderHourStats(tokens: entry.hourTokens, messages: entry.hourMessages))
+                current = next
+            }
+        }
         return current
     }
 
@@ -197,8 +266,9 @@ private extension AntigravityReader {
         lastColdSweepAt = nil
         retryIDs.removeAll()
         cachedBaseSummary = nil
+        cachedColdAggregate = nil
         cachedSummaryHourStamp = nil
-        cachedModelReplies = []
+        cachedHotModelReplies = []
         cache.clearAndPersist(name: cacheName, in: cacheDir, now: now)
     }
 }

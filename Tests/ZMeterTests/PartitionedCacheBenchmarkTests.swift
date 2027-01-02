@@ -44,6 +44,7 @@ final class PartitionedCacheBenchmarkTests: XCTestCase {
         let refreshed = reader.summarySync()
         let todayKey = localDayString(for: now)
         XCTAssertEqual(refreshed.daily[todayKey]?["zai_auto"]?.tokens, 375)
+        XCTAssertEqual(reader.coldSummaryRebuildCount, 1)
         XCTAssertEqual(try mtimeOf(coldURL).timeIntervalSince1970, sentinel.timeIntervalSince1970, accuracy: 2.0)
 
         let hotBytes = try fileSize(of: hotURL)
@@ -99,6 +100,7 @@ final class PartitionedCacheBenchmarkTests: XCTestCase {
         let refreshed = reader.summarySync()
         let todayKey = localDayString(for: now)
         XCTAssertEqual(refreshed.daily[todayKey]?["gemini-4-pro"]?.tokens, 350)
+        XCTAssertEqual(reader.coldSummaryRebuildCount, 1)
         XCTAssertEqual(try mtimeOf(coldURL).timeIntervalSince1970, sentinel.timeIntervalSince1970, accuracy: 2.0)
 
         let hotBytes = try fileSize(of: hotURL)
@@ -139,6 +141,7 @@ final class PartitionedCacheBenchmarkTests: XCTestCase {
         let refreshed = reader.summarySync()
         let todayKey = localDayString(for: now)
         XCTAssertEqual(refreshed.daily[todayKey]?["glm-5.3"]?.tokens, 350)
+        XCTAssertEqual(reader.coldMergeCount, 1)
         XCTAssertEqual(try mtimeOf(coldURL).timeIntervalSince1970, sentinel.timeIntervalSince1970, accuracy: 2.0)
 
         let hotBytes = try fileSize(of: hotURL)

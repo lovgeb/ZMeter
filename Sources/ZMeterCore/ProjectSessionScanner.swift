@@ -62,6 +62,11 @@ public final class ProjectSessionScanner: @unchecked Sendable {
         var activityTimestamp: Double? { last }
     }
 
+    private struct ColdSummaryCache {
+        let generation: UInt64
+        let summary: ProjectUsageSummary
+    }
+
     private let queue = DispatchQueue(label: "zmeter.project.scanner", qos: .utility)
     private let lock = NSLock()
     private let customClaudeRoots: [URL]?
@@ -70,8 +75,10 @@ public final class ProjectSessionScanner: @unchecked Sendable {
     private var store: IncrementalJSONLSessionStore<CachedSessionFile>
     private var revision: UInt64 = 0
     private var cachedSummary: ProjectUsageSummary?
+    private var cachedColdSummary: ColdSummaryCache?
     private var storedLastScanStats = ProjectSessionScanStats()
     private var storedSummaryRebuildCount = 0
+    private var storedColdSummaryRebuildCount = 0
     let dates = ReaderDateParsers()
 
     var nowProvider: () -> Date = Date.init
@@ -109,6 +116,12 @@ public final class ProjectSessionScanner: @unchecked Sendable {
         return storedSummaryRebuildCount
     }
 
+    var coldSummaryRebuildCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedColdSummaryRebuildCount
+    }
+
     public func summary(forceFullScan: Bool = false, completion: @escaping (ProjectUsageSummary) -> Void) {
         queue.async {
             completion(self.summarySync(forceFullScan: forceFullScan))
@@ -141,6 +154,9 @@ public final class ProjectSessionScanner: @unchecked Sendable {
         if syncResult.didChange {
             revision &+= 1
         }
+        if syncResult.timeZoneChanged {
+            cachedColdSummary = nil
+        }
 
         let summary: ProjectUsageSummary
         let summaryRebuilds: Int
@@ -169,8 +185,47 @@ public final class ProjectSessionScanner: @unchecked Sendable {
     }
 }
 
-private extension ProjectSessionScanner {
-    private func buildSummary() -> ProjectUsageSummary {
+extension ProjectSessionScanner {
+    func buildSummary() -> ProjectUsageSummary {
+        var merged = coldSummaryBase()
+        merged.revision = revision
+        store.forEachHotEntry { _, entry in
+            merged.merge(
+                ProjectUsageSummary(
+                    identities: entry.identities,
+                    daily: entry.daily,
+                    dailyByBranch: entry.dailyByBranch
+                )
+            )
+        }
+        return merged
+    }
+
+    private func coldSummaryBase() -> ProjectUsageSummary {
+        let currentGeneration = store.coldGeneration
+        if let cachedColdSummary, cachedColdSummary.generation == currentGeneration {
+            return cachedColdSummary.summary
+        }
+        var cold = ProjectUsageSummary()
+        store.forEachColdEntry { _, entry in
+            cold.merge(
+                ProjectUsageSummary(
+                    identities: entry.identities,
+                    daily: entry.daily,
+                    dailyByBranch: entry.dailyByBranch
+                )
+            )
+        }
+        cachedColdSummary = ColdSummaryCache(generation: currentGeneration, summary: cold)
+        storedColdSummaryRebuildCount += 1
+        return cold
+    }
+}
+
+extension ProjectSessionScanner {
+    func fullReferenceSummary() -> ProjectUsageSummary {
+        lock.lock()
+        defer { lock.unlock() }
         var merged = ProjectUsageSummary(revision: revision)
         store.forEachEntry { _, entry in
             merged.merge(
