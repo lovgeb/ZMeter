@@ -172,6 +172,7 @@ let zhMapExtended: [String: String] = [
     "This file specifies a different Keychain access setting. " +
         "Your current Mac's Keychain access preference will be preserved.":
         "此文件包含不同的钥匙串访问设置，导入时将保留当前 Mac 的钥匙串访问偏好。",
+    "Branch %d": "分支 %d",
     "Organization": "组织",
     "Refresh organizations": "刷新组织列表",
     "Tracked workspace for 5h and 7d quota polling.": "用于 5 小时与 7 天配额轮询的工作区。",
@@ -215,21 +216,6 @@ let zhMapExtended: [String: String] = [
     "Failed to save imported Zed credential to Keychain.": "无法将导入的 Zed 凭据保存至钥匙串。",
     "Could not read Zed credential from Keychain (status %d).": "无法从钥匙串读取 Zed 凭据（状态码 %d）。",
     "Imported Zed credential from Keychain": "已从钥匙串导入 Zed 凭据",
-    "Space": "空格",
-    "Active tokens": "已启用项",
-    "Add token": "添加项",
-    "Separators": "分隔符",
-    "Gauge": "仪表",
-    "5h %": "5h %",
-    "Weekly %": "周 %",
-    "Auto %": "自动 %",
-    "Pace ETA": "耗尽预计",
-    "Global": "全局",
-    "Global (%@)": "全局（%@）",
-    "Use Current Layout": "使用当前布局",
-    "5h % · Weekly %": "5h % · 周 %",
-    "5h % · Pace ETA · Reset": "5h % · 耗尽预计 · 重置",
-    "Remove %@": "移除 %@",
     "Network proxy · Currency & FX · Refresh": "网络代理 · 货币与汇率 · 刷新",
     "Quota pace · Active hours · Schedule": "配额节奏 · 活跃时段 · 日程",
     "Daily & monthly caps · Budget alerts": "每日与每月上限 · 预算提醒",
@@ -294,5 +280,20 @@ let zhMapExtended: [String: String] = [
     "Keychain access is disabled. Enable Keychain access to test this profile.":
         "钥匙串访问已禁用。启用钥匙串访问以测试此账号配置。",
     "Keychain access is disabled — removing this profile cannot clear its saved Keychain key.":
-        "钥匙串访问已禁用 — 删除此账号配置无法清除其已保存的钥匙串密钥。"
+        "钥匙串访问已禁用 — 删除此账号配置无法清除其已保存的钥匙串密钥。",
+    "Space": "空格",
+    "Active tokens": "已启用项",
+    "Add token": "添加项",
+    "Separators": "分隔符",
+    "Gauge": "仪表",
+    "5h %": "5h %",
+    "Weekly %": "周 %",
+    "Auto %": "自动 %",
+    "Pace ETA": "耗尽预计",
+    "Global": "全局",
+    "Global (%@)": "全局（%@）",
+    "Use Current Layout": "使用当前布局",
+    "5h % · Weekly %": "5h % · 周 %",
+    "5h % · Pace ETA · Reset": "5h % · 耗尽预计 · 重置",
+    "Remove %@": "移除 %@"
 ]

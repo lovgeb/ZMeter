@@ -61,6 +61,39 @@ struct SessionTurnBreakdownPresentation: Equatable {
 }
 
 extension SessionExplorerInspectorView {
+    static func displayedProjectName(
+        for session: IndexedSession,
+        hidePersonalInfo: Bool,
+        chinese: Bool = prefersChinese
+    ) -> String? {
+        guard let projectName = session.projectName, !projectName.isEmpty else {
+            return nil
+        }
+        return PersonalInfoRedaction.projectLabel(
+            projectName,
+            isUnattributed: session.projectKey == ProjectPeriodUsage.unattributedID,
+            position: 1,
+            hidePersonalInfo: hidePersonalInfo,
+            chinese: chinese
+        )
+    }
+
+    static func displayedGitBranch(
+        for session: IndexedSession,
+        hidePersonalInfo: Bool,
+        chinese: Bool = prefersChinese
+    ) -> String? {
+        guard let gitBranch = session.gitBranch, !gitBranch.isEmpty else {
+            return nil
+        }
+        return PersonalInfoRedaction.branchDisplayTitle(
+            gitBranch,
+            position: 1,
+            hidePersonalInfo: hidePersonalInfo,
+            chinese: chinese
+        )
+    }
+
     func legendDot(color: Color, label: String) -> some View {
         HStack(spacing: 4) {
             Circle().fill(color).frame(width: 6, height: 6)

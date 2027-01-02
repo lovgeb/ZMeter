@@ -171,10 +171,7 @@ struct ProvidersAndKeysSectionView: View {
                 size: 17,
                 ringColor: Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10)
             )
-            Text(item.displayName)
-                .font(isExpanded ? ZType.rowTitleBold : ZType.rowTitle)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
+            providerCardTitleStack(for: item, isExpanded: isExpanded)
             if ProviderStatusEndpoint.supportsStatusPolling(for: item.key) {
                 ProviderRowStatusIndicatorView(
                     providerName: item.displayName,
@@ -234,16 +231,20 @@ private extension ProvidersAndKeysSectionView {
         let removeAction: (() -> Void)? = item.isRemovable ? { removeProvider(item) } : nil
 
         return VStack(alignment: .leading, spacing: 6) {
-            if supportedModes.count > 1 {
-                ProviderAuthModePickerView(modes: supportedModes, selection: authModeBinding(for: key))
-            }
-            switch activeMode {
-            case .apiKey:
-                apiKeyEditorControls(for: item, onRemove: removeAction)
-            case .sessionKey:
-                sessionKeyEditorControls(for: item, onRemove: removeAction)
-            case .browserOAuth:
-                browserOAuthEditorControls(for: item, onRemove: removeAction)
+            if store.isLocalIDEProvider(key) {
+                localIDEStatusPanel(for: item, colorScheme: colorScheme, onRemove: removeAction)
+            } else {
+                if supportedModes.count > 1 {
+                    ProviderAuthModePickerView(modes: supportedModes, selection: authModeBinding(for: key))
+                }
+                switch activeMode {
+                case .apiKey:
+                    apiKeyEditorControls(for: item, onRemove: removeAction)
+                case .sessionKey:
+                    sessionKeyEditorControls(for: item, onRemove: removeAction)
+                case .browserOAuth:
+                    browserOAuthEditorControls(for: item, onRemove: removeAction)
+                }
             }
             if let statusURL = store.statusPageURL(forProvider: key) {
                 HStack(spacing: 6) {

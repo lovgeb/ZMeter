@@ -6,6 +6,8 @@ public enum ProviderRuntimeCapability: Equatable, Hashable, Sendable {
     case webSessionAndLiveQuota(envVars: [String])
     /// Built-in provider supporting live quota polling via tokscale or direct API (e.g. z.ai, copilot).
     case liveQuota(envVars: [String])
+    /// Built-in provider reading quotas directly from local IDE state files with no API key required.
+    case localIDE
     /// Non-built-in provider with native direct balance API polling (deepseek, openrouter).
     case directBalanceAPI(envVars: [String])
     /// Custom provider with a configured declarative HTTPS JSON endpoint, optionally also wired to tokscale env.
@@ -29,7 +31,7 @@ public enum ProviderRuntimeCapability: Equatable, Hashable, Sendable {
         switch self {
         case .referenceOnly, .customTokscaleEnv, .customEndpointPolling:
             true
-        case .webSessionAndLiveQuota, .liveQuota, .directBalanceAPI,
+        case .webSessionAndLiveQuota, .liveQuota, .localIDE, .directBalanceAPI,
              .connectionProbeAndTokscaleEnv, .tokscaleEnvMapped:
             false
         }
@@ -44,7 +46,7 @@ public enum ProviderRuntimeCapability: Equatable, Hashable, Sendable {
             envVar
         case let .tokscaleEnvMapped(envVars), let .connectionProbeAndTokscaleEnv(envVars):
             envVars.first
-        case .webSessionAndLiveQuota, .liveQuota, .directBalanceAPI, .referenceOnly:
+        case .webSessionAndLiveQuota, .liveQuota, .localIDE, .directBalanceAPI, .referenceOnly:
             nil
         }
     }
@@ -54,7 +56,7 @@ public enum ProviderRuntimeCapability: Equatable, Hashable, Sendable {
         switch self {
         case .customTokscaleEnv, .tokscaleEnvMapped:
             true
-        case .webSessionAndLiveQuota, .liveQuota, .directBalanceAPI,
+        case .webSessionAndLiveQuota, .liveQuota, .localIDE, .directBalanceAPI,
              .customEndpointPolling, .connectionProbeAndTokscaleEnv, .referenceOnly:
             false
         }
@@ -62,13 +64,14 @@ public enum ProviderRuntimeCapability: Equatable, Hashable, Sendable {
 
     /// Whether the badge should display a leading active status dot.
     public func showsActiveDot(for source: APIKeySource) -> Bool {
-        guard source != .none else { return false }
         switch self {
+        case .localIDE:
+            true
         case .webSessionAndLiveQuota, .liveQuota:
-            return true
+            source != .none
         case .directBalanceAPI, .customEndpointPolling, .connectionProbeAndTokscaleEnv,
              .tokscaleEnvMapped, .customTokscaleEnv, .referenceOnly:
-            return false
+            false
         }
     }
 
@@ -77,7 +80,7 @@ public enum ProviderRuntimeCapability: Equatable, Hashable, Sendable {
         switch self {
         case .referenceOnly:
             false
-        case .customTokscaleEnv:
+        case .customTokscaleEnv, .localIDE:
             true
         case .webSessionAndLiveQuota, .liveQuota, .directBalanceAPI,
              .customEndpointPolling, .connectionProbeAndTokscaleEnv, .tokscaleEnvMapped:
@@ -91,6 +94,8 @@ public enum ProviderRuntimeCapability: Equatable, Hashable, Sendable {
         case .webSessionAndLiveQuota, .liveQuota:
             let base = L("Live Quota", chinese: chinese)
             return source == .none ? base : "\(base) + \(source.displayLabel(chinese: chinese))"
+        case .localIDE:
+            return L("Local IDE", chinese: chinese)
         case .directBalanceAPI:
             let base = L("Balance API", chinese: chinese)
             return source == .none ? base : "\(base) + \(source.displayLabel(chinese: chinese))"
@@ -123,6 +128,8 @@ public enum ProviderRuntimeCapability: Equatable, Hashable, Sendable {
             return L("Supports live quota polling via web session, OAuth, or API key", chinese: chinese) + sourceNote
         case .liveQuota:
             return L("Supports live quota polling and tokscale environment injection", chinese: chinese) + sourceNote
+        case .localIDE:
+            return L("Reads quotas automatically from local IDE files without an API key", chinese: chinese)
         case .directBalanceAPI:
             return L("Polls live credit balance directly via provider API", chinese: chinese) + sourceNote
         case let .customEndpointPolling(envVar):
@@ -170,10 +177,7 @@ public extension ProviderCredentialRegistry {
         guard !key.isEmpty else { return .referenceOnly }
 
         if let builtIn = descriptor(for: key) {
-            if WebSessionQuotaPoller.supportedProviderKeys.contains(builtIn.canonicalKey) {
-                return .webSessionAndLiveQuota(envVars: builtIn.environmentVariables)
-            }
-            return .liveQuota(envVars: builtIn.environmentVariables)
+            return builtInRuntimeCapability(for: builtIn)
         }
 
         if DirectAPIBalancePoller.supports(providerKey: key) {
@@ -181,21 +185,13 @@ public extension ProviderCredentialRegistry {
         }
 
         if let mappedEnvVars = extraProviderEnvironmentVariables[key], !mappedEnvVars.isEmpty {
-            if ProviderConnectionProbe.endpoint(for: key) != nil {
-                return .connectionProbeAndTokscaleEnv(envVars: mappedEnvVars)
-            }
-            return .tokscaleEnvMapped(envVars: mappedEnvVars)
+            return ProviderConnectionProbe.endpoint(for: key) != nil
+                ? .connectionProbeAndTokscaleEnv(envVars: mappedEnvVars)
+                : .tokscaleEnvMapped(envVars: mappedEnvVars)
         }
 
         if let customEntry = customProviders.first(where: { $0.key == key }) {
-            let envVar = ProviderEnvironmentVariableValidator.sanitize(customEntry.environmentVariable)
-            if customEntry.hasConfiguredEndpoint {
-                return .customEndpointPolling(envVar: envVar)
-            }
-            if let envVar {
-                return .customTokscaleEnv(envVar: envVar)
-            }
-            return .referenceOnly
+            return customEntryRuntimeCapability(for: customEntry)
         }
 
         if let rawEnvVar = customProviderEnvVars[key],
@@ -204,6 +200,31 @@ public extension ProviderCredentialRegistry {
             return .customTokscaleEnv(envVar: envVar)
         }
 
+        return .referenceOnly
+    }
+
+    private static func builtInRuntimeCapability(
+        for builtIn: ProviderCredentialDescriptor
+    ) -> ProviderRuntimeCapability {
+        if builtIn.supportsLocalIDEQuota {
+            return .localIDE
+        }
+        if WebSessionQuotaPoller.supportedProviderKeys.contains(builtIn.canonicalKey) {
+            return .webSessionAndLiveQuota(envVars: builtIn.environmentVariables)
+        }
+        return .liveQuota(envVars: builtIn.environmentVariables)
+    }
+
+    private static func customEntryRuntimeCapability(
+        for customEntry: CustomProviderEntry
+    ) -> ProviderRuntimeCapability {
+        let envVar = ProviderEnvironmentVariableValidator.sanitize(customEntry.environmentVariable)
+        if customEntry.hasConfiguredEndpoint {
+            return .customEndpointPolling(envVar: envVar)
+        }
+        if let envVar {
+            return .customTokscaleEnv(envVar: envVar)
+        }
         return .referenceOnly
     }
 }

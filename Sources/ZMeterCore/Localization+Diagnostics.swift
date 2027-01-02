@@ -9,9 +9,30 @@ let diagnosticsZhMap: [String: String] = [
     "Granted": "赠送",
     "Used": "已用",
     "Monthly": "月度",
+    "Daily": "每日",
+    "Top-up": "加购额度",
+    "Messages": "消息额度",
+    "Flow Actions": "流程额度",
     "Bonus": "赠送额度",
     "Add-on": "加量包",
     "Overage": "超额",
+    "Local IDE": "本地 IDE",
+    "IDE": "IDE",
+    "Test Read": "测试读取",
+    "Reading…": "读取中…",
+    "Reads quotas automatically from local IDE files without an API key":
+        "自动从本地 IDE 文件读取配额，无需 API 密钥",
+    "Reading quotas automatically from local Windsurf app data. No API key required.":
+        "自动从本地 Windsurf 应用数据读取配额，无需 API 密钥。",
+    "Reading quotas automatically from local JetBrains IDE data. No API key required.":
+        "自动从本地 JetBrains IDE 数据读取配额，无需 API 密钥。",
+    "Local Windsurf quota state is encrypted and cannot be read without Keychain access.":
+        "本地 Windsurf 配额数据已加密，无法在不访问钥匙串的情况下读取。",
+    "No local quota file detected yet. Open the IDE and sign in to populate local state.":
+        "尚未检测到本地配额文件。请打开 IDE 并登录以生成本地状态。",
+    "Last read: %@": "上次读取：%@",
+    "Just now": "刚刚",
+    "Local quota updated": "本地配额已更新",
     "Enter Warp API key (wk-...)": "输入 Warp API 密钥（wk-...）",
     "Optional Keychain override token": "可选钥匙串覆盖令牌",
     "Auto-detected from local kiro-cli token database": "已从本地 kiro-cli 令牌数据库自动检测",

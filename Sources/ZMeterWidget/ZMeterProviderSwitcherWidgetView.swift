@@ -110,6 +110,8 @@ import ZMeterShared
                     if isMedium {
                         ZMeterSingleProviderView(
                             item: selection.item,
+                            allQuotas: snapshot.quotas,
+                            hidePersonalInfo: snapshot.displaySettings.hidePersonalInfo,
                             isStale: snapshot.isStale(now: now),
                             orientation: snapshot.displaySettings.quotaOrientation,
                             resetTimeDisplayStyle: snapshot.displaySettings.resetTimeDisplayStyle,
@@ -255,8 +257,18 @@ import ZMeterShared
         ) -> some View {
             let sessionColor = metricColor(for: quota, isWeekly: false)
             let weeklyColor = metricColor(for: quota, isWeekly: true)
-            let compactPlan = SharedPlanFormatter.compactLabel(quota.plan)
-            let identityText = compactPlan.isEmpty ? quota.displayTitle : "\(quota.displayTitle) · \(compactPlan)"
+            let hidePersonalInfo = snapshot.displaySettings.hidePersonalInfo
+            let displayTitle = PersonalInfoRedaction.displayTitle(
+                for: quota,
+                in: snapshot.quotas,
+                hidePersonalInfo: hidePersonalInfo
+            )
+            let visiblePlan = PersonalInfoRedaction.visiblePlan(
+                for: quota,
+                hidePersonalInfo: hidePersonalInfo
+            ) ?? ""
+            let compactPlan = SharedPlanFormatter.compactLabel(visiblePlan)
+            let identityText = compactPlan.isEmpty ? displayTitle : "\(displayTitle) · \(compactPlan)"
 
             return VStack(alignment: .leading, spacing: 2.5) {
                 Text(identityText)
@@ -270,7 +282,7 @@ import ZMeterShared
                         fromRemaining: session,
                         orientation: orientation
                     ) ?? "—"
-                    Text("\(L("5h")) \(formatted)")
+                    Text("\(primaryMetricLabel(for: quota)) \(formatted)")
                         .font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
                         .foregroundStyle(sessionColor)
                         .zmeterWidgetAccentable()
@@ -288,6 +300,17 @@ import ZMeterShared
                         .zmeterWidgetAccentable()
                         .lineLimit(1)
                 }
+            }
+        }
+
+        private func primaryMetricLabel(for quota: ProviderQuota) -> String {
+            switch quota.metrics.first?.label.lowercased() {
+            case "daily":
+                widgetL("Daily", zh: "每日")
+            case "monthly":
+                widgetL("Monthly", zh: "月度")
+            default:
+                L("5h")
             }
         }
 

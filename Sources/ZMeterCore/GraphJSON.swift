@@ -268,7 +268,7 @@ public enum QuotaParser {
         if key == "factory" || key == "factory-droid" || key == "factory_droid" || key == "factory droid" {
             return "droid"
         }
-        return key
+        return canonicalLocalIDEKey(for: key) ?? key
     }
 
     /// Normalizes a provider or account key (`<canonicalKey>` or `<canonicalKey>:<profileId>`),
@@ -333,28 +333,33 @@ public enum QuotaParser {
         return baseName
     }
 
+    private static let providerDisplayNames: [String: String] = [
+        "z.ai": "Z.ai",
+        "google-one": "Google One",
+        "claude": "Claude",
+        "codex": "Codex",
+        "copilot": "Copilot",
+        "kimi": "Kimi",
+        "minimax": "MiniMax",
+        "opencode-go": "OpenCode Go",
+        "cursor": "Cursor",
+        "grok": "Grok",
+        "amp": "Amp",
+        "droid": "Factory Droid",
+        "zed": "Zed",
+        "sakana": "Sakana",
+        "deepseek": "DeepSeek",
+        "openrouter": "OpenRouter",
+        "windsurf": "Windsurf",
+        "jetbrains-ai": "JetBrains AI"
+    ]
+
     public static func displayName(forProvider raw: String) -> String {
-        switch canonicalKey(for: raw) {
-        case "z.ai": return "Z.ai"
-        case "google-one": return "Google One"
-        case "claude": return "Claude"
-        case "codex": return "Codex"
-        case "copilot": return "Copilot"
-        case "kimi": return "Kimi"
-        case "minimax": return "MiniMax"
-        case "opencode-go": return "OpenCode Go"
-        case "cursor": return "Cursor"
-        case "grok": return "Grok"
-        case "amp": return "Amp"
-        case "droid": return "Factory Droid"
-        case "zed": return "Zed"
-        case "sakana": return "Sakana"
-        case "deepseek": return "DeepSeek"
-        case "openrouter": return "OpenRouter"
-        default:
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? raw : trimmed
+        if let mapped = providerDisplayNames[canonicalKey(for: raw)] {
+            return mapped
         }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? raw : trimmed
     }
 
     private static let canonicalMonograms: [String: String] = [
@@ -442,12 +447,13 @@ public enum QuotaParser {
         amp: [ProviderQuota] = [],
         extensions: [ProviderQuota] = [],
         directAPI: [ProviderQuota] = [],
-        webSession: [ProviderQuota] = []
+        webSession: [ProviderQuota] = [],
+        localIDE: [ProviderQuota] = []
     ) -> [ProviderQuota] {
         var byKey: [String: ProviderQuota] = [:]
         var keyOrder: [String] = []
 
-        for source in [agy, amp, tokscale, omp, webSession, directAPI, extensions] {
+        for source in [agy, amp, tokscale, omp, webSession, directAPI, localIDE, extensions] {
             for item in source {
                 let key = item.accountKey
                 if let existing = byKey[key] {

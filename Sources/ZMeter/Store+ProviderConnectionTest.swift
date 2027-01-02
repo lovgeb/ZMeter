@@ -329,6 +329,9 @@ extension Store {
     ) -> QuotaStatusNotice {
         switch probe.status {
         case .connectedWithQuota:
+            if ProviderCredentialRegistry.descriptor(for: targetKey)?.supportsLocalIDEQuota == true {
+                return QuotaStatusNotice(kind: .success, message: L("Local quota updated"))
+            }
             if isCustomEndpoint, let summary = Self.verifiedBalanceSummary(for: probe) {
                 return QuotaStatusNotice(kind: .success, message: summary)
             }
@@ -368,6 +371,9 @@ extension Store {
         apiKeySource: APIKeySource,
         chinese: Bool = prefersChinese
     ) -> String {
+        if let localError = error as? LocalIDEQuotaError {
+            return localError.localizedUserMessage(chinese: chinese)
+        }
         if let directError = error as? DirectAPIBalanceError {
             return directBalanceErrorMessage(directError, apiKeySource: apiKeySource, chinese: chinese)
         }

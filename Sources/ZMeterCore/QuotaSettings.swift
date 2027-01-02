@@ -598,8 +598,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         hiddenProviderKeys.removeAll { $0 == key }
         hiddenMetricLabels.removeValue(forKey: key)
         providerStyles.removeValue(forKey: key)
-        providerReadoutLayouts.removeValue(forKey: key)
         restWhenEmptyProviderKeys.removeAll { $0 == key }
+        providerReadoutLayouts.removeValue(forKey: key)
         if removedFromStatusBar, statusBarProviderKeys.isEmpty, todayCardProviderKeys.isEmpty {
             hasCustomized = false
         }

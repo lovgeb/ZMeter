@@ -66,14 +66,9 @@ struct InstalledAgentInventory: Equatable {
 final class InstalledAgentDetector {
     static let shared = InstalledAgentDetector()
 
-    static let knownSpecs: [String: AgentInstallSpec] = [
-        "antigravity": AgentInstallSpec(
-            bundleIDs: ["com.google.antigravity"],
-            appNames: ["antigravity"]
-        ),
-        "antigravity-cli": AgentInstallSpec(
-            cliBinaries: ["agy", "antigravity-cli"]
-        ),
+    static let baseKnownSpecs: [String: AgentInstallSpec] = [
+        "antigravity": AgentInstallSpec(bundleIDs: ["com.google.antigravity"], appNames: ["antigravity"]),
+        "antigravity-cli": AgentInstallSpec(cliBinaries: ["agy", "antigravity-cli"]),
         "autoclaw": AgentInstallSpec(
             bundleIDs: ["com.zhipuai.autoclaw", "com.zhipuai.autoclaw2"],
             appNames: ["autoclaw"],
@@ -317,6 +312,7 @@ final class InstalledAgentDetector {
     private let customAppDirs: [URL]?
     private let extraPathDirs: [String]?
     private let customExtensionDirs: [URL]?
+    private let customLocalIDEConfigHome: URL?
     private let useLoginShellPATH: Bool
     private let useLaunchServices: Bool
     private let launchServicesResolver: ((String) -> URL?)?
@@ -348,6 +344,7 @@ final class InstalledAgentDetector {
         appDirs: [URL]? = nil,
         extraPathDirs: [String]? = nil,
         extensionDirs: [URL]? = nil,
+        localIDEConfigHome: URL? = nil,
         useLoginShellPATH: Bool = true,
         useLaunchServices: Bool = true,
         launchServicesResolver: ((String) -> URL?)? = nil,
@@ -362,6 +359,7 @@ final class InstalledAgentDetector {
         customAppDirs = appDirs
         self.extraPathDirs = extraPathDirs
         customExtensionDirs = extensionDirs
+        customLocalIDEConfigHome = localIDEConfigHome
         self.useLoginShellPATH = useLoginShellPATH
         self.useLaunchServices = useLaunchServices
         self.launchServicesResolver = launchServicesResolver
@@ -507,6 +505,10 @@ final class InstalledAgentDetector {
             }
         }
         installedKnownIDs.formUnion(resolveSpecsViaLaunchServices(unresolvedSpecs, context: context))
+        installedKnownIDs.formUnion(Self.detectLocalIDEConfigIDs(
+            customHome: customLocalIDEConfigHome,
+            hasCustomAppDirs: customAppDirs != nil
+        ))
         return installedKnownIDs
     }
 

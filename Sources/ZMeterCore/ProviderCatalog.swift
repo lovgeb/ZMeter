@@ -155,6 +155,33 @@ public enum ProviderCatalog {
             agentIDs: ["zed"],
             searchAliases: ["zed.dev"],
             isBuiltInCredentialProvider: true
+        ),
+        ProviderCatalogEntry(
+            key: "windsurf",
+            iconClientID: "windsurf",
+            agentIDs: ["windsurf"],
+            searchAliases: ["codeium", "devin desktop", "devin"],
+            isBuiltInCredentialProvider: true
+        ),
+        ProviderCatalogEntry(
+            key: "jetbrains-ai",
+            iconClientID: "jetbrains-ai",
+            agentIDs: ["jetbrains-ai"],
+            searchAliases: [
+                "jetbrains",
+                "intellij",
+                "intellij idea",
+                "pycharm",
+                "webstorm",
+                "rider",
+                "goland",
+                "android studio",
+                "clion",
+                "phpstorm",
+                "rubymine",
+                "datagrip"
+            ],
+            isBuiltInCredentialProvider: true
         )
     ]
 }

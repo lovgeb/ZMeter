@@ -76,6 +76,8 @@ struct ZMeterMediumWidgetView: View {
             if items.count == 1, let singleItem = items.first {
                 ZMeterSingleProviderView(
                     item: singleItem,
+                    allQuotas: snapshot.quotas,
+                    hidePersonalInfo: snapshot.displaySettings.hidePersonalInfo,
                     isStale: isStale,
                     orientation: orientation,
                     resetTimeDisplayStyle: snapshot.displaySettings.resetTimeDisplayStyle,
@@ -118,6 +120,16 @@ struct ZMeterMediumWidgetView: View {
     ) -> some View {
         let quota = item.quota
         let nextReset = WidgetResetFormatter.nextResetDate(for: quota, after: now)
+        let hidePersonalInfo = snapshot.displaySettings.hidePersonalInfo
+        let displayTitle = PersonalInfoRedaction.displayTitle(
+            for: quota,
+            in: snapshot.quotas,
+            hidePersonalInfo: hidePersonalInfo
+        )
+        let visiblePlan = PersonalInfoRedaction.visiblePlan(
+            for: quota,
+            hidePersonalInfo: hidePersonalInfo
+        ) ?? ""
         let gaugeFrameSize: CGFloat = isCompact ? 20 : 22
         let gaugeScale: CGFloat = isCompact ? 1.0 : 1.1
         let horizontalPadding: CGFloat = isCompact ? 8 : 10
@@ -135,8 +147,8 @@ struct ZMeterMediumWidgetView: View {
             )
 
             ZMeterProviderIdentityView(
-                title: quota.displayTitle,
-                plan: quota.plan,
+                title: displayTitle,
+                plan: visiblePlan,
                 spacing: 1,
                 providerFontSize: isCompact ? 11.5 : 12,
                 planFontSize: 9.5,
