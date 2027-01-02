@@ -1,9 +1,26 @@
 import Foundation
 
-/// Pure period-level aggregator that projects `ProjectUsageSummary` onto a
-/// `PeriodSnapshot` window, allocates estimated costs from `NormalizedDay` rows,
-/// resolves collision-safe display names, and reconciles `Unattributed` usage.
+/// Pure period-level aggregator that projects `ProjectUsageSummary` onto one or
+/// more `PeriodSnapshot` windows, allocates estimated costs from `NormalizedDay`
+/// rows, resolves collision-safe display names, and reconciles `Unattributed` usage.
 enum ProjectPeriodAggregator {
+    struct PeriodWindow {
+        let period: TimePeriod
+        let bucket: Bucket
+        let includesDate: (String) -> Bool
+    }
+
+    struct DayClientModelKey: Hashable {
+        let date: String
+        let client: String
+        let model: String
+    }
+
+    struct ClientModelKey: Hashable {
+        let client: String
+        let model: String
+    }
+
     private struct CostRateAccumulator {
         var tokens = 0
         var costUSD: Double = 0
@@ -11,6 +28,11 @@ enum ProjectPeriodAggregator {
         var rate: Double? {
             guard tokens > 0, costUSD.isFinite, costUSD > 0 else { return nil }
             return costUSD / Double(tokens)
+        }
+
+        mutating func add(tokens: Int, cost: Double) {
+            self.tokens = self.tokens.addingSaturating(tokens)
+            costUSD += cost
         }
     }
 
@@ -52,43 +74,50 @@ enum ProjectPeriodAggregator {
     }
 
     private struct CostRates {
-        var byDayClientModel: [String: CostRateAccumulator] = [:]
-        var byClientModel: [String: CostRateAccumulator] = [:]
+        var byDayClientModel: [DayClientModelKey: CostRateAccumulator] = [:]
+        var byClientModel: [ClientModelKey: CostRateAccumulator] = [:]
         var byModel: [String: CostRateAccumulator] = [:]
 
-        mutating func record(date: String, client: String, model: String, tokens: Int, cost: Double) {
-            guard tokens > 0, cost.isFinite, cost > 0 else { return }
-            let dayKey = "\(date)|\(client)|\(model)"
-            byDayClientModel[dayKey, default: CostRateAccumulator()].tokens =
-                byDayClientModel[dayKey, default: CostRateAccumulator()].tokens.addingSaturating(tokens)
-            byDayClientModel[dayKey, default: CostRateAccumulator()].costUSD += cost
-
-            let clientKey = "\(client)|\(model)"
-            byClientModel[clientKey, default: CostRateAccumulator()].tokens =
-                byClientModel[clientKey, default: CostRateAccumulator()].tokens.addingSaturating(tokens)
-            byClientModel[clientKey, default: CostRateAccumulator()].costUSD += cost
-
-            byModel[model, default: CostRateAccumulator()].tokens =
-                byModel[model, default: CostRateAccumulator()].tokens.addingSaturating(tokens)
-            byModel[model, default: CostRateAccumulator()].costUSD += cost
+        mutating func recordSharedDay(dayKey: DayClientModelKey, tokens: Int, cost: Double) {
+            byDayClientModel[dayKey, default: CostRateAccumulator()].add(tokens: tokens, cost: cost)
         }
 
-        func unitCost(date: String, client: String, model: String) -> Double? {
-            if let rate = byDayClientModel["\(date)|\(client)|\(model)"]?.rate {
+        mutating func recordWindowFallback(pairKey: ClientModelKey, tokens: Int, cost: Double) {
+            byClientModel[pairKey, default: CostRateAccumulator()].add(tokens: tokens, cost: cost)
+            byModel[pairKey.model, default: CostRateAccumulator()].add(tokens: tokens, cost: cost)
+        }
+
+        func fallbackUnitCost(pairKey: ClientModelKey) -> Double? {
+            if let rate = byClientModel[pairKey]?.rate {
                 return rate
             }
-            if let rate = byClientModel["\(client)|\(model)"]?.rate {
-                return rate
-            }
-            return byModel[model]?.rate
+            return byModel[pairKey.model]?.rate
+        }
+    }
+
+    private struct WindowState {
+        var fallbackRates = CostRates()
+        var periodPairs: [ClientModelKey: UsageAccumulator] = [:]
+        var totals: [String: UsageAccumulator] = [:]
+        var breakdowns: [String: [ClientModelKey: UsageAccumulator]] = [:]
+        var branchBreakdowns: [String: [String: UsageAccumulator]] = [:]
+        var attributedByPair: [ClientModelKey: UsageAccumulator] = [:]
+
+        var folded: FoldedProjects {
+            FoldedProjects(
+                totals: totals,
+                breakdowns: breakdowns,
+                branchBreakdowns: branchBreakdowns,
+                attributedByPair: attributedByPair
+            )
         }
     }
 
     struct FoldedProjects {
         let totals: [String: UsageAccumulator]
-        let breakdowns: [String: [String: UsageAccumulator]]
+        let breakdowns: [String: [ClientModelKey: UsageAccumulator]]
         let branchBreakdowns: [String: [String: UsageAccumulator]]
-        let attributedByPair: [String: UsageAccumulator]
+        let attributedByPair: [ClientModelKey: UsageAccumulator]
     }
 
     static func aggregate(
@@ -97,28 +126,107 @@ enum ProjectPeriodAggregator {
         periodBucket: Bucket,
         includesDate: (String) -> Bool
     ) -> [ProjectPeriodUsage] {
-        guard let projectUsage, !projectUsage.isEmpty else { return [] }
-        let rates = buildCostRates(from: days, includesDate: includesDate)
-        let periodPairs = buildPeriodPairs(from: days, includesDate: includesDate)
-        let folded = foldProjects(projectUsage: projectUsage, rates: rates, includesDate: includesDate)
-        guard !folded.totals.isEmpty || periodBucket.tokens > 0 else { return [] }
-        return finalizeProjects(
-            folded: folded,
-            periodPairs: periodPairs,
-            identities: projectUsage.identities,
-            periodBucket: periodBucket
-        )
+        withoutActuallyEscaping(includesDate) { escapingIncludesDate in
+            let window = PeriodWindow(period: .day, bucket: periodBucket, includesDate: escapingIncludesDate)
+            return aggregateWindows(projectUsage: projectUsage, days: days, windows: [window]).first ?? []
+        }
     }
 
-    private static func buildPeriodPairs(
+    static func aggregate(
+        projectUsage: ProjectUsageSummary?,
+        days: [NormalizedDay],
+        windows: [PeriodWindow]
+    ) -> [TimePeriod: [ProjectPeriodUsage]] {
+        let results = aggregateWindows(projectUsage: projectUsage, days: days, windows: windows)
+        var byPeriod: [TimePeriod: [ProjectPeriodUsage]] = [:]
+        byPeriod.reserveCapacity(windows.count)
+        for (idx, window) in windows.enumerated() {
+            byPeriod[window.period] = results[idx]
+        }
+        return byPeriod
+    }
+
+    private static func aggregateWindows(
+        projectUsage: ProjectUsageSummary?,
+        days: [NormalizedDay],
+        windows: [PeriodWindow]
+    ) -> [[ProjectPeriodUsage]] {
+        guard !windows.isEmpty else { return [] }
+        guard let projectUsage, !projectUsage.isEmpty else {
+            return Array(repeating: [], count: windows.count)
+        }
+
+        var sharedDayRates = CostRates()
+        var states = Array(repeating: WindowState(), count: windows.count)
+        populateRatesAndPairs(
+            from: days,
+            windows: windows,
+            sharedDayRates: &sharedDayRates,
+            states: &states
+        )
+
+        var canonicalCache: [String: String] = [:]
+        foldDailyUsage(
+            daily: projectUsage.daily,
+            windows: windows,
+            sharedDayRates: sharedDayRates,
+            canonicalCache: &canonicalCache,
+            states: &states
+        )
+        foldBranchUsage(
+            dailyByBranch: projectUsage.dailyByBranch,
+            windows: windows,
+            sharedDayRates: sharedDayRates,
+            canonicalCache: &canonicalCache,
+            states: &states
+        )
+
+        return windows.indices.map { idx in
+            let state = states[idx]
+            let bucket = windows[idx].bucket
+            guard !state.totals.isEmpty || bucket.tokens > 0 else { return [] }
+            return finalizeProjects(
+                folded: state.folded,
+                periodPairs: state.periodPairs,
+                identities: projectUsage.identities,
+                periodBucket: bucket
+            )
+        }
+    }
+}
+
+extension ProjectPeriodAggregator {
+    private static func populateRatesAndPairs(
         from days: [NormalizedDay],
-        includesDate: (String) -> Bool
-    ) -> [String: UsageAccumulator] {
-        var pairs: [String: UsageAccumulator] = [:]
-        for day in days where includesDate(day.date) {
+        windows: [PeriodWindow],
+        sharedDayRates: inout CostRates,
+        states: inout [WindowState]
+    ) {
+        var matchingIndices: [Int] = []
+        matchingIndices.reserveCapacity(windows.count)
+
+        for day in days {
+            collectMatchingWindows(for: day.date, windows: windows, into: &matchingIndices)
+            guard !matchingIndices.isEmpty else { continue }
             for row in day.rows {
                 let tokens = row.tokens
-                guard tokens.total > 0 else { continue }
+                let totalTokens = tokens.total
+                guard totalTokens > 0 else { continue }
+                let pairKey = ClientModelKey(client: row.client, model: row.canonicalModel)
+                let validCost = row.asClientRow.validCostUSD
+
+                if let cost = validCost, cost.isFinite, cost > 0 {
+                    let dayKey = DayClientModelKey(date: day.date, client: row.client, model: row.canonicalModel)
+                    sharedDayRates.recordSharedDay(dayKey: dayKey, tokens: totalTokens, cost: cost)
+                    for idx in matchingIndices {
+                        states[idx].fallbackRates.recordWindowFallback(
+                            pairKey: pairKey,
+                            tokens: totalTokens,
+                            cost: cost
+                        )
+                    }
+                }
+
                 let usage = ProjectDayUsage(
                     input: tokens.input,
                     output: tokens.output,
@@ -126,114 +234,116 @@ enum ProjectPeriodAggregator {
                     cacheWrite: tokens.cacheWrite,
                     reasoning: tokens.reasoning
                 )
-                let cost = row.asClientRow.validCostUSD ?? 0
-                let pricedTokens = cost > 0 ? tokens.total : 0
-                let pairKey = "\(row.client)|\(row.canonicalModel)"
-                pairs[pairKey, default: UsageAccumulator()].add(
-                    usage,
-                    costUSD: cost,
-                    pricedTokens: pricedTokens
-                )
+                let cost = validCost ?? 0
+                let pricedTokens = cost > 0 ? totalTokens : 0
+                for idx in matchingIndices {
+                    states[idx].periodPairs[pairKey, default: UsageAccumulator()].add(
+                        usage,
+                        costUSD: cost,
+                        pricedTokens: pricedTokens
+                    )
+                }
             }
         }
-        return pairs
     }
 
-    private static func buildCostRates(
-        from days: [NormalizedDay],
-        includesDate: (String) -> Bool
-    ) -> CostRates {
-        var rates = CostRates()
-        for day in days where includesDate(day.date) {
-            for row in day.rows {
-                guard let cost = row.asClientRow.validCostUSD else { continue }
-                rates.record(
-                    date: day.date,
-                    client: row.client,
-                    model: row.canonicalModel,
-                    tokens: row.tokens.total,
-                    cost: cost
-                )
-            }
-        }
-        return rates
-    }
+    private static func foldDailyUsage(
+        daily: ProjectDailyUsageTable,
+        windows: [PeriodWindow],
+        sharedDayRates: CostRates,
+        canonicalCache: inout [String: String],
+        states: inout [WindowState]
+    ) {
+        var matchingIndices: [Int] = []
+        matchingIndices.reserveCapacity(windows.count)
 
-    private static func foldProjects(
-        projectUsage: ProjectUsageSummary,
-        rates: CostRates,
-        includesDate: (String) -> Bool
-    ) -> FoldedProjects {
-        var totals: [String: UsageAccumulator] = [:]
-        var breakdowns: [String: [String: UsageAccumulator]] = [:]
-        var attributedByPair: [String: UsageAccumulator] = [:]
-        var canonicalCache: [String: String] = [:]
-
-        for (date, byProject) in projectUsage.daily where includesDate(date) {
+        for (date, byProject) in daily {
+            collectMatchingWindows(for: date, windows: windows, into: &matchingIndices)
+            guard !matchingIndices.isEmpty else { continue }
             for (projectKey, byClient) in byProject {
                 for (client, byModel) in byClient {
                     for (rawModel, usage) in byModel where usage.tokens > 0 {
                         let canonical = resolveCanonicalModel(rawModel, cache: &canonicalCache)
-                        let (costUSD, pricedTokens) = resolveCost(
+                        let pairKey = ClientModelKey(client: client, model: canonical)
+                        let sharedCost = resolveSharedCost(
                             usage: usage,
                             date: date,
-                            client: client,
-                            canonicalModel: canonical,
-                            rates: rates
+                            pairKey: pairKey,
+                            sharedDayRates: sharedDayRates
                         )
-                        totals[projectKey, default: UsageAccumulator()]
-                            .add(usage, costUSD: costUSD, pricedTokens: pricedTokens)
-                        let pairKey = "\(client)|\(canonical)"
-                        breakdowns[projectKey, default: [:]][pairKey, default: UsageAccumulator()]
-                            .add(usage, costUSD: costUSD, pricedTokens: pricedTokens)
-                        attributedByPair[pairKey, default: UsageAccumulator()]
-                            .add(usage, costUSD: costUSD, pricedTokens: pricedTokens)
-                    }
-                }
-            }
-        }
-        let branchBreakdowns = foldProjectBranches(
-            dailyByBranch: projectUsage.dailyByBranch,
-            rates: rates,
-            includesDate: includesDate,
-            canonicalCache: &canonicalCache
-        )
-        return FoldedProjects(
-            totals: totals,
-            breakdowns: breakdowns,
-            branchBreakdowns: branchBreakdowns,
-            attributedByPair: attributedByPair
-        )
-    }
-
-    private static func foldProjectBranches(
-        dailyByBranch: ProjectDailyBranchUsageTable,
-        rates: CostRates,
-        includesDate: (String) -> Bool,
-        canonicalCache: inout [String: String]
-    ) -> [String: [String: UsageAccumulator]] {
-        var branchBreakdowns: [String: [String: UsageAccumulator]] = [:]
-        for (date, byProject) in dailyByBranch where includesDate(date) {
-            for (projectKey, byBranch) in byProject {
-                for (branch, byClient) in byBranch {
-                    for (client, byModel) in byClient {
-                        for (rawModel, usage) in byModel where usage.tokens > 0 {
-                            let canonical = resolveCanonicalModel(rawModel, cache: &canonicalCache)
-                            let (costUSD, pricedTokens) = resolveCost(
+                        for idx in matchingIndices {
+                            let (costUSD, pricedTokens) = sharedCost ?? resolveFallbackCost(
                                 usage: usage,
-                                date: date,
-                                client: client,
-                                canonicalModel: canonical,
-                                rates: rates
+                                pairKey: pairKey,
+                                rates: states[idx].fallbackRates
                             )
-                            branchBreakdowns[projectKey, default: [:]][branch, default: UsageAccumulator()]
+                            states[idx].totals[projectKey, default: UsageAccumulator()]
+                                .add(usage, costUSD: costUSD, pricedTokens: pricedTokens)
+                            states[idx].breakdowns[projectKey, default: [:]][
+                                pairKey,
+                                default: UsageAccumulator()
+                            ].add(usage, costUSD: costUSD, pricedTokens: pricedTokens)
+                            states[idx].attributedByPair[pairKey, default: UsageAccumulator()]
                                 .add(usage, costUSD: costUSD, pricedTokens: pricedTokens)
                         }
                     }
                 }
             }
         }
-        return branchBreakdowns
+    }
+
+    private static func foldBranchUsage(
+        dailyByBranch: ProjectDailyBranchUsageTable,
+        windows: [PeriodWindow],
+        sharedDayRates: CostRates,
+        canonicalCache: inout [String: String],
+        states: inout [WindowState]
+    ) {
+        var matchingIndices: [Int] = []
+        matchingIndices.reserveCapacity(windows.count)
+
+        for (date, byProject) in dailyByBranch {
+            collectMatchingWindows(for: date, windows: windows, into: &matchingIndices)
+            guard !matchingIndices.isEmpty else { continue }
+            for (projectKey, byBranch) in byProject {
+                for (branch, byClient) in byBranch {
+                    for (client, byModel) in byClient {
+                        for (rawModel, usage) in byModel where usage.tokens > 0 {
+                            let canonical = resolveCanonicalModel(rawModel, cache: &canonicalCache)
+                            let pairKey = ClientModelKey(client: client, model: canonical)
+                            let sharedCost = resolveSharedCost(
+                                usage: usage,
+                                date: date,
+                                pairKey: pairKey,
+                                sharedDayRates: sharedDayRates
+                            )
+                            for idx in matchingIndices {
+                                let (costUSD, pricedTokens) = sharedCost ?? resolveFallbackCost(
+                                    usage: usage,
+                                    pairKey: pairKey,
+                                    rates: states[idx].fallbackRates
+                                )
+                                states[idx].branchBreakdowns[projectKey, default: [:]][
+                                    branch,
+                                    default: UsageAccumulator()
+                                ].add(usage, costUSD: costUSD, pricedTokens: pricedTokens)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static func collectMatchingWindows(
+        for date: String,
+        windows: [PeriodWindow],
+        into matchingIndices: inout [Int]
+    ) {
+        matchingIndices.removeAll(keepingCapacity: true)
+        for idx in windows.indices where windows[idx].includesDate(date) {
+            matchingIndices.append(idx)
+        }
     }
 
     private static func resolveCanonicalModel(
@@ -248,18 +358,33 @@ enum ProjectPeriodAggregator {
         return computed
     }
 
-    private static func resolveCost(
+    private static func resolveSharedCost(
         usage: ProjectDayUsage,
         date: String,
-        client: String,
-        canonicalModel: String,
-        rates: CostRates
-    ) -> (Double, Int) {
+        pairKey: ClientModelKey,
+        sharedDayRates: CostRates
+    ) -> (Double, Int)? {
         if usage.explicitCostUSD.isFinite, usage.explicitCostUSD > 0 {
             let priced = usage.explicitPricedTokens > 0 ? usage.explicitPricedTokens : usage.tokens
             return (usage.explicitCostUSD, priced)
         }
-        if let unitRate = rates.unitCost(date: date, client: client, model: canonicalModel) {
+        let dayKey = DayClientModelKey(date: date, client: pairKey.client, model: pairKey.model)
+        if let unitRate = sharedDayRates.byDayClientModel[dayKey]?.rate {
+            let estimated = unitRate * Double(usage.tokens)
+            if estimated.isFinite, estimated > 0 {
+                return (estimated, usage.tokens)
+            }
+            return (0, 0)
+        }
+        return nil
+    }
+
+    private static func resolveFallbackCost(
+        usage: ProjectDayUsage,
+        pairKey: ClientModelKey,
+        rates: CostRates
+    ) -> (Double, Int) {
+        if let unitRate = rates.fallbackUnitCost(pairKey: pairKey) {
             let estimated = unitRate * Double(usage.tokens)
             if estimated.isFinite, estimated > 0 {
                 return (estimated, usage.tokens)

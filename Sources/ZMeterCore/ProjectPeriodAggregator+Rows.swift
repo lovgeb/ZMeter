@@ -3,7 +3,7 @@ import Foundation
 extension ProjectPeriodAggregator {
     static func finalizeProjects(
         folded: FoldedProjects,
-        periodPairs: [String: UsageAccumulator],
+        periodPairs: [ClientModelKey: UsageAccumulator],
         identities: [String: ProjectIdentity],
         periodBucket: Bucket
     ) -> [ProjectPeriodUsage] {
@@ -121,10 +121,10 @@ extension ProjectPeriodAggregator {
     }
 
     private static func buildResidualBreakdown(
-        periodPairs: [String: UsageAccumulator],
-        attributedPairs: [String: UsageAccumulator]
+        periodPairs: [ClientModelKey: UsageAccumulator],
+        attributedPairs: [ClientModelKey: UsageAccumulator]
     ) -> [ProjectAgentModelUsage] {
-        var residuals: [String: UsageAccumulator] = [:]
+        var residuals: [ClientModelKey: UsageAccumulator] = [:]
         for (pairKey, totalAcc) in periodPairs {
             let attrAcc = attributedPairs[pairKey] ?? UsageAccumulator()
             let residualTokens = totalAcc.tokens.subtractingClampedToZero(attrAcc.tokens)
@@ -173,15 +173,13 @@ extension ProjectPeriodAggregator {
     }
 
     private static func buildBreakdown(
-        from pairs: [String: UsageAccumulator]
+        from pairs: [ClientModelKey: UsageAccumulator]
     ) -> [ProjectAgentModelUsage] {
         pairs.compactMap { key, acc -> ProjectAgentModelUsage? in
             guard acc.tokens > 0 else { return nil }
-            let parts = key.split(separator: "|", maxSplits: 1)
-            guard parts.count == 2 else { return nil }
             return ProjectAgentModelUsage(
-                client: String(parts[0]),
-                model: String(parts[1]),
+                client: key.client,
+                model: key.model,
                 tokens: acc.tokens,
                 input: acc.input,
                 output: acc.output,

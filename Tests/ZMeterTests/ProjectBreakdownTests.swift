@@ -181,6 +181,100 @@ final class ProjectBreakdownTests: XCTestCase {
         XCTAssertEqual(ProjectCardDisplayModel.shareText(0.002), "<1%")
         XCTAssertEqual(ProjectCardDisplayModel.shareText(0.456), "46%")
     }
+
+    func testBatchAggregationMatchesSinglePeriodRunsAcrossCrossYearWindowsAndFallbacks() throws {
+        let (projectUsage, graphJSON) = try ProjectAggregationBenchmarkFixtures.makeCrossYearBatchFixture()
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        let anchorDate = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: 12)))
+
+        let built = SnapshotBuilder.build(
+            from: graphJSON,
+            projectUsage: projectUsage,
+            now: anchorDate,
+            calendar: calendar
+        )
+        let attached = SnapshotBuilder.build(
+            from: graphJSON,
+            projectUsage: nil,
+            now: anchorDate,
+            calendar: calendar
+        ).withProjectUsage(projectUsage)
+
+        let windows = TimePeriod.allCases.map { period -> ProjectPeriodAggregator.PeriodWindow in
+            let snap = built.period(period)
+            return ProjectPeriodAggregator.PeriodWindow(
+                period: period,
+                bucket: snap.bucket,
+                includesDate: { date in date >= snap.startKey && date <= snap.endKey }
+            )
+        }
+        let batchResult = ProjectPeriodAggregator.aggregate(
+            projectUsage: projectUsage,
+            days: built.dailyContributions,
+            windows: windows
+        )
+
+        for window in windows {
+            let single = ProjectPeriodAggregator.aggregate(
+                projectUsage: projectUsage,
+                days: built.dailyContributions,
+                periodBucket: window.bucket,
+                includesDate: window.includesDate
+            )
+            XCTAssertEqual(batchResult[window.period], single, "Batch mismatch for \(window.period)")
+            XCTAssertEqual(built.period(window.period).projectTotals, single, "Build mismatch for \(window.period)")
+            XCTAssertEqual(attached.period(window.period).projectTotals, single, "Attach mismatch for \(window.period)")
+        }
+
+        // Cross-year .week (2025-12-29...2026-01-01) must include 2025-12-30 fallback rate while .day/.year must not.
+        let weekProjects = try XCTUnwrap(batchResult[.week])
+        let yearProjects = try XCTUnwrap(batchResult[.year])
+        XCTAssertTrue(weekProjects.contains { $0.isUnattributed && $0.tokens > 0 })
+        XCTAssertNotEqual(weekProjects, yearProjects)
+        let dayAPI = try XCTUnwrap(batchResult[.day]?.first { $0.name == "api-gateway" })
+        let weekAPI = try XCTUnwrap(weekProjects.first { $0.name == "api-gateway" })
+        XCTAssertEqual(dayAPI.estimatedCostUSD, 2.5, accuracy: 1e-6)
+        XCTAssertEqual(weekAPI.estimatedCostUSD, 20.0, accuracy: 1e-6)
+    }
+
+    func testBatchAggregationScansDaysDailyAndBranchesInSinglePass() throws {
+        let (projectUsage, graphJSON) = try ProjectAggregationBenchmarkFixtures.makeCrossYearBatchFixture()
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        let anchorDate = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: 12)))
+        let snapshot = SnapshotBuilder.build(from: graphJSON, now: anchorDate, calendar: calendar)
+
+        var invocationCounts: [TimePeriod: Int] = [:]
+        let windows = TimePeriod.allCases.map { period -> ProjectPeriodAggregator.PeriodWindow in
+            let snap = snapshot.period(period)
+            return ProjectPeriodAggregator.PeriodWindow(
+                period: period,
+                bucket: snap.bucket,
+                includesDate: { date in
+                    invocationCounts[period, default: 0] += 1
+                    return date >= snap.startKey && date <= snap.endKey
+                }
+            )
+        }
+
+        _ = ProjectPeriodAggregator.aggregate(
+            projectUsage: projectUsage,
+            days: snapshot.dailyContributions,
+            windows: windows
+        )
+
+        let expectedPerWindow = snapshot.dailyContributions.count
+            + projectUsage.daily.count
+            + projectUsage.dailyByBranch.count
+        for period in TimePeriod.allCases {
+            XCTAssertEqual(
+                invocationCounts[period],
+                expectedPerWindow,
+                "Expected single-pass predicate count for \(period)"
+            )
+        }
+    }
 }
 
 private extension ProjectBreakdownTests {
