@@ -5,7 +5,6 @@ extension ReportHTMLExporter {
         for report: some ReportData,
         options: ReportHTMLOptions
     ) -> HTMLPayload {
-        let zh = options.chinese
         let bounds = ReportPeriodBounds.parse(forReportKey: report.key, calendar: options.calendar)
         let isWeekly = bounds?.period == .week
         let span = ReportProjection.periodSpan(
@@ -39,7 +38,7 @@ extension ReportHTMLExporter {
         days: [HTMLDayItem],
         rows: (agents: [HTMLAgentRow], models: [HTMLModelRow])
     ) -> HTMLPayload {
-        let zh = options.chinese
+        let isChinese = options.chinese
         let peakDay = days.filter { !$0.upcoming && $0.tokens > 0 }.max { $0.tokens < $1.tokens }
         let cachePct = PromptCacheMetrics.hitRate(
             input: report.input,
@@ -47,22 +46,22 @@ extension ReportHTMLExporter {
             cacheWrite: report.cacheWrite
         ).map { Int(($0 * 100).rounded()) }
         return HTMLPayload(
-            lang: zh ? "zh-CN" : "en",
-            eyebrow: resolveEyebrow(isWeekly: isWeekly, chinese: zh),
-            title: resolveTitle(for: report, calendar: options.calendar, chinese: zh),
+            lang: isChinese ? "zh-CN" : "en",
+            eyebrow: resolveEyebrow(isWeekly: isWeekly, chinese: isChinese),
+            title: resolveTitle(for: report, calendar: options.calendar, chinese: isChinese),
             key: report.key,
             isWeekly: isWeekly,
             generatedLabel: formatTimestamp(
                 options.generatedAt,
                 calendar: options.calendar,
-                chinese: zh
+                chinese: isChinese
             ),
             totalTokens: report.tokens,
             totalMessages: report.messages,
             activeDays: report.activeDays,
             cacheRead: report.cacheRead,
             cacheReadPercent: cachePct,
-            deltaBadge: options.comparison?.formattedDeltaBadge(chinese: zh),
+            deltaBadge: options.comparison?.formattedDeltaBadge(chinese: isChinese),
             deltaPositive: options.comparison?.isPositive ?? false,
             deltaNeutral: options.comparison?.isNeutral ?? true,
             topAgentName: rows.agents.first?.name,
@@ -77,7 +76,7 @@ extension ReportHTMLExporter {
             days: days,
             agents: rows.agents,
             models: rows.models,
-            labels: makeLabels(chinese: zh)
+            labels: makeLabels(chinese: isChinese)
         )
     }
 
@@ -104,9 +103,7 @@ extension ReportHTMLExporter {
     static func encodePayloadJSON(_ payload: HTMLPayload) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(payload),
-              let raw = String(data: data, encoding: .utf8) else
-        {
+        guard let data = try? encoder.encode(payload), let raw = String(data: data, encoding: .utf8) else {
             return "{}"
         }
         return escapeScriptJSON(raw)
@@ -191,9 +188,9 @@ extension ReportHTMLExporter {
             ? WeeklyBuilder.isoCalendar(from: options.calendar)
             : options.calendar
         let cutoffKey: String? = {
-            guard let bounds, let span, span.isRunning,
-                  let cutoff = activeCal.date(byAdding: .day, value: span.elapsed - 1, to: bounds.start) else
-            {
+            guard let bounds, let span, span.isRunning else { return nil }
+            let offset = span.elapsed - 1
+            guard let cutoff = activeCal.date(byAdding: .day, value: offset, to: bounds.start) else {
                 return nil
             }
             return ReportPeriodBounds.formatDayKey(cutoff, calendar: activeCal)
@@ -256,11 +253,18 @@ extension ReportHTMLExporter {
         return dates
     }
 
+    private struct DayBreakdown {
+        let agents: [HTMLSeriesValue]
+        let models: [HTMLSeriesValue]
+        let tokens: Int
+        let messages: Int
+    }
+
     private static func extractDayBreakdown(
         normalized: NormalizedDay?,
         chartDay: DayContribution?,
         colorRank: [String: Int]
-    ) -> (agents: [HTMLSeriesValue], models: [HTMLSeriesValue], tokens: Int, messages: Int) {
+    ) -> DayBreakdown {
         if let normalized {
             var agentTotals: [String: Int] = [:]
             var modelTotals: [String: Int] = [:]
@@ -279,15 +283,20 @@ extension ReportHTMLExporter {
                 .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
                 .map { HTMLSeriesValue(id: $0.key, label: $0.key, tokens: $0.value) }
             let totalTokens = max(normalized.totals.tokens, SafeNumerics.sumSaturating(agents.map(\.tokens)))
-            return (agents, models, totalTokens, normalized.totals.messages)
+            return DayBreakdown(
+                agents: agents,
+                models: models,
+                tokens: totalTokens,
+                messages: normalized.totals.messages
+            )
         }
         if let chartDay {
             let agents = chartDay.segments.filter { $0.tokens > 0 }.map {
                 HTMLSeriesValue(id: $0.model, label: AgentNaming.displayName(for: $0.model), tokens: $0.tokens)
             }
-            return (agents, [], chartDay.totalTokens, 0)
+            return DayBreakdown(agents: agents, models: [], tokens: chartDay.totalTokens, messages: 0)
         }
-        return ([], [], 0, 0)
+        return DayBreakdown(agents: [], models: [], tokens: 0, messages: 0)
     }
 
     private static func formatMonthTitle(_ key: String, chinese: Bool) -> String {
@@ -304,9 +313,9 @@ extension ReportHTMLExporter {
         chinese: Bool
     ) -> String {
         if isWeekly, (0 ..< 7).contains(slotIndex) {
-            let en = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-            let zh = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
-            return chinese ? zh[slotIndex] : en[slotIndex]
+            let enWeekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+            let zhWeekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+            return chinese ? zhWeekdays[slotIndex] : enWeekdays[slotIndex]
         }
         let parts = date.split(separator: "-")
         if parts.count == 3, let day = Int(parts[2]) {

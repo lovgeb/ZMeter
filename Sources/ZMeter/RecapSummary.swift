@@ -204,11 +204,7 @@ struct RecapSummary {
     ) -> String {
         guard isWeekly else { return Fmt.shortDay(dateKey) }
         let parts = dateKey.split(separator: "-")
-        guard parts.count == 3,
-              let year = Int(parts[0]),
-              let month = Int(parts[1]),
-              let day = Int(parts[2]) else
-        {
+        guard parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else {
             return Fmt.shortDay(dateKey)
         }
         let iso = WeeklyBuilder.isoCalendar(from: calendar)
@@ -220,9 +216,9 @@ struct RecapSummary {
         guard let date = iso.date(from: comps) else { return Fmt.shortDay(dateKey) }
         let weekday = iso.component(.weekday, from: date)
         let idx = weekday == 1 ? 6 : max(0, weekday - 2)
-        let en = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-        let zh = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
-        return chinese ? zh[idx] : en[idx]
+        let enWeekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        let zhWeekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+        return chinese ? zhWeekdays[idx] : enWeekdays[idx]
     }
 
     private static func buildSparkline(
@@ -268,15 +264,15 @@ struct RecapSummary {
     ) -> String? {
         guard let span, span.isRunning else { return nil }
         if isWeekly {
-            let en = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-            let zh = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+            let enWeekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+            let zhWeekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
             let nextIdx = min(span.elapsed, 6)
             if nextIdx == 6 {
                 return chinese ? "周日待统计" : "Sun upcoming"
             }
             return chinese
-                ? "\(zh[nextIdx])–周日待统计"
-                : "\(en[nextIdx])–Sun upcoming"
+                ? "\(zhWeekdays[nextIdx])–周日待统计"
+                : "\(enWeekdays[nextIdx])–Sun upcoming"
         }
         let remaining = span.total - span.elapsed
         return chinese ? "剩余 \(remaining) 天" : "\(remaining)d left"

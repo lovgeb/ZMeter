@@ -73,12 +73,9 @@ public struct ReportPeriodBounds: Equatable, Sendable {
 
     private static func parseISOWeek(key: String, calendar: Calendar) -> ReportPeriodBounds? {
         let parts = key.split(separator: "-", omittingEmptySubsequences: false)
-        guard parts.count == 2,
-              parts[1].hasPrefix("W"),
-              let parsedYear = Int(parts[0]),
-              let parsedWeek = Int(parts[1].dropFirst()),
-              (1 ... 53).contains(parsedWeek) else
-        {
+        guard parts.count == 2, parts[1].hasPrefix("W") else { return nil }
+        let rawWeek = parts[1].dropFirst()
+        guard let parsedYear = Int(parts[0]), let parsedWeek = Int(rawWeek), (1 ... 53).contains(parsedWeek) else {
             return nil
         }
         let iso = WeeklyBuilder.isoCalendar(from: calendar)
@@ -86,13 +83,10 @@ public struct ReportPeriodBounds: Equatable, Sendable {
         components.yearForWeekOfYear = parsedYear
         components.weekOfYear = parsedWeek
         components.weekday = 2 // ISO Monday
-        guard let start = iso.date(from: components),
-              iso.component(.yearForWeekOfYear, from: start) == parsedYear,
-              iso.component(.weekOfYear, from: start) == parsedWeek,
-              let end = iso.date(byAdding: .day, value: 6, to: start) else
-        {
-            return nil
-        }
+        guard let start = iso.date(from: components) else { return nil }
+        if iso.component(.yearForWeekOfYear, from: start) != parsedYear { return nil }
+        if iso.component(.weekOfYear, from: start) != parsedWeek { return nil }
+        guard let end = iso.date(byAdding: .day, value: 6, to: start) else { return nil }
         return ReportPeriodBounds(
             period: .week,
             start: start,

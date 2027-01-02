@@ -150,13 +150,26 @@ public enum ReportPeriodScope {
         }
     }
 
+    /// Result of slicing a period's daily contributions to elapsed days `1 ... N`.
+    public struct SamePointSlice: Equatable, Sendable {
+        public let tokens: Int
+        public let startKey: String
+        public let endKey: String
+
+        public init(tokens: Int, startKey: String, endKey: String) {
+            self.tokens = tokens
+            self.startKey = startKey
+            self.endKey = endKey
+        }
+    }
+
     /// Sums tokens in `days` falling within days `1 ... elapsedDays` of `periodKey`.
     public static func samePointSlice(
         days: [DayContribution],
         periodKey: String,
         elapsedDays: Int,
         calendar: Calendar = .current
-    ) -> (tokens: Int, startKey: String, endKey: String)? {
+    ) -> SamePointSlice? {
         guard let bounds = ReportPeriodBounds.parse(forReportKey: periodKey, calendar: calendar) else {
             return nil
         }
@@ -177,7 +190,7 @@ public enum ReportPeriodScope {
                 .filter { $0.date >= bounds.startKey && $0.date <= cutoffKey }
                 .map(\.totalTokens)
         )
-        return (tokens: slicedTokens, startKey: bounds.startKey, endKey: cutoffKey)
+        return SamePointSlice(tokens: slicedTokens, startKey: bounds.startKey, endKey: cutoffKey)
     }
 
     /// Compares `current` against its immediately preceding period `previous`.
@@ -189,17 +202,15 @@ public enum ReportPeriodScope {
         at generatedAt: Date = Date(),
         calendar: Calendar = .current
     ) -> SamePointComparison? {
-        guard let previous,
-              let bounds = ReportPeriodBounds.parse(forReportKey: current.key, calendar: calendar),
-              let expectedPrevKey = previousPeriodKey(for: current.key, calendar: calendar),
-              previous.key == expectedPrevKey,
-              let span = ReportProjection.periodSpan(
-                  for: current.key,
-                  at: generatedAt,
-                  calendar: calendar
-              ),
-              let prevBounds = ReportPeriodBounds.parse(forReportKey: previous.key, calendar: calendar) else
-        {
+        guard let previous, let bounds = ReportPeriodBounds.parse(forReportKey: current.key, calendar: calendar) else {
+            return nil
+        }
+        if previousPeriodKey(for: current.key, calendar: calendar) != previous.key { return nil }
+        guard let span = ReportProjection.periodSpan(for: current.key, at: generatedAt, calendar: calendar) else {
+            return nil
+        }
+        let prevKey = previous.key
+        guard let prevBounds = ReportPeriodBounds.parse(forReportKey: prevKey, calendar: calendar) else {
             return nil
         }
 
@@ -236,19 +247,22 @@ public enum ReportPeriodScope {
         span: ReportProjection.PeriodSpan,
         calendar: Calendar
     ) -> SamePointComparison? {
+        let elapsed = span.elapsed
         guard let currentSlice = samePointSlice(
-                  days: current.chart,
-                  periodKey: current.key,
-                  elapsedDays: span.elapsed,
-                  calendar: calendar
-              ),
-              let prevSlice = samePointSlice(
-                  days: previous.chart,
-                  periodKey: previous.key,
-                  elapsedDays: span.elapsed,
-                  calendar: calendar
-              ) else
-        {
+            days: current.chart,
+            periodKey: current.key,
+            elapsedDays: elapsed,
+            calendar: calendar
+        ) else {
+            return nil
+        }
+        let previousKey = previous.key
+        guard let prevSlice = samePointSlice(
+            days: previous.chart,
+            periodKey: previousKey,
+            elapsedDays: elapsed,
+            calendar: calendar
+        ) else {
             return nil
         }
         return SamePointComparison(

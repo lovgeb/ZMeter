@@ -137,27 +137,7 @@ final class WeeklyRecapAndHTMLExportTests: XCTestCase {
         let cal = utcCalendar()
         let wednesday = try makeDate(2026, 10, 14)
         let xssModel = "claude</script><img src=x onerror=alert(1)>"
-        let report = WeekReport(
-            key: "2026-W42",
-            tokens: 14_800_000,
-            input: 4_000_000,
-            output: 1_300_000,
-            cacheRead: 9_500_000,
-            messages: 240,
-            agents: [
-                MonthlyAgentRow(id: "claude", tokens: 8_580_000, messages: 150, activeDays: 3),
-                MonthlyAgentRow(id: "codex", tokens: 6_220_000, messages: 90, activeDays: 3)
-            ],
-            models: [
-                ModelSegment(model: xssModel, tokens: 14_800_000, input: 4_000_000, output: 1_300_000,
-                             cacheRead: 9_500_000, cacheWrite: 0, reasoning: 0)
-            ],
-            days: [
-                makeContribution(date: "2026-10-12", agent: "claude", tokens: 4_100_000),
-                makeContribution(date: "2026-10-13", agent: "claude", tokens: 4_500_000),
-                makeContribution(date: "2026-10-14", agent: "codex", tokens: 6_200_000)
-            ]
-        )
+        let report = makeSampleWeekReport(modelName: xssModel)
 
         let htmlEN = ReportHTMLExporter.generateHTML(
             for: report,
@@ -191,6 +171,37 @@ final class WeeklyRecapAndHTMLExportTests: XCTestCase {
         )
         XCTAssertTrue(htmlZH.contains("周度使用报告"))
         XCTAssertTrue(htmlZH.contains("lang=\"zh-CN\""))
+    }
+
+    private func makeSampleWeekReport(modelName: String) -> WeekReport {
+        WeekReport(
+            key: "2026-W42",
+            tokens: 14_800_000,
+            input: 4_000_000,
+            output: 1_300_000,
+            cacheRead: 9_500_000,
+            messages: 240,
+            agents: [
+                MonthlyAgentRow(id: "claude", tokens: 8_580_000, messages: 150, activeDays: 3),
+                MonthlyAgentRow(id: "codex", tokens: 6_220_000, messages: 90, activeDays: 3)
+            ],
+            models: [
+                ModelSegment(
+                    model: modelName,
+                    tokens: 14_800_000,
+                    input: 4_000_000,
+                    output: 1_300_000,
+                    cacheRead: 9_500_000,
+                    cacheWrite: 0,
+                    reasoning: 0
+                )
+            ],
+            days: [
+                makeContribution(date: "2026-10-12", agent: "claude", tokens: 4_100_000),
+                makeContribution(date: "2026-10-13", agent: "claude", tokens: 4_500_000),
+                makeContribution(date: "2026-10-14", agent: "codex", tokens: 6_200_000)
+            ]
+        )
     }
 
     @MainActor

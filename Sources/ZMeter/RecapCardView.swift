@@ -10,13 +10,13 @@ struct RecapCardView: View {
     @State private var selectedRange: RecapRange = .thisWeek
 
     var body: some View {
-        let zh = prefersChinese
-        let summary = RecapSummary.build(from: snapshot, range: selectedRange, chinese: zh)
+        let isChinese = prefersChinese
+        let summary = RecapSummary.build(from: snapshot, range: selectedRange, chinese: isChinese)
 
         VStack(alignment: .leading, spacing: 10) {
-            headerRow(isWeekly: selectedRange.isWeekly, chinese: zh)
-            rangeSwitcher(chinese: zh)
-            headlineSection(summary: summary, chinese: zh)
+            headerRow(isWeekly: selectedRange.isWeekly, chinese: isChinese)
+            rangeSwitcher(chinese: isChinese)
+            headlineSection(summary: summary, chinese: isChinese)
             highlightsGrid(summary: summary)
             if !summary.sparkline.isEmpty {
                 sparklineSection(summary: summary)
@@ -89,12 +89,12 @@ struct RecapCardView: View {
             if let comparison = summary.comparison,
                let badgeText = comparison.formattedDeltaBadge(chinese: chinese)
             {
-                let fg: Color = comparison.isNeutral
+                let badgeForeground: Color = comparison.isNeutral
                     ? .secondary
                     : (comparison.isPositive
                         ? ZColor.positiveSubtle(for: colorScheme)
                         : ZColor.declineForeground(for: colorScheme))
-                let bg: Color = comparison.isNeutral
+                let badgeBackground: Color = comparison.isNeutral
                     ? ZColor.declineBackground(for: colorScheme)
                     : (comparison.isPositive
                         ? ZColor.positiveSubtle(for: colorScheme).opacity(0.14)
@@ -110,10 +110,10 @@ struct RecapCardView: View {
                         .font(ZType.microSemibold.monospacedDigit())
                         .lineLimit(1)
                 }
-                .foregroundStyle(fg)
+                .foregroundStyle(badgeForeground)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(bg, in: Capsule())
+                .background(badgeBackground, in: Capsule())
             }
         }
     }
@@ -207,7 +207,9 @@ struct RecapCardView: View {
             ? Color.accentColor.opacity(0.68)
             : (colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.07))
     }
+}
 
+extension RecapCardView {
     private func exportButton(summary: RecapSummary) -> some View {
         Button {
             exportInteractiveHTML(summary: summary)
@@ -231,7 +233,7 @@ struct RecapCardView: View {
     private func exportInteractiveHTML(summary: RecapSummary) {
         guard !store.isExporting else { return }
         let snap = snapshot
-        let zh = prefersChinese
+        let isChinese = prefersChinese
         let hourlyPoints = ReportHTMLHourlyPoint.fromHourlyEntries(Array(store.currentHourByClient.values))
         Task {
             let savedURL: URL?
@@ -244,7 +246,7 @@ struct RecapCardView: View {
                     hourlyPoints: hourlyPoints,
                     generatedAt: snap.generatedAt,
                     calendar: snap.calendar,
-                    chinese: zh
+                    chinese: isChinese
                 )
                 savedURL = await ReportExporter.saveHTML(
                     week,
@@ -259,7 +261,7 @@ struct RecapCardView: View {
                     hourlyPoints: hourlyPoints,
                     generatedAt: snap.generatedAt,
                     calendar: snap.calendar,
-                    chinese: zh
+                    chinese: isChinese
                 )
                 savedURL = await ReportExporter.saveHTML(
                     month,

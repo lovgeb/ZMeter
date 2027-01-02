@@ -64,14 +64,9 @@ public struct WeekReport: Identifiable, Sendable {
         }
         let iso = WeeklyBuilder.isoCalendar(from: calendar)
         let startComps = iso.dateComponents([.month, .day], from: bounds.start)
+        guard let startMonth = startComps.month, let startDay = startComps.day else { return key }
         let endComps = iso.dateComponents([.month, .day], from: bounds.end)
-        guard let startMonth = startComps.month,
-              let startDay = startComps.day,
-              let endMonth = endComps.month,
-              let endDay = endComps.day else
-        {
-            return key
-        }
+        guard let endMonth = endComps.month, let endDay = endComps.day else { return key }
         if chinese {
             let parts = key.split(separator: "-W", omittingEmptySubsequences: false)
             if parts.count == 2, let week = Int(parts[1]) {
@@ -122,11 +117,7 @@ public enum WeeklyBuilder {
     /// Converts a valid `"YYYY-MM-DD"` calendar day key into its ISO 8601 week key (`"YYYY-Www"`).
     public static func isoWeekKey(for dateKey: String, calendar: Calendar = .current) -> String? {
         let parts = dateKey.split(separator: "-", omittingEmptySubsequences: false)
-        guard parts.count == 3,
-              let year = Int(parts[0]),
-              let month = Int(parts[1]),
-              let day = Int(parts[2]) else
-        {
+        guard parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else {
             return nil
         }
         let iso = isoCalendar(from: calendar)
