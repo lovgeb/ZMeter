@@ -293,17 +293,17 @@ struct QuotaSettingsView: View {
                 ProviderOrderUndoBanner(
                     snapshot: undoSnapshot,
                     onUndo: {
-                        performMicroAction {
+                        performSettingsMicroAction(reduceMotion: reduceMotion) {
                             store.undoLastProviderReorder()
                         }
                     },
                     onDismiss: {
-                        performMicroAction {
+                        performSettingsMicroAction(reduceMotion: reduceMotion) {
                             store.dismissProviderOrderUndoBanner()
                         }
                     },
                     onTimeout: { id in
-                        performMicroAction {
+                        performSettingsMicroAction(reduceMotion: reduceMotion) {
                             store.dismissProviderOrderUndoBanner(matchingID: id)
                         }
                     }
@@ -876,13 +876,13 @@ struct QuotaSettingsView: View {
     }
 
     private func portablePreferencesNoticeStrip(_ notice: Store.PortablePreferencesNotice) -> some View {
-        let tint: Color = switch notice.kind {
+        let tone: SettingsInlineNoticeTone = switch notice.kind {
         case .success:
-            ZColor.positive(for: colorScheme)
+            .positive
         case .info, .warning:
-            ZColor.warning(for: colorScheme)
+            .warning
         case .error:
-            ZColor.critical(for: colorScheme)
+            .critical
         }
         let iconName = switch notice.kind {
         case .success:
@@ -894,61 +894,27 @@ struct QuotaSettingsView: View {
         case .error:
             "exclamationmark.circle.fill"
         }
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        return HStack(alignment: .center, spacing: 6) {
-            Image(systemName: iconName)
-                .font(.system(size: 11))
-                .foregroundStyle(tint)
-            Text(notice.message)
-                .font(ZType.micro)
-                .foregroundStyle(tint)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
-            portablePreferencesNoticeActions(notice: notice, tint: tint)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(tint.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
-        .overlay { shape.strokeBorder(tint.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5) }
-    }
-
-    @ViewBuilder
-    private func portablePreferencesNoticeActions(
-        notice: Store.PortablePreferencesNotice,
-        tint: Color
-    ) -> some View {
-        if notice.canUndo, store.canUndoPortablePreferencesImport {
-            Button {
-                store.undoLastPortablePreferencesImport()
-            } label: {
-                Text(L("Undo"))
-                    .font(ZType.microSemibold)
-                    .foregroundStyle(tint)
-            }
-            .buttonStyle(
-                HoverPillButtonStyle(
-                    horizontalPadding: 7,
+        return SettingsInlineNoticeStrip(
+            tone: tone,
+            iconName: iconName,
+            title: notice.message,
+            statusColors: store.quotaSettings.statusColors
+        ) { tint in
+            if notice.canUndo, store.canUndoPortablePreferencesImport {
+                SettingsNoticePillButton(
+                    title: L("Undo"),
+                    font: ZType.microSemibold,
+                    foreground: tint,
                     verticalPadding: 2,
-                    cornerRadius: 999,
                     baseOpacity: 0.12
-                )
-            )
+                ) {
+                    store.undoLastPortablePreferencesImport()
+                }
+            }
+            BannerDismissButton {
+                store.dismissPortablePreferencesNotice()
+            }
         }
-        Button {
-            store.dismissPortablePreferencesNotice()
-        } label: {
-            Image(systemName: "xmark")
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(tint.opacity(0.85))
-                .frame(width: 16, height: 16)
-        }
-        .buttonStyle(HoverPillButtonStyle(
-            horizontalPadding: 0,
-            verticalPadding: 0,
-            cornerRadius: 4,
-            baseOpacity: 0.08
-        ))
-        .accessibleIconButton(L("Dismiss"))
     }
 
     private func launchAtLoginSection() -> some View {
@@ -991,117 +957,48 @@ struct QuotaSettingsView: View {
     }
 
     private func launchAtLoginApprovalStrip() -> some View {
-        let warningColor = ZColor.warning(for: colorScheme)
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 5) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(warningColor)
-                    .padding(.top, 1)
-                Text(L("Approval required in System Settings › Login Items"))
-                    .font(ZType.micro)
-                    .foregroundStyle(warningColor)
-                    .fixedSize(horizontal: false, vertical: true)
+        SettingsInlineNoticeStrip(
+            tone: .warning,
+            iconName: "exclamationmark.triangle.fill",
+            title: L("Approval required in System Settings › Login Items"),
+            layout: .stacked,
+            statusColors: store.quotaSettings.statusColors
+        ) {
+            SettingsNoticePillButton(title: L("Open Login Items")) {
+                store.openLoginItemsSettings()
             }
-            HStack(alignment: .center, spacing: 6) {
-                Button {
-                    store.openLoginItemsSettings()
-                } label: {
-                    Text(L("Open Login Items"))
-                        .font(ZType.microMedium)
-                        .foregroundStyle(.primary)
-                }
-                .buttonStyle(
-                    HoverPillButtonStyle(
-                        horizontalPadding: 7,
-                        verticalPadding: 3,
-                        cornerRadius: 999,
-                        baseOpacity: 0.10
-                    )
-                )
-                Spacer(minLength: 0)
-            }
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(warningColor.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
-        .overlay { shape.strokeBorder(warningColor.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5) }
     }
 
     private func launchAtLoginFailureStrip(message: String) -> some View {
-        let criticalColor = ZColor.critical(for: colorScheme)
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 5) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(criticalColor)
-                    .padding(.top, 1)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L("Launch at Login failed"))
-                        .font(ZType.microSemibold)
-                        .foregroundStyle(criticalColor)
-                    if !trimmed.isEmpty {
-                        Text(trimmed)
-                            .font(ZType.micro)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+        SettingsInlineNoticeStrip(
+            tone: .critical,
+            iconName: "exclamationmark.triangle.fill",
+            title: L("Launch at Login failed"),
+            detail: message,
+            layout: .stacked,
+            statusColors: store.quotaSettings.statusColors
+        ) {
+            SettingsNoticePillButton(title: L("Retry")) {
+                performSettingsMicroAction(reduceMotion: reduceMotion) {
+                    store.toggleLaunchAtLogin()
                 }
             }
-            HStack(alignment: .center, spacing: 6) {
-                launchAtLoginActionButton(title: L("Retry")) {
-                    performMicroAction { store.toggleLaunchAtLogin() }
-                }
-                launchAtLoginActionButton(title: L("Open Login Items")) {
-                    store.openLoginItemsSettings()
-                }
-                Spacer(minLength: 4)
-                launchAtLoginActionButton(
-                    title: L("Dismiss"),
-                    foreground: .secondary,
-                    baseOpacity: 0.06
-                ) {
-                    performMicroAction { store.dismissLaunchAtLoginError() }
+            SettingsNoticePillButton(title: L("Open Login Items")) {
+                store.openLoginItemsSettings()
+            }
+            Spacer(minLength: 4)
+            SettingsNoticePillButton(
+                title: L("Dismiss"),
+                foreground: .secondary,
+                baseOpacity: 0.06
+            ) {
+                performSettingsMicroAction(reduceMotion: reduceMotion) {
+                    store.dismissLaunchAtLoginError()
                 }
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(criticalColor.opacity(colorScheme == .dark ? 0.12 : 0.08), in: shape)
-        .overlay { shape.strokeBorder(criticalColor.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.5) }
-    }
-
-    func performMicroAction(_ action: () -> Void) {
-        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-            withAnimation(anim, action)
-        } else {
-            action()
-        }
-    }
-
-    private func launchAtLoginActionButton(
-        title: String,
-        foreground: Color = .primary,
-        baseOpacity: Double = 0.10,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(ZType.microMedium)
-                .foregroundStyle(foreground)
-        }
-        .buttonStyle(
-            HoverPillButtonStyle(
-                horizontalPadding: 7,
-                verticalPadding: 3,
-                cornerRadius: 999,
-                baseOpacity: baseOpacity
-            )
-        )
     }
 
     private enum EffectiveLegendState: Equatable {
@@ -1414,7 +1311,9 @@ struct QuotaSettingsView: View {
             enabled: canReorder, section: .menuBar, key: item.key, dropTargetKey: $dropTargetMenuBarKey
         ) { sourceKey in
             guard selectedKeys.contains(sourceKey) else { return false }
-            performMicroAction { store.moveStatusBarProvider(sourceKey, toPositionOf: item.key) }
+            performSettingsMicroAction(reduceMotion: reduceMotion) {
+                store.moveStatusBarProvider(sourceKey, toPositionOf: item.key)
+            }
             return true
         }
         .contextMenu { hideProviderContextMenuItem(key: item.key) }
@@ -1534,7 +1433,7 @@ struct QuotaSettingsView: View {
 
     private func menuBarOverflowButton(count: Int, atCapacity: Bool) -> some View {
         Button {
-            performMicroAction {
+            performSettingsMicroAction(reduceMotion: reduceMotion) {
                 showAllMenuBarCandidates.toggle()
             }
         } label: {
@@ -1759,7 +1658,7 @@ struct QuotaSettingsView: View {
 
     private func topBarToggleMoreButton(title: String) -> some View {
         Button {
-            performMicroAction {
+            performSettingsMicroAction(reduceMotion: reduceMotion) {
                 showAvailableTopBarProviders.toggle()
             }
         } label: {
@@ -1789,7 +1688,7 @@ struct QuotaSettingsView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 6) {
                 Button {
-                    performMicroAction {
+                    performSettingsMicroAction(reduceMotion: reduceMotion) {
                         showHiddenProviders.toggle()
                     }
                 } label: {
@@ -1832,7 +1731,7 @@ struct QuotaSettingsView: View {
         detectedByKey: [String: ProviderQuota]
     ) -> some View {
         Button {
-            performMicroAction {
+            performSettingsMicroAction(reduceMotion: reduceMotion) {
                 let keysToCheck = items.map(\.key)
                 store.unhideAllQuotaProviders()
                 applyRestoreExpansion(for: keysToCheck, detectedByKey: detectedByKey)
@@ -1858,7 +1757,7 @@ struct QuotaSettingsView: View {
                 .lineLimit(1)
             Spacer(minLength: 6)
             Button {
-                performMicroAction {
+                performSettingsMicroAction(reduceMotion: reduceMotion) {
                     store.unhideQuotaProvider(item.key)
                     applyRestoreExpansion(for: [item.key], detectedByKey: detectedByKey)
                 }
@@ -1894,7 +1793,7 @@ struct QuotaSettingsView: View {
 
     private func hideProviderButton(key: String, displayName: String) -> some View {
         Button {
-            performMicroAction {
+            performSettingsMicroAction(reduceMotion: reduceMotion) {
                 store.hideQuotaProvider(key)
             }
         } label: {
@@ -1913,7 +1812,7 @@ struct QuotaSettingsView: View {
 
     private func hideProviderContextMenuItem(key: String) -> some View {
         Button {
-            performMicroAction {
+            performSettingsMicroAction(reduceMotion: reduceMotion) {
                 store.hideQuotaProvider(key)
             }
         } label: {
@@ -1949,7 +1848,9 @@ struct QuotaSettingsView: View {
             }
             if canReorder, let idx = enabledIndex {
                 TodayCardReorderButtons(providerName: displayTitle, index: idx, count: enabledCount) { offset in
-                    performMicroAction { store.moveTodayCardProvider(quota.accountKey, offset: offset) }
+                    performSettingsMicroAction(reduceMotion: reduceMotion) {
+                        store.moveTodayCardProvider(quota.accountKey, offset: offset)
+                    }
                 }
             }
             hideProviderButton(key: quota.accountKey, displayName: displayTitle)
@@ -1964,7 +1865,9 @@ struct QuotaSettingsView: View {
             enabled: canReorder, section: .todayCard, key: quota.accountKey, dropTargetKey: $dropTargetTodayCardKey
         ) { sourceKey in
             guard store.quotaSettings.todayCardProviderKeys.contains(sourceKey) else { return false }
-            performMicroAction { store.moveTodayCardProvider(sourceKey, toPositionOf: quota.accountKey) }
+            performSettingsMicroAction(reduceMotion: reduceMotion) {
+                store.moveTodayCardProvider(sourceKey, toPositionOf: quota.accountKey)
+            }
             return true
         }
         .contextMenu { hideProviderContextMenuItem(key: quota.accountKey) }

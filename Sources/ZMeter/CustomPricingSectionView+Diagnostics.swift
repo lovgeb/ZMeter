@@ -7,21 +7,18 @@ extension CustomPricingSectionView {
         showDismiss: Bool,
         chinese: Bool
     ) -> some View {
-        let warningColor = ZColor.warning(for: colorScheme)
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-
-        return HStack(alignment: .center, spacing: 8) {
-            Image(systemName: "exclamationmark.circle")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(warningColor)
-
-            Text(message)
-                .font(ZType.micro)
-                .foregroundStyle(warningColor)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            revealInFinderButton(warningColor: warningColor, chinese: chinese)
+        SettingsInlineNoticeStrip(
+            tone: .warning,
+            iconName: "exclamationmark.circle",
+            title: message,
+            statusColors: store.quotaSettings.statusColors
+        ) { warningColor in
+            SettingsNoticeCapsuleButton(
+                title: L("Reveal in Finder", chinese: chinese),
+                tint: warningColor
+            ) {
+                store.revealCustomPricingFileInFinder()
+            }
 
             if showDismiss {
                 BannerDismissButton {
@@ -29,43 +26,6 @@ extension CustomPricingSectionView {
                 }
             }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
-        .background(
-            warningColor.opacity(colorScheme == .dark ? 0.12 : 0.08),
-            in: shape
-        )
-        .overlay {
-            shape.strokeBorder(
-                warningColor.opacity(colorScheme == .dark ? 0.30 : 0.24),
-                lineWidth: 0.5
-            )
-        }
-    }
-
-    private func revealInFinderButton(warningColor: Color, chinese: Bool) -> some View {
-        Button {
-            store.revealCustomPricingFileInFinder()
-        } label: {
-            Text(L("Reveal in Finder", chinese: chinese))
-                .font(ZType.microSemibold)
-                .foregroundStyle(warningColor)
-                .lineLimit(1)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(
-                    warningColor.opacity(colorScheme == .dark ? 0.20 : 0.14),
-                    in: Capsule()
-                )
-                .overlay {
-                    Capsule().strokeBorder(
-                        warningColor.opacity(colorScheme == .dark ? 0.36 : 0.28),
-                        lineWidth: 0.5
-                    )
-                }
-        }
-        .buttonStyle(.plain)
-        .fixedSize()
     }
 
     static func statusBadgeTitle(
