@@ -607,7 +607,7 @@ struct SubscriptionLedgerWindowView: View {
                     "\(model.year) Entries (\(model.entries.count))")
                     .font(ZType.microSemibold)
                     .foregroundStyle(.secondary)
-                VStack(spacing: 6) {
+                LazyVStack(spacing: 6) {
                     ForEach(model.entries) { entry in
                         ledgerEntryRow(entry, showDate: true, expenseColor: expenseColor, rentalColor: rentalColor)
                     }
@@ -621,7 +621,7 @@ struct SubscriptionLedgerWindowView: View {
                 Text("\(L("Undated")) (\(model.undatedEntries.count))")
                     .font(ZType.microSemibold)
                     .foregroundStyle(.secondary)
-                VStack(spacing: 6) {
+                LazyVStack(spacing: 6) {
                     ForEach(model.undatedEntries) { entry in
                         ledgerEntryRow(entry, showDate: true, expenseColor: expenseColor, rentalColor: rentalColor)
                     }

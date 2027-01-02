@@ -221,18 +221,18 @@ final class AgentIconStore: ObservableObject {
 
     @Published private(set) var revision: UInt64 = 0
     @Published private(set) var invalidationGeneration: UInt64 = 0
-
+    let notifications = AgentIconNotificationCenter()
     private nonisolated init() {}
 
-    fileprivate func notifyIconLoaded() {
+    func bumpRevision() {
         revision &+= 1
     }
 
-    fileprivate func notifyInvalidated() {
+    func bumpInvalidationGeneration() {
         invalidationGeneration &+= 1
     }
 
-    fileprivate func resetForTesting() {
+    func resetCountersForTesting() {
         revision = 0
         invalidationGeneration = 0
     }
@@ -350,7 +350,7 @@ enum AgentIcon {
                         let waiters = Self.pendingAssetClients.removeValue(forKey: resolvedID) ?? []
                         if let trimmed {
                             Self.assetCache[resolvedID] = trimmed
-                            AgentIconStore.shared.notifyIconLoaded()
+                            AgentIconStore.shared.notifyIconLoaded(forKey: resolvedID)
                         } else {
                             Self.assetMissing.insert(resolvedID)
                             for waiterID in waiters {
@@ -383,7 +383,7 @@ enum AgentIcon {
                     Self.inFlightApps.remove(clientID)
                     if let image {
                         Self.appCache[clientID] = image
-                        AgentIconStore.shared.notifyIconLoaded()
+                        AgentIconStore.shared.notifyIconLoaded(forKey: clientID)
                     } else {
                         Self.appMissing.insert(clientID)
                     }
@@ -405,15 +405,15 @@ enum AgentIcon {
         let uniqueClientIDs = deduplicatedClientIDs(clientIDs)
         guard !uniqueClientIDs.isEmpty else { return }
 
-        var didAddImage = false
+        var loadedKeys: [String] = []
         let assetsToLoad = uncachedAssetIDs(for: uniqueClientIDs)
         if !assetsToLoad.isEmpty {
             let assetGeneration = assetCacheGeneration
             let customAssetLoader = assetLoader
             let loadedAssets = await loadAssetsOnQueue(assetsToLoad, customLoader: customAssetLoader)
             guard assetGeneration == assetCacheGeneration else { return }
-            if applyLoadedAssets(loadedAssets) {
-                didAddImage = true
+            for resolvedID in applyLoadedAssets(loadedAssets) {
+                loadedKeys.append(resolvedID)
             }
         }
 
@@ -422,13 +422,13 @@ enum AgentIcon {
             let generation = appCacheGeneration
             let customAppLoader = appIconLoader
             let loadedApps = await loadAppsOnQueue(appsToLoad, customLoader: customAppLoader)
-            if generation == appCacheGeneration, applyLoadedApps(loadedApps) {
-                didAddImage = true
+            if generation == appCacheGeneration {
+                loadedKeys.append(contentsOf: applyLoadedApps(loadedApps))
             }
         }
 
-        if didAddImage {
-            AgentIconStore.shared.notifyIconLoaded()
+        if !loadedKeys.isEmpty {
+            AgentIconStore.shared.notifyIconsLoaded(forKeys: loadedKeys)
         }
     }
 
@@ -438,15 +438,15 @@ enum AgentIcon {
         let uniqueClientIDs = deduplicatedClientIDs(clientIDs)
         guard !uniqueClientIDs.isEmpty else { return }
 
-        var didAddImage = false
+        var loadedKeys: [String] = []
         let assetsToLoad = uncachedAssetIDs(for: uniqueClientIDs)
         if !assetsToLoad.isEmpty {
             let customAssetLoader = assetLoader
             let loadedAssets: [(String, TrimmedAsset?)] = queue.sync {
                 Self.loadAssetsBatch(assetsToLoad, customLoader: customAssetLoader)
             }
-            if applyLoadedAssets(loadedAssets) {
-                didAddImage = true
+            for resolvedID in applyLoadedAssets(loadedAssets) {
+                loadedKeys.append(resolvedID)
             }
         }
 
@@ -457,13 +457,13 @@ enum AgentIcon {
             let loadedApps: [(String, NSImage?)] = queue.sync {
                 Self.loadAppsBatch(appsToLoad, customLoader: customAppLoader)
             }
-            if generation == appCacheGeneration, applyLoadedApps(loadedApps) {
-                didAddImage = true
+            if generation == appCacheGeneration {
+                loadedKeys.append(contentsOf: applyLoadedApps(loadedApps))
             }
         }
 
-        if didAddImage {
-            AgentIconStore.shared.notifyIconLoaded()
+        if !loadedKeys.isEmpty {
+            AgentIconStore.shared.notifyIconsLoaded(forKeys: loadedKeys)
         }
     }
 
@@ -500,33 +500,33 @@ enum AgentIcon {
         }
     }
 
-    private static func applyLoadedAssets(_ loadedAssets: [(String, TrimmedAsset?)]) -> Bool {
-        var didAddImage = false
+    private static func applyLoadedAssets(_ loadedAssets: [(String, TrimmedAsset?)]) -> [String] {
+        var loadedKeys: [String] = []
         for (resolvedID, trimmed) in loadedAssets {
             inFlightAssets.remove(resolvedID)
             pendingAssetClients.removeValue(forKey: resolvedID)
             if let trimmed {
                 assetCache[resolvedID] = trimmed
-                didAddImage = true
+                loadedKeys.append(resolvedID)
             } else {
                 assetMissing.insert(resolvedID)
             }
         }
-        return didAddImage
+        return loadedKeys
     }
 
-    private static func applyLoadedApps(_ loadedApps: [(String, NSImage?)]) -> Bool {
-        var didAddImage = false
+    private static func applyLoadedApps(_ loadedApps: [(String, NSImage?)]) -> [String] {
+        var loadedKeys: [String] = []
         for (clientID, image) in loadedApps {
             inFlightApps.remove(clientID)
             if let image {
                 appCache[clientID] = image
-                didAddImage = true
+                loadedKeys.append(clientID)
             } else {
                 appMissing.insert(clientID)
             }
         }
-        return didAddImage
+        return loadedKeys
     }
 
     private nonisolated static func loadAssetsOnQueue(
@@ -839,7 +839,7 @@ struct AgentIconView: View {
     var ringColor: Color?
 
     @Environment(\.colorScheme) private var colorScheme
-    @ObservedObject private var iconStore = AgentIconStore.shared
+    @State private var subscriptionState = AgentIconSubscriptionState()
 
     /// Every variant renders inside the same size×size circle so mixed
     /// sources (brand SVG, app icon, initials) keep one shape and weight.
@@ -848,7 +848,7 @@ struct AgentIconView: View {
         let resolvedID = AgentIcon.assetID(for: clientID)
         let isAntigravityCLI = clientID == "antigravity-cli"
         let showCLIBadge = isAntigravityCLI && size >= 18
-        let loadTaskID = "\(clientID)#\(iconStore.invalidationGeneration)"
+        _ = subscriptionState.revision
         return ZStack {
             if let asset = AgentIcon.cachedAsset(clientID) {
                 if AgentBrand.mono.contains(resolvedID) {
@@ -929,9 +929,9 @@ struct AgentIconView: View {
             }
         }
         .frame(width: size, height: size)
-        .task(id: loadTaskID) {
-            AgentIcon.requestLoad(for: clientID)
-        }
+        // Subscribe only to this icon's keyed channel and cache invalidations
+        // while triggering `.task(id:)` reload on invalidation generation changes.
+        .agentIconNotifications(for: clientID, state: $subscriptionState)
     }
 }
 
