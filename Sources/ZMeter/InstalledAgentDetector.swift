@@ -275,6 +275,7 @@ final class InstalledAgentDetector {
 
     static let defaultLaunchServicesTTL: TimeInterval = 30 * 60
     static let defaultLoginShellFailureCooldown: TimeInterval = 30 * 60
+    static let launchServicesMaxConcurrency = 6
 
     private struct CachedAppScan {
         let mtimes: [String: Date]
@@ -448,19 +449,12 @@ final class InstalledAgentDetector {
             now: scanTime
         )
 
-        var installedKnownIDs = Set<String>()
-        for (id, spec) in Self.knownSpecs where isSpecInstalled(spec, context: context) {
-            installedKnownIDs.insert(id)
-        }
+        let installedKnownIDs = resolveKnownSpecIDs(context: context)
 
         var checkedDynamicIDs: [String: Bool] = [:]
         for id in dynamicIDs {
-            let spec = AgentInstallSpec(
-                appNames: [id],
-                cliBinaries: [id],
-                extensionPrefixes: [id]
-            )
-            checkedDynamicIDs[id] = isSpecInstalled(spec, context: context)
+            let spec = AgentInstallSpec(appNames: [id], cliBinaries: [id], extensionPrefixes: [id])
+            checkedDynamicIDs[id] = isSpecInstalledLocally(spec, context: context)
         }
 
         return InstalledAgentInventory(
@@ -502,67 +496,84 @@ final class InstalledAgentDetector {
 
     // MARK: - Private helpers
 
-    private func isSpecInstalled(
-        _ spec: AgentInstallSpec,
-        context: ScanContext
-    ) -> Bool {
-        for rawBundleID in spec.bundleIDs {
-            let target = rawBundleID.lowercased()
-            if context.bundleIDs.contains(target) {
-                return true
-            }
-            if let resolvedURL = resolveViaLaunchServices(
-                rawBundleID,
-                appDirMtimes: context.appDirMtimes,
-                now: context.now
-            ), isValidAppLocation(resolvedURL) {
-                return true
+    private func resolveKnownSpecIDs(context: ScanContext) -> Set<String> {
+        var installedKnownIDs = Set<String>()
+        var unresolvedSpecs: [(id: String, spec: AgentInstallSpec)] = []
+        for (id, spec) in Self.knownSpecs {
+            if isSpecInstalledLocally(spec, context: context) {
+                installedKnownIDs.insert(id)
+            } else if !spec.bundleIDs.isEmpty {
+                unresolvedSpecs.append((id: id, spec: spec))
             }
         }
+        installedKnownIDs.formUnion(resolveSpecsViaLaunchServices(unresolvedSpecs, context: context))
+        return installedKnownIDs
+    }
 
-        for appName in spec.appNames where Self.matchesAppName(appName, in: context.appNames) {
-            return true
-        }
-
-        for binary in spec.cliBinaries where context.installedBinaries.contains(binary) {
-            return true
-        }
-
-        for extPrefix in spec.extensionPrefixes {
+    private func isSpecInstalledLocally(_ spec: AgentInstallSpec, context: ScanContext) -> Bool {
+        if spec.bundleIDs.contains(where: { context.bundleIDs.contains($0.lowercased()) }) { return true }
+        if spec.appNames.contains(where: { Self.matchesAppName($0, in: context.appNames) }) { return true }
+        if spec.cliBinaries.contains(where: { context.installedBinaries.contains($0) }) { return true }
+        return spec.extensionPrefixes.contains { extPrefix in
             let prefix = extPrefix.lowercased()
-            if context.extensionNames.contains(where: { name in
-                name == prefix || name.hasPrefix(prefix + "-") || name.hasPrefix(prefix + ".")
-            }) {
-                return true
+            return context.extensionNames.contains {
+                $0 == prefix || $0.hasPrefix(prefix + "-") || $0.hasPrefix(prefix + ".")
             }
         }
+    }
 
-        return false
+    private func isSpecInstalledViaLaunchServices(_ spec: AgentInstallSpec, context: ScanContext) -> Bool {
+        spec.bundleIDs.contains {
+            resolveViaLaunchServices($0, appDirMtimes: context.appDirMtimes, now: context.now) != nil
+        }
+    }
+
+    private func resolveSpecsViaLaunchServices(
+        _ unresolvedSpecs: [(id: String, spec: AgentInstallSpec)],
+        context: ScanContext
+    ) -> Set<String> {
+        guard !unresolvedSpecs.isEmpty, launchServicesResolver != nil || useLaunchServices else { return [] }
+        if unresolvedSpecs.count == 1 {
+            let item = unresolvedSpecs[0]
+            return isSpecInstalledViaLaunchServices(item.spec, context: context) ? [item.id] : []
+        }
+        let workerCount = min(Self.launchServicesMaxConcurrency, unresolvedSpecs.count)
+        let stateLock = NSLock()
+        var nextIndex = 0
+        var matchedIDs = Set<String>()
+        DispatchQueue.concurrentPerform(iterations: workerCount) { _ in
+            while true {
+                let index: Int = stateLock.withLock {
+                    guard nextIndex < unresolvedSpecs.count else { return -1 }
+                    defer { nextIndex += 1 }
+                    return nextIndex
+                }
+                guard index >= 0 else { return }
+                let item = unresolvedSpecs[index]
+                if isSpecInstalledViaLaunchServices(item.spec, context: context) {
+                    stateLock.withLock { _ = matchedIDs.insert(item.id) }
+                }
+            }
+        }
+        return matchedIDs
+    }
+
+    private func invalidateNegativeLaunchServicesEntriesLocked(for appDirMtimes: [String: Date]) {
+        guard launchServicesCache.appDirMtimes != appDirMtimes else { return }
+        launchServicesCache.appDirMtimes = appDirMtimes
+        launchServicesCache.entries = launchServicesCache.entries.filter { $0.value.url != nil }
     }
 
     private func syncLaunchServicesCacheMtimes(_ mtimes: [String: Date]) {
-        launchServicesCacheLock.withLock {
-            if launchServicesCache.appDirMtimes != mtimes {
-                launchServicesCache.appDirMtimes = mtimes
-                launchServicesCache.entries.removeAll()
-            }
-        }
+        launchServicesCacheLock.withLock { invalidateNegativeLaunchServicesEntriesLocked(for: mtimes) }
     }
 
-    private func resolveViaLaunchServices(
-        _ bundleID: String,
-        appDirMtimes: [String: Date],
-        now: Date
-    ) -> URL? {
+    private func resolveViaLaunchServices(_ bundleID: String, appDirMtimes: [String: Date], now: Date) -> URL? {
         guard launchServicesResolver != nil || useLaunchServices else { return nil }
         let key = bundleID.lowercased()
 
         let cachedOutcome: CachedLaunchServicesOutcome? = launchServicesCacheLock.withLock {
-            if launchServicesCache.appDirMtimes != appDirMtimes {
-                launchServicesCache.appDirMtimes = appDirMtimes
-                launchServicesCache.entries.removeAll()
-                return nil
-            }
+            invalidateNegativeLaunchServicesEntriesLocked(for: appDirMtimes)
             guard let entry = launchServicesCache.entries[key] else { return nil }
             let age = now.timeIntervalSince(entry.cachedAt)
             guard age >= 0, age < launchServicesTTL else { return nil }
@@ -571,34 +582,24 @@ final class InstalledAgentDetector {
 
         if let cachedOutcome {
             if let cachedURL = cachedOutcome.url {
-                if isValidAppLocation(cachedURL) {
-                    return cachedURL
-                }
+                if isValidAppLocation(cachedURL) { return cachedURL }
             } else {
                 return nil
             }
         }
 
-        let resolvedURL = queryLaunchServices(bundleID)
-        let validURL = resolvedURL.flatMap { isValidAppLocation($0) ? $0 : nil }
-
+        let validURL = queryLaunchServices(bundleID).flatMap { isValidAppLocation($0) ? $0 : nil }
         launchServicesCacheLock.withLock {
             if launchServicesCache.appDirMtimes == appDirMtimes {
-                launchServicesCache.entries[key] = CachedLaunchServicesOutcome(
-                    url: validURL,
-                    cachedAt: now
-                )
+                launchServicesCache.entries[key] = CachedLaunchServicesOutcome(url: validURL, cachedAt: now)
             }
         }
         return validURL
     }
 
     private func queryLaunchServices(_ bundleID: String) -> URL? {
-        if let launchServicesResolver {
-            return launchServicesResolver(bundleID)
-        }
-        guard useLaunchServices else { return nil }
-        return NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        if let launchServicesResolver { return launchServicesResolver(bundleID) }
+        return useLaunchServices ? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) : nil
     }
 
     private func isValidAppLocation(_ url: URL) -> Bool {
