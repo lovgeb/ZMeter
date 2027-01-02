@@ -7,6 +7,7 @@ import ZMeterCore
 struct SessionExplorerInspectorView: View {
     let session: IndexedSession?
     let currencyContext: CurrencyDisplayContext
+    var hidePersonalInfo: Bool = false
     @Environment(\.colorScheme) var colorScheme
 
     private var palette: SessionExplorerInspectorPalette { SessionExplorerInspectorPalette(colorScheme: colorScheme) }
@@ -109,10 +110,12 @@ struct SessionExplorerInspectorView: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .layoutPriority(1)
             }
-            if session.projectName != nil || session.gitBranch != nil {
+            let displayedProject = Self.displayedProjectName(for: session, hidePersonalInfo: hidePersonalInfo)
+            let displayedBranch = Self.displayedGitBranch(for: session, hidePersonalInfo: hidePersonalInfo)
+            if displayedProject != nil || displayedBranch != nil {
                 projectBranchMetadataRow(
-                    projectName: session.projectName,
-                    gitBranch: session.gitBranch
+                    projectName: displayedProject,
+                    gitBranch: displayedBranch
                 )
             }
         }
@@ -247,8 +250,10 @@ struct SessionExplorerInspectorView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityDescriptor(descriptor)
     }
+}
 
-    private func modelSwitchesSection(_ session: IndexedSession) -> some View {
+private extension SessionExplorerInspectorView {
+    func modelSwitchesSection(_ session: IndexedSession) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(L("MODEL SWITCHES"))
                 .font(.system(size: 10, weight: .semibold))
@@ -270,9 +275,7 @@ struct SessionExplorerInspectorView: View {
             }
         }
     }
-}
 
-private extension SessionExplorerInspectorView {
     func turnBreakdownSection(_ session: IndexedSession) -> some View {
         let presentation = SessionTurnBreakdownPresentation(session: session)
         return VStack(alignment: .leading, spacing: 6) {

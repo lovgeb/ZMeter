@@ -30,6 +30,11 @@ struct ZMeterSmallWidgetView: View {
         let orientation = snapshot.displaySettings.quotaOrientation
         let paceSchedule = snapshot.displaySettings.paceSchedule
         let quota = item.quota
+        let displayTitle = PersonalInfoRedaction.displayTitle(
+            for: quota,
+            in: snapshot.quotas,
+            hidePersonalInfo: snapshot.displaySettings.hidePersonalInfo
+        )
         let dominantTier = QuotaPaceCalculator.dominantTier(for: quota, now: now, schedule: paceSchedule)
 
         return VStack(alignment: .leading, spacing: 6) {
@@ -43,7 +48,7 @@ struct ZMeterSmallWidgetView: View {
                     scale: 1.1,
                     frameSize: 22
                 )
-                Text(quota.displayTitle)
+                Text(displayTitle)
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
@@ -113,8 +118,15 @@ struct ZMeterSmallWidgetView: View {
         isStale: Bool,
         dominantTier: QuotaPaceTier?
     ) -> some View {
-        HStack(alignment: .center, spacing: 6) {
-            Text(primaryItem?.quota.displayTitle ?? "ZMeter")
+        let title = primaryItem.map {
+            PersonalInfoRedaction.displayTitle(
+                for: $0.quota,
+                in: snapshot.quotas,
+                hidePersonalInfo: snapshot.displaySettings.hidePersonalInfo
+            )
+        } ?? "ZMeter"
+        return HStack(alignment: .center, spacing: 6) {
+            Text(title)
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)

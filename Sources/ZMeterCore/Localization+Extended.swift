@@ -21,7 +21,25 @@ let zhMapExtended: [String: String] = [
     "Custom JSON Path": "自定义 JSON 路径",
     "JSON Path": "JSON 路径",
     "Endpoint saved — add an API key to poll": "端点已保存 — 请添加 API 密钥以开始轮询",
+    "Endpoint saved — polling is paused until both a valid URL and at least one JSON value path are set.":
+        "端点已保存 — 在填写有效 URL 且至少设置一个 JSON 数值路径前，轮询将保持暂停。",
     "Endpoint settings saved": "端点设置已保存",
+    "Add an Endpoint URL and at least one JSON value path to enable polling and testing.":
+        "请填写端点 URL 并至少添加一个 JSON 数值路径以启用轮询和测试。",
+    "Add an Endpoint URL to enable polling and testing.": "请填写端点 URL 以启用轮询和测试。",
+    "Enable Allow local HTTP and add at least one JSON value path to enable polling and testing.":
+        "请开启“允许本地 HTTP”并至少添加一个 JSON 数值路径以启用轮询和测试。",
+    "Enable Allow local HTTP to use localhost or 127.0.0.1.":
+        "请开启“允许本地 HTTP”以使用 localhost 或 127.0.0.1。",
+    "Enter a valid HTTPS Endpoint URL and at least one JSON value path to enable polling and testing.":
+        "请输入有效的 HTTPS 端点 URL 并至少添加一个 JSON 数值路径以启用轮询和测试。",
+    "Enter a valid HTTPS Endpoint URL to enable polling and testing.":
+        "请输入有效的 HTTPS 端点 URL 以启用轮询和测试。",
+    "Add at least one JSON value path to enable polling and testing.":
+        "请至少添加一个 JSON 数值路径以启用轮询和测试。",
+    "Add an API key to test this endpoint.": "请添加 API 密钥以测试此端点。",
+    "Remove provider and saved key?": "移除服务商和已保存的密钥？",
+    "Remove provider?": "移除此服务商？",
     "Verified: %@ %@ (%d%% left)": "已验证：%@ %@（剩余 %d%%）",
     "Verified: %@ %@": "已验证：%@ %@",
     "Quota Endpoint": "额度端点",
@@ -154,6 +172,7 @@ let zhMapExtended: [String: String] = [
     "This file specifies a different Keychain access setting. " +
         "Your current Mac's Keychain access preference will be preserved.":
         "此文件包含不同的钥匙串访问设置，导入时将保留当前 Mac 的钥匙串访问偏好。",
+    "Branch %d": "分支 %d",
     "Organization": "组织",
     "Refresh organizations": "刷新组织列表",
     "Tracked workspace for 5h and 7d quota polling.": "用于 5 小时与 7 天配额轮询的工作区。",
@@ -261,5 +280,20 @@ let zhMapExtended: [String: String] = [
     "Keychain access is disabled. Enable Keychain access to test this profile.":
         "钥匙串访问已禁用。启用钥匙串访问以测试此账号配置。",
     "Keychain access is disabled — removing this profile cannot clear its saved Keychain key.":
-        "钥匙串访问已禁用 — 删除此账号配置无法清除其已保存的钥匙串密钥。"
+        "钥匙串访问已禁用 — 删除此账号配置无法清除其已保存的钥匙串密钥。",
+    "Space": "空格",
+    "Active tokens": "已启用项",
+    "Add token": "添加项",
+    "Separators": "分隔符",
+    "Gauge": "仪表",
+    "5h %": "5h %",
+    "Weekly %": "周 %",
+    "Auto %": "自动 %",
+    "Pace ETA": "耗尽预计",
+    "Global": "全局",
+    "Global (%@)": "全局（%@）",
+    "Use Current Layout": "使用当前布局",
+    "5h % · Weekly %": "5h % · 周 %",
+    "5h % · Pace ETA · Reset": "5h % · 耗尽预计 · 重置",
+    "Remove %@": "移除 %@"
 ]

@@ -15,6 +15,7 @@ final class SessionExplorerViewModel: ObservableObject {
     @Published private(set) var modelOptions: [String] = []
     @Published private(set) var isRefreshingSessionIndex = false
     @Published private(set) var currencyDisplayContext: CurrencyDisplayContext = .usdFallback
+    @Published private(set) var hidePersonalInfo = false
     @Published private(set) var snapshot: UsageSnapshot?
     @Published private(set) var comparisonResult: PeriodComparisonResult?
     @Published private(set) var exportNotice: Store.ExportNotice?
@@ -104,6 +105,7 @@ final class SessionExplorerViewModel: ObservableObject {
         syncStoreSnapshot(store.snapshot, fallbackDate: store.now())
         isRefreshingSessionIndex = store.isRefreshingSessionIndex
         currencyDisplayContext = store.currencyDisplayContext
+        hidePersonalInfo = store.quotaSettings.hidePersonalInfo
         exportNotice = store.exportNotice
         syncCriteriaFromState()
         applyIndexedSessions(store.indexedSessions, forceFacetUpdate: facetRecomputationCount == 0)
@@ -187,6 +189,10 @@ private extension SessionExplorerViewModel {
             .sink { [weak self] context in
                 self?.currencyDisplayContext = context
             }
+            .store(in: &storeCancellables)
+
+        store.quotaStore.$quotaSettings.map(\.hidePersonalInfo).removeDuplicates().dropFirst()
+            .sink { [weak self] in self?.hidePersonalInfo = $0 }
             .store(in: &storeCancellables)
 
         store.usageStore.$exportNotice

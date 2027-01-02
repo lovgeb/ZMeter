@@ -645,7 +645,7 @@ final class Store: ObservableObject {
         pendingLocalAPISync = false
         pendingCountdownTimerSchedule = false
 
-        let tracksStatusBarTime = quotaSettings.readoutMode.showsResetCountdown
+        let tracksStatusBarTime = quotaSettings.tracksStatusBarTimeInStatusBar
             || quotaSettings.statusBarSourceMode == .autoLimiting
         if needsCountdownTimer, tracksStatusBarTime {
             _statusBarNow = now()
@@ -1097,7 +1097,7 @@ final class Store: ObservableObject {
             pendingCountdownTimerSchedule = true
             return
         }
-        if quotaSettings.readoutMode.showsResetCountdown || quotaSettings.statusBarSourceMode == .autoLimiting {
+        if quotaSettings.tracksStatusBarTimeInStatusBar || quotaSettings.statusBarSourceMode == .autoLimiting {
             _statusBarNow = now()
         }
         _ = syncStatusBarState()
@@ -1129,7 +1129,7 @@ final class Store: ObservableObject {
         if modeChanged || quotaSettings.statusBarSourceMode != .autoLimiting {
             limitingQuotaSelection = nil
         }
-        if quotaSettings.readoutMode.showsResetCountdown || quotaSettings.statusBarSourceMode == .autoLimiting {
+        if quotaSettings.tracksStatusBarTimeInStatusBar || quotaSettings.statusBarSourceMode == .autoLimiting {
             _statusBarNow = now()
         }
         _ = syncStatusBarState()
@@ -1238,7 +1238,7 @@ final class Store: ObservableObject {
 
     func updateReadoutCountdownTimer() {
         let currentNow = now()
-        if quotaSettings.readoutMode.showsResetCountdown {
+        if quotaSettings.tracksStatusBarTimeInStatusBar {
             _statusBarNow = currentNow
             _ = syncStatusBarState(syncLocalAPI: false)
         }
@@ -1288,7 +1288,7 @@ final class Store: ObservableObject {
     }
 
     private func refreshReadoutCountdownAfterLifecycleEvent() {
-        guard quotaSettings.readoutMode.showsResetCountdown else {
+        guard quotaSettings.tracksStatusBarTimeInStatusBar else {
             scheduleReadoutCountdownTimer(at: now())
             return
         }
@@ -2574,6 +2574,18 @@ final class Store: ObservableObject {
     func setStatusBarReadoutMode(_ mode: StatusBarReadoutMode) {
         var next = quotaSettings
         next.setReadoutMode(mode)
+        applyQuotaSettings(next)
+    }
+
+    func setStatusBarReadoutLayout(_ layout: StatusBarReadoutLayout) {
+        var next = quotaSettings
+        next.setReadoutLayout(layout)
+        applyQuotaSettings(next)
+    }
+
+    func setStatusBarProviderReadoutLayout(_ layout: StatusBarReadoutLayout?, forProvider canonicalKey: String) {
+        var next = quotaSettings
+        next.setProviderReadoutLayout(layout, forProvider: canonicalKey)
         applyQuotaSettings(next)
     }
 
