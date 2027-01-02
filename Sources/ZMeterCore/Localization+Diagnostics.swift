@@ -17,6 +17,7 @@ let diagnosticsZhMap: [String: String] = [
     "Add-on": "加量包",
     "Overage": "超额",
     "Local IDE": "本地 IDE",
+    "IDE": "IDE",
     "Test Read": "测试读取",
     "Reading…": "读取中…",
     "Reads quotas automatically from local IDE files without an API key":
