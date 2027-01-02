@@ -19,7 +19,7 @@ struct DashboardView: View {
     private let unclipped: Bool
     private let isSnapshot: Bool
     private let overrideLiveAgents: [LiveAgent]?
-    private let overrideQuotas: [ProviderQuota]?
+    let overrideQuotas: [ProviderQuota]?
     private let initialEditingSubs: Bool
     private let previewHoveredTimeModel: String?
     private let onBodyEvaluation: (@MainActor () -> Void)?
@@ -116,9 +116,13 @@ struct DashboardView: View {
                     }
                 } else {
                     DualStoreObserverView<QuotaStore, UsageStore, _> {
-                        let extraQuotas = resolvedExtraQuotas
+                        let overviewEnabled = store.quotaSettings.popoverOverviewEnabled
+                        let extraQuotas = overviewEnabled ? [] : resolvedExtraQuotas
                         VStack(spacing: 0) {
-                            if !extraQuotas.isEmpty {
+                            if overviewEnabled {
+                                allProvidersOverviewSection
+                                CardHairline()
+                            } else if !extraQuotas.isEmpty {
                                 VStack(alignment: .leading, spacing: 4) {
                                     ForEach(extraQuotas) { other in
                                         otherQuotaRow(other)
@@ -129,7 +133,16 @@ struct DashboardView: View {
                                 .padding(.bottom, 8)
                                 CardHairline()
                             }
-                            topPeriodNavigator(period: activePeriod, extraTopEmpty: extraQuotas.isEmpty)
+                            topPeriodNavigator(
+                                period: activePeriod,
+                                extraTopEmpty: !overviewEnabled && extraQuotas.isEmpty
+                            )
+                        }
+                        .onChange(of: store.quotas) { updatedQuotas in
+                            state.pruneRestingOverrides(quotas: updatedQuotas, settings: store.quotaSettings)
+                        }
+                        .onChange(of: store.quotaSettings.restWhenEmptyProviderKeys) { _ in
+                            state.pruneRestingOverrides(quotas: store.quotas, settings: store.quotaSettings)
                         }
                     }
                 }
@@ -431,6 +444,8 @@ struct DashboardView: View {
         let canGoForward = state.periodOffset < 0
 
         return HStack(alignment: .center, spacing: 6) {
+            allOverviewToggleButton()
+
             Button {
                 stepPeriod(-1)
             } label: {
@@ -498,7 +513,13 @@ struct DashboardView: View {
             }
             PopoverShortcutTrigger("0", isDisabled: recording) {
                 guard !KeyboardShortcutGuard.isTextInputActive() else { return }
-                jumpToCurrentPeriod()
+                if state.periodOffset != 0 {
+                    jumpToCurrentPeriod()
+                } else {
+                    withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
+                        store.togglePopoverOverview()
+                    }
+                }
             }
         }
     }
@@ -1670,7 +1691,7 @@ struct DashboardView: View {
         }
     }
 
-    private struct QuotaRowMetricItem {
+    struct QuotaRowMetricItem {
         let label: String
         let value: String
         let percent: Double?
@@ -1717,7 +1738,7 @@ struct DashboardView: View {
         }
     }
 
-    private static func quotaRowMetricItem(
+    static func quotaRowMetricItem(
         for metric: QuotaMetricItem,
         orientation: StatusBarQuotaOrientation,
         paceSchedule: QuotaPaceSchedule,
@@ -1963,7 +1984,7 @@ struct DashboardView: View {
         .contentShape(Rectangle())
     }
 
-    private func quotaPaceBar(
+    func quotaPaceBar(
         percent: Double,
         orientation: StatusBarQuotaOrientation,
         pace: QuotaPaceAssessment?,
@@ -2132,7 +2153,7 @@ struct DashboardView: View {
         }
     }
 
-    private func isQuotaLow(_ percent: Double?, pace: QuotaPaceAssessment? = nil) -> Bool {
+    func isQuotaLow(_ percent: Double?, pace: QuotaPaceAssessment? = nil) -> Bool {
         if let tier = pace?.tier {
             return tier == .runningHot
         }
@@ -2151,7 +2172,7 @@ struct DashboardView: View {
         }
     }
 
-    private func quotaHealthColor(percent: Double?, pace: QuotaPaceAssessment? = nil) -> Color {
+    func quotaHealthColor(percent: Double?, pace: QuotaPaceAssessment? = nil) -> Color {
         guard percent != nil || pace?.tier != nil else { return .secondary }
         return SharedQuotaColors.healthColor(
             remainingPercent: percent,

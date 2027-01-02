@@ -242,6 +242,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var highContrastStatusColors: Bool = false
     public var statusColorOverrides: StatusColorOverrides = .empty
     public var claudeOrganizationID: String?
+    public var popoverOverviewEnabled: Bool = false
+    public var popoverOverviewStyle: PopoverQuotaOverviewStyle = .bars
+    public var providerSortMode: QuotaProviderSortMode = .defaultOrder
+    public var restWhenEmptyProviderKeys: [String] = []
 
     public static let `default` = QuotaDisplaySettings()
 
@@ -283,7 +287,11 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         networkProxyURL: String? = nil,
         highContrastStatusColors: Bool = false,
         statusColorOverrides: StatusColorOverrides = .empty,
-        claudeOrganizationID: String? = nil
+        claudeOrganizationID: String? = nil,
+        popoverOverviewEnabled: Bool = false,
+        popoverOverviewStyle: PopoverQuotaOverviewStyle = .bars,
+        providerSortMode: QuotaProviderSortMode = .defaultOrder,
+        restWhenEmptyProviderKeys: [String] = []
     ) {
         self.statusBarSourceMode = statusBarSourceMode
         self.statusBarLayoutMode = statusBarLayoutMode
@@ -293,18 +301,12 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.quotaOrientation = quotaOrientation
         self.resetTimeDisplayStyle = resetTimeDisplayStyle
         self.providerStyles = Self.sanitizeProviderStyles(providerStyles)
-        let cleanedHidden = Self.sanitizeKeys(hiddenProviderKeys, limit: nil)
-        let hiddenSet = Set(cleanedHidden)
-        self.hiddenProviderKeys = cleanedHidden
+        applyVisibilityKeys(
+            hidden: hiddenProviderKeys,
+            statusBar: statusBarProviderKeys,
+            todayCard: todayCardProviderKeys
+        )
         self.hiddenMetricLabels = Self.sanitizeHiddenMetricLabels(hiddenMetricLabels)
-        self.statusBarProviderKeys = Self.sanitizeKeys(
-            statusBarProviderKeys.filter { !hiddenSet.contains(QuotaParser.accountKey(for: $0)) },
-            limit: Self.maxStatusBarProviders
-        )
-        self.todayCardProviderKeys = Self.sanitizeKeys(
-            todayCardProviderKeys.filter { !hiddenSet.contains(QuotaParser.accountKey(for: $0)) },
-            limit: nil
-        )
         self.hasCustomized = hasCustomized
         self.appLanguage = appLanguage
         self.refreshInterval = refreshInterval
@@ -324,9 +326,6 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             customProviderEnvVars,
             customProviders: cleanedCustomProviders
         )
-        self.dailySpendCapUSD = SpendBudgetSanitizer.sanitizeCapUSD(dailySpendCapUSD)
-        self.monthlySpendCapUSD = SpendBudgetSanitizer.sanitizeCapUSD(monthlySpendCapUSD)
-        self.agentMonthlySpendCapsUSD = SpendBudgetSanitizer.sanitizeAgentCapsUSD(agentMonthlySpendCapsUSD)
         self.preferredCurrency = preferredCurrency
         self.localRuntimeSettings = localRuntimeSettings.sanitized
         self.hidePersonalInfo = hidePersonalInfo
@@ -335,6 +334,11 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.highContrastStatusColors = highContrastStatusColors
         self.statusColorOverrides = statusColorOverrides.sanitized
         self.claudeOrganizationID = Self.sanitizeClaudeOrganizationID(claudeOrganizationID)
+        applySpendCaps(daily: dailySpendCapUSD, monthly: monthlySpendCapUSD, agentMonthly: agentMonthlySpendCapsUSD)
+        self.popoverOverviewEnabled = popoverOverviewEnabled
+        self.popoverOverviewStyle = popoverOverviewStyle
+        self.providerSortMode = providerSortMode
+        self.restWhenEmptyProviderKeys = Self.sanitizeKeys(restWhenEmptyProviderKeys, limit: nil)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -376,6 +380,10 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case highContrastStatusColors
         case statusColorOverrides
         case claudeOrganizationID
+        case popoverOverviewEnabled
+        case popoverOverviewStyle
+        case providerSortMode
+        case restWhenEmptyProviderKeys
     }
 
     public init(from decoder: Decoder) throws {
@@ -460,15 +468,6 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             forKey: .customProviders
         ) ?? []
         customProviders = Self.sanitizeCustomProviders(rawCustomProviders)
-        dailySpendCapUSD = try SpendBudgetSanitizer.sanitizeCapUSD(
-            container.decodeIfPresent(Double.self, forKey: .dailySpendCapUSD)
-        )
-        monthlySpendCapUSD = try SpendBudgetSanitizer.sanitizeCapUSD(
-            container.decodeIfPresent(Double.self, forKey: .monthlySpendCapUSD)
-        )
-        agentMonthlySpendCapsUSD = try SpendBudgetSanitizer.sanitizeAgentCapsUSD(
-            container.decodeIfPresent([String: Double].self, forKey: .agentMonthlySpendCapsUSD) ?? [:]
-        )
         let auxiliary = Self.decodeAuxiliarySettings(from: container, customProviders: customProviders)
         customProviderEnvVars = auxiliary.customProviderEnvVars
         preferredCurrency = auxiliary.preferredCurrency
@@ -479,6 +478,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         highContrastStatusColors = auxiliary.highContrastStatusColors
         statusColorOverrides = auxiliary.statusColorOverrides
         claudeOrganizationID = auxiliary.claudeOrganizationID
+        try applyDecodedSpendCapsAndOverview(from: container)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -528,6 +528,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         try encodeSpendCaps(to: &container)
         try container.encode(preferredCurrency, forKey: .preferredCurrency)
         try encodePrivacyAndStatusColors(to: &container)
+        try encodeOverviewAndRestSettings(to: &container)
     }
 
     public var defaultProviderStyle: StatusBarProviderStyle {
@@ -598,6 +599,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         hiddenProviderKeys.removeAll { $0 == key }
         hiddenMetricLabels.removeValue(forKey: key)
         providerStyles.removeValue(forKey: key)
+        restWhenEmptyProviderKeys.removeAll { $0 == key }
         if removedFromStatusBar, statusBarProviderKeys.isEmpty, todayCardProviderKeys.isEmpty {
             hasCustomized = false
         }
@@ -660,9 +662,18 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
 
     static func rankWindowQuotas(
         _ quotas: [ProviderQuota],
-        context: QuotaDefaultContext
+        context: QuotaDefaultContext,
+        sortMode: QuotaProviderSortMode = .defaultOrder,
+        hiddenMetricLabels: [String: [String]] = [:],
+        now: Date = Date()
     ) -> [ProviderQuota] {
         quotas.sorted { lhs, rhs in
+            if sortMode == .nextReset,
+               let ordered = compareByNextReset(lhs, rhs, hiddenMetricLabels: hiddenMetricLabels, now: now)
+            {
+                return ordered
+            }
+
             let lSub = context.subscribedProviderKeys.contains(lhs.canonicalKey)
             let rSub = context.subscribedProviderKeys.contains(rhs.canonicalKey)
             if lSub != rSub { return lSub }
@@ -956,7 +967,11 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             networkProxyURL: networkProxyURL,
             highContrastStatusColors: highContrastStatusColors,
             statusColorOverrides: statusColorOverrides.sanitized,
-            claudeOrganizationID: claudeOrganizationID
+            claudeOrganizationID: claudeOrganizationID,
+            popoverOverviewEnabled: popoverOverviewEnabled,
+            popoverOverviewStyle: popoverOverviewStyle,
+            providerSortMode: providerSortMode,
+            restWhenEmptyProviderKeys: restWhenEmptyProviderKeys
         )
     }
 }

@@ -1507,25 +1507,28 @@ struct QuotaSettingsView: View {
         }
     }
 
-    @ViewBuilder
     private func topBarSection(
         enabledSupplementary: [ProviderQuota],
         availableSupplementary: [ProviderQuota],
         hasMenuBarQuotas: Bool
     ) -> some View {
-        if enabledSupplementary.isEmpty, availableSupplementary.isEmpty {
-            topBarEmptyHeader(hasMenuBarQuotas: hasMenuBarQuotas)
-        } else if enabledSupplementary.isEmpty {
-            topBarCollapsedOnlySection(
-                availableSupplementary: availableSupplementary,
-                hasMenuBarQuotas: hasMenuBarQuotas
-            )
-        } else {
-            topBarActiveSection(
-                enabledSupplementary: enabledSupplementary,
-                availableSupplementary: availableSupplementary,
-                hasMenuBarQuotas: hasMenuBarQuotas
-            )
+        VStack(alignment: .leading, spacing: 10) {
+            popoverOverviewSettingsSection()
+
+            if enabledSupplementary.isEmpty, availableSupplementary.isEmpty {
+                topBarEmptyHeader(hasMenuBarQuotas: hasMenuBarQuotas)
+            } else if enabledSupplementary.isEmpty {
+                topBarCollapsedOnlySection(
+                    availableSupplementary: availableSupplementary,
+                    hasMenuBarQuotas: hasMenuBarQuotas
+                )
+            } else {
+                topBarActiveSection(
+                    enabledSupplementary: enabledSupplementary,
+                    availableSupplementary: availableSupplementary,
+                    hasMenuBarQuotas: hasMenuBarQuotas
+                )
+            }
         }
     }
 
