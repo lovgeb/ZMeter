@@ -40,44 +40,26 @@ struct SessionExplorerToolbarView: View {
             } else if usesTwoRowLayout {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
-                        SessionExplorerModeSwitcher(mode: $state.mode, paneBorder: paneBorder)
-                        searchField
+                        leadingPrimaryControls
                         Spacer(minLength: 4)
-                        sortMenu
-                        exportCSVButton
-                        refreshButton
+                        trailingActionControls
                     }
                     HStack(spacing: 8) {
                         ScrollView(.horizontal, showsIndicators: false) {
                             agentFilterBar
                         }
                         .fixedSize(horizontal: false, vertical: true)
-                        if !modelOptions.isEmpty {
-                            modelFilterMenu
-                        }
-                        if let projectKey = state.selectedProjectKey, !projectKey.isEmpty {
-                            projectFilterPill(label: state.selectedProjectName ?? projectKey)
-                        }
-                        dateFilterControl
+                        secondaryFilterControls
                         Spacer(minLength: 0)
                     }
                 }
             } else {
                 HStack(spacing: 10) {
-                    SessionExplorerModeSwitcher(mode: $state.mode, paneBorder: paneBorder)
-                    searchField
+                    leadingPrimaryControls
                     agentFilterBar
-                    if !modelOptions.isEmpty {
-                        modelFilterMenu
-                    }
-                    if let projectKey = state.selectedProjectKey, !projectKey.isEmpty {
-                        projectFilterPill(label: state.selectedProjectName ?? projectKey)
-                    }
-                    dateFilterControl
+                    secondaryFilterControls
                     Spacer(minLength: 4)
-                    sortMenu
-                    exportCSVButton
-                    refreshButton
+                    trailingActionControls
                 }
             }
         }
@@ -88,6 +70,30 @@ struct SessionExplorerToolbarView: View {
                 ? Color(red: 0.106, green: 0.106, blue: 0.114)
                 : Color(nsColor: .underPageBackgroundColor)
         )
+    }
+
+    @ViewBuilder
+    private var leadingPrimaryControls: some View {
+        SessionExplorerModeSwitcher(mode: $state.mode, paneBorder: paneBorder)
+        searchField
+    }
+
+    @ViewBuilder
+    private var secondaryFilterControls: some View {
+        if !modelOptions.isEmpty {
+            modelFilterMenu
+        }
+        if let projectKey = state.selectedProjectKey, !projectKey.isEmpty {
+            projectFilterPill(label: state.selectedProjectName ?? projectKey)
+        }
+        dateFilterControl
+    }
+
+    @ViewBuilder
+    private var trailingActionControls: some View {
+        sortMenu
+        exportCSVButton
+        refreshButton
     }
 
     private var searchField: some View {
@@ -128,49 +134,22 @@ struct SessionExplorerToolbarView: View {
     }
 
     private var agentFilterBar: some View {
-        HStack(spacing: 2) {
-            agentPill(title: L("All"), agentID: nil)
-            ForEach(agentOptions, id: \.self) { agentID in
-                agentPill(title: AgentNaming.displayName(for: agentID), agentID: agentID)
-            }
-        }
-        .padding(2)
-        .background(
-            colorScheme == .dark ? Color.black.opacity(0.32) : Color.black.opacity(0.05),
-            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let options: [SessionExplorerSegmentedControl<String?>.Option] =
+            [.init(title: L("All"), value: nil)]
+                + agentOptions.map { .init(title: AgentNaming.displayName(for: $0), value: $0) }
+        return SessionExplorerSegmentedControl(
+            selection: $state.selectedAgentID,
+            options: options,
+            paneBorder: paneBorder
         )
-        .overlay {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(paneBorder, lineWidth: 0.6)
-        }
-        .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private func agentPill(title: String, agentID: String?) -> some View {
-        let isSelected = state.selectedAgentID == agentID
-        return Button {
-            state.selectedAgentID = agentID
-        } label: {
-            Text(title)
-                .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
-                .foregroundStyle(isSelected ? .primary : .secondary)
-                .lineLimit(1)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(
-                    isSelected
-                        ? (colorScheme == .dark ? Color.white.opacity(0.14) : Color.white)
-                        : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 5, style: .continuous)
-                )
-        }
-        .buttonStyle(.plain)
-        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var modelFilterMenu: some View {
-        let label = state.selectedModelID ?? L("All models")
-        return Menu {
+        SessionExplorerToolbarMenu(
+            title: state.selectedModelID ?? L("All models"),
+            isEmphasized: state.selectedModelID != nil,
+            paneBorder: paneBorder
+        ) {
             Button(L("All models")) {
                 state.selectedModelID = nil
             }
@@ -180,102 +159,52 @@ struct SessionExplorerToolbarView: View {
                     state.selectedModelID = model
                 }
             }
-        } label: {
-            HStack(spacing: 4) {
-                Text(label)
-                    .font(.system(size: 11, weight: .medium))
-                    .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .foregroundStyle(state.selectedModelID == nil ? .secondary : .primary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(
-                colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05),
-                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(paneBorder, lineWidth: 0.6)
-            }
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
     }
 }
 
 private extension SessionExplorerToolbarView {
     func projectFilterPill(label: String) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        let fill = Color.orange.opacity(colorScheme == .dark ? 0.14 : 0.10)
-        return HStack(spacing: 5) {
-            Image(systemName: "folder")
-                .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(Color.orange)
-            Text(label)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Color.orange)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: 160, alignment: .leading)
-            Button { state.clearProjectFilter() } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .help(L("Clear project filter"))
-            .accessibilityLabel(L("Clear project filter"))
+        SessionExplorerDismissibleFilterPill(
+            label: label,
+            leadingSystemImage: "folder",
+            truncationMode: .middle,
+            maxLabelWidth: 160,
+            dismissAccessibilityLabel: L("Clear project filter")
+        ) {
+            state.clearProjectFilter()
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(fill, in: shape)
-        .overlay { shape.strokeBorder(Color.orange.opacity(0.32), lineWidth: 0.6) }
-        .fixedSize(horizontal: true, vertical: false)
     }
 
     @ViewBuilder
     var dateFilterControl: some View {
         switch state.datePreset {
         case let .day(dayKey):
-            SessionExplorerDismissibleDatePill(label: Fmt.shortDay(dayKey, includeYear: true)) {
+            SessionExplorerDismissibleFilterPill(
+                label: Fmt.shortDay(dayKey, includeYear: true),
+                usesMonospacedDigits: true,
+                dismissAccessibilityLabel: L("Clear date filter")
+            ) {
                 state.datePreset = .all
             }
         case let .customRange(startKey, endKey):
-            SessionExplorerDismissibleDatePill(
-                label: ComparePalette.formatRange(ComparisonDateRange(startKey: startKey, endKey: endKey))
+            SessionExplorerDismissibleFilterPill(
+                label: ComparePalette.formatRange(ComparisonDateRange(startKey: startKey, endKey: endKey)),
+                usesMonospacedDigits: true,
+                dismissAccessibilityLabel: L("Clear date filter")
             ) {
                 state.datePreset = .all
             }
         default:
-            Menu {
+            SessionExplorerToolbarMenu(
+                title: datePresetLabel,
+                isEmphasized: false,
+                paneBorder: paneBorder
+            ) {
                 Button(L("All Dates")) { state.datePreset = .all }
                 Button(L("Last 7 Days")) { state.datePreset = .last7Days }
                 Button(L("Last 30 Days")) { state.datePreset = .last30Days }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(datePresetLabel)
-                        .font(.system(size: 11, weight: .medium))
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(
-                    colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05),
-                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                )
-                .overlay {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(paneBorder, lineWidth: 0.6)
-                }
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
         }
     }
 
@@ -291,34 +220,16 @@ private extension SessionExplorerToolbarView {
     }
 
     var sortMenu: some View {
-        Menu {
+        SessionExplorerToolbarMenu(
+            title: "\(sortLabel(state.sortField)) \(state.sortAscending ? "↑" : "↓")",
+            paneBorder: paneBorder
+        ) {
             sortMenuItem(L("Cost"), field: .cost)
             sortMenuItem(L("Start Time"), field: .startTime)
             sortMenuItem(L("Tokens"), field: .tokens)
             sortMenuItem(L("Cache %"), field: .cacheShare)
             sortMenuItem(L("Turns"), field: .turns)
-        } label: {
-            HStack(spacing: 4) {
-                Text("\(sortLabel(state.sortField)) \(state.sortAscending ? "↑" : "↓")")
-                    .font(.system(size: 11, weight: .medium))
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(
-                colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06),
-                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(paneBorder, lineWidth: 0.6)
-            }
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
     }
 
     func sortMenuItem(_ title: String, field: SessionSortField) -> some View {
