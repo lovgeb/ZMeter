@@ -62,14 +62,15 @@ extension WebSessionQuotaPoller {
             timeout: timeout,
             runner: runner
         )
-        if let fallbackQuota = try await retryClaudeUsageWithFallbackOrgAsync(
-            initialResponse: usageResp,
-            failedOrgID: orgID,
-            preferredOrganizationID: normalizedPreferred,
-            cookieHeader: cookieHeader,
-            timeout: timeout,
-            runner: runner
-        ) {
+        if normalizedPreferred == orgID,
+           usageResp.statusCode == 403 || usageResp.statusCode == 404,
+           let fallbackQuota = try await retryClaudeUsageWithFallbackOrgAsync(
+               failedOrgID: orgID,
+               cookieHeader: cookieHeader,
+               timeout: timeout,
+               runner: runner
+           )
+        {
             return fallbackQuota
         }
         if usageResp.statusCode == 401 || usageResp.statusCode == 403 {
@@ -101,14 +102,15 @@ extension WebSessionQuotaPoller {
             timeout: timeout,
             runner: runner
         )
-        if let fallbackQuota = try retryClaudeUsageWithFallbackOrg(
-            initialResponse: usageResp,
-            failedOrgID: orgID,
-            preferredOrganizationID: normalizedPreferred,
-            cookieHeader: cookieHeader,
-            timeout: timeout,
-            runner: runner
-        ) {
+        if normalizedPreferred == orgID,
+           usageResp.statusCode == 403 || usageResp.statusCode == 404,
+           let fallbackQuota = try retryClaudeUsageWithFallbackOrg(
+               failedOrgID: orgID,
+               cookieHeader: cookieHeader,
+               timeout: timeout,
+               runner: runner
+           )
+        {
             return fallbackQuota
         }
         if usageResp.statusCode == 401 || usageResp.statusCode == 403 {
@@ -231,18 +233,11 @@ extension WebSessionQuotaPoller {
     }
 
     private static func retryClaudeUsageWithFallbackOrgAsync(
-        initialResponse: DirectAPIHTTPResponse,
         failedOrgID: String,
-        preferredOrganizationID: String?,
         cookieHeader: String,
         timeout: TimeInterval,
         runner: DirectAPIHTTPTransport.AsyncResponseRunner
     ) async throws -> ProviderQuota? {
-        guard preferredOrganizationID == failedOrgID,
-              initialResponse.statusCode == 403 || initialResponse.statusCode == 404 else
-        {
-            return nil
-        }
         invalidateCachedClaudeOrg(for: cookieHeader)
         let refreshed = try await resolveClaudeOrganizationsAsync(
             cookieHeader: cookieHeader,
@@ -268,18 +263,11 @@ extension WebSessionQuotaPoller {
     }
 
     private static func retryClaudeUsageWithFallbackOrg(
-        initialResponse: DirectAPIHTTPResponse,
         failedOrgID: String,
-        preferredOrganizationID: String?,
         cookieHeader: String,
         timeout: TimeInterval,
         runner: DirectAPIHTTPTransport.ResponseRunner
     ) throws -> ProviderQuota? {
-        guard preferredOrganizationID == failedOrgID,
-              initialResponse.statusCode == 403 || initialResponse.statusCode == 404 else
-        {
-            return nil
-        }
         invalidateCachedClaudeOrg(for: cookieHeader)
         let refreshed = try resolveClaudeOrganizations(
             cookieHeader: cookieHeader,
