@@ -360,9 +360,9 @@ extension DashboardView {
         let resetText = SharedDateFormatter.resetsLabel(
             for: nextReset,
             style: settings.resetTimeDisplayStyle,
+            now: now,
             detailed: false,
             capitalized: true,
-            now: now,
             chinese: chinese
         )
         guard let resetText else { return zeroText }
