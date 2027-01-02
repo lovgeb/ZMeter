@@ -43,9 +43,10 @@ public extension WebSessionQuotaPoller {
         timeout: TimeInterval = DirectAPIHTTPTransport.defaultTimeout,
         runner: DirectAPIHTTPTransport.AsyncResponseRunner? = nil
     ) async throws -> [ClaudeOrganization] {
-        guard case let .sessionKey(rawSecret) = credential,
-              let cookieHeader = normalizeCookieHeader(raw: rawSecret, providerKey: "claude") else
-        {
+        guard case let .sessionKey(rawSecret) = credential else {
+            throw DirectAPIBalanceError.authenticationFailed(statusCode: 401)
+        }
+        guard let cookieHeader = normalizeCookieHeader(raw: rawSecret, providerKey: "claude") else {
             throw DirectAPIBalanceError.authenticationFailed(statusCode: 401)
         }
         let execute: DirectAPIHTTPTransport.AsyncResponseRunner = runner ?? { request in
