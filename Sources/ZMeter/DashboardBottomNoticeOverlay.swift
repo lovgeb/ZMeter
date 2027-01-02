@@ -19,7 +19,7 @@ struct DashboardBottomNoticeOverlay: View {
     }
 
     var body: some View {
-        let exportNotice = isShowingSettings ? nil : usageStore.exportNotice
+        let exportNotice = usageStore.exportNotice
         let undoSnapshot = isShowingSettings ? nil : quotaStore.providerOrderUndoSnapshot
         VStack(spacing: 6) {
             if let notice = exportNotice {

@@ -1,15 +1,5 @@
 import Foundation
 import ZMeterCore
-import ZMeterShared
-
-extension QuotaDisplaySettings {
-    var statusColors: StatusColorPreferences {
-        StatusColorPreferences(
-            highContrast: highContrastStatusColors,
-            overrides: statusColorOverrides
-        )
-    }
-}
 
 extension Store {
     func setHighContrastStatusColors(_ enabled: Bool) {

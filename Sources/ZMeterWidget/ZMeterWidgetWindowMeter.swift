@@ -24,6 +24,8 @@ struct ZMeterWidgetWindowMeter: View {
     var pushesValueToBottom: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.statusColorPreferences) private var statusColorPreferences
     @Environment(\.widgetRenderingMode) private var renderingMode
 
     var body: some View {
@@ -42,7 +44,9 @@ struct ZMeterWidgetWindowMeter: View {
             pace: pace,
             isWeekly: isWeekly,
             isFullColor: isFullColor,
-            colorScheme: colorScheme
+            colorScheme: colorScheme,
+            contrast: colorSchemeContrast,
+            preferences: statusColorPreferences
         )
         let markerFraction = ZMeterWidgetQuotaStyling.paceMarkerFraction(
             pace: pace,
