@@ -11,6 +11,7 @@ public struct ProviderCredentialDescriptor: Identifiable, Equatable, Sendable {
     public let supportsLocalCursorState: Bool
     public let supportsLocalKiroState: Bool
     public let supportsLocalAmpSecrets: Bool
+    public let supportsLocalIDEQuota: Bool
 
     public init(
         canonicalKey: String,
@@ -20,7 +21,8 @@ public struct ProviderCredentialDescriptor: Identifiable, Equatable, Sendable {
         supportsLocalGHCLI: Bool = false,
         supportsLocalCursorState: Bool = false,
         supportsLocalKiroState: Bool = false,
-        supportsLocalAmpSecrets: Bool = false
+        supportsLocalAmpSecrets: Bool = false,
+        supportsLocalIDEQuota: Bool = false
     ) {
         self.canonicalKey = canonicalKey
         self.keychainAccount = keychainAccount
@@ -30,6 +32,7 @@ public struct ProviderCredentialDescriptor: Identifiable, Equatable, Sendable {
         self.supportsLocalCursorState = supportsLocalCursorState
         self.supportsLocalKiroState = supportsLocalKiroState
         self.supportsLocalAmpSecrets = supportsLocalAmpSecrets
+        self.supportsLocalIDEQuota = supportsLocalIDEQuota
     }
 
     public var sessionKeychainAccount: String {
