@@ -111,6 +111,7 @@ struct AccountProfilesSectionView: View {
         .onChange(of: newLabel) { _ in clearAddFormError() }
         .onChange(of: newAPIKey) { _ in clearAddFormError() }
         .onChange(of: newDirectoryPath) { _ in clearAddFormError() }
+        .onChange(of: store.isKeychainAccessDisabled) { _ in clearAddFormError() }
     }
 
     private var providerAndLabelRow: some View {
@@ -145,37 +146,53 @@ struct AccountProfilesSectionView: View {
     }
 
     private var apiKeyInputRow: some View {
+        let keychainDisabled = store.isKeychainAccessDisabled
+        let hasError = addFormErrorMessage != nil && !keychainDisabled
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        let hasError = addFormErrorMessage != nil
-        let borderColor = hasError
-            ? ZColor.critical(for: colorScheme).opacity(colorScheme == .dark ? 0.65 : 0.55)
-            : Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.09)
-        return HStack(spacing: 6) {
-            SecureField(L("Enter Z.ai API key"), text: $newAPIKey)
-                .textFieldStyle(.plain)
-                .font(ZType.caption)
-            HStack(spacing: 3) {
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 8.5, weight: .medium))
-                Text(L("Keychain"))
-                    .font(ZType.micro)
+        return VStack(alignment: .leading, spacing: 5) {
+            KeychainSecretFieldView(
+                placeholder: L("Enter Z.ai API key"),
+                text: $newAPIKey,
+                isDisabled: keychainDisabled
+            ) {
+                if canCreateNewProfile(isKeychainProvider: true) {
+                    createNewProfile()
+                }
             }
-            .foregroundStyle(.secondary)
-            .fixedSize()
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 5)
-        .background(
-            Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045),
-            in: shape
-        )
-        .overlay {
-            shape.strokeBorder(borderColor, lineWidth: hasError ? 0.75 : 0.5)
+            .overlay {
+                if hasError {
+                    shape.strokeBorder(
+                        ZColor.critical(for: colorScheme).opacity(colorScheme == .dark ? 0.65 : 0.55),
+                        lineWidth: 0.75
+                    )
+                }
+            }
+
+            if keychainDisabled {
+                Text(Self.keychainDisabledNoticeMessage(hasEnvironmentOverride: store.hasKeychainEnvironmentOverride))
+                    .font(ZType.micro)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
 
 extension AccountProfilesSectionView {
+    static func keychainDisabledNoticeMessage(
+        hasEnvironmentOverride: Bool,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        if hasEnvironmentOverride {
+            return L(
+                "Keychain access is disabled by ZMETER_DISABLE_KEYCHAIN_ACCESS. " +
+                    "Unset it to save keys in macOS Keychain.",
+                chinese: chinese
+            )
+        }
+        return L("Enable Keychain access above to save keys in macOS Keychain", chinese: chinese)
+    }
+
     static func armPendingDelete(_ profileID: String, pendingID: inout String?) {
         PendingDeleteState.arm(profileID, pendingID: &pendingID)
     }
@@ -267,12 +284,7 @@ private extension AccountProfilesSectionView {
                     .foregroundStyle(Color.accentColor)
             }
             .buttonStyle(
-                HoverPillButtonStyle(
-                    horizontalPadding: 7,
-                    verticalPadding: 2.5,
-                    cornerRadius: 6,
-                    baseOpacity: 0.09
-                )
+                HoverPillButtonStyle(horizontalPadding: 7, verticalPadding: 2.5, cornerRadius: 6, baseOpacity: 0.09)
             )
         }
     }
@@ -291,12 +303,7 @@ private extension AccountProfilesSectionView {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(
-                HoverPillButtonStyle(
-                    horizontalPadding: 8,
-                    verticalPadding: 4,
-                    cornerRadius: 6,
-                    baseOpacity: 0.07
-                )
+                HoverPillButtonStyle(horizontalPadding: 8, verticalPadding: 4, cornerRadius: 6, baseOpacity: 0.07)
             )
 
             Button {
@@ -318,6 +325,7 @@ private extension AccountProfilesSectionView {
         let trimmedLabel = newLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedLabel.isEmpty else { return false }
         if isKeychainProvider {
+            guard !store.isKeychainAccessDisabled else { return false }
             return !newAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         return !newDirectoryPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
