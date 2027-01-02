@@ -949,10 +949,7 @@ struct SubscriptionLedgerCardView: View, ExportCardStyled {
                 exportTableHead(L("Rental income"), width: 104)
                 exportTableHead(L("Total cost"), width: 108)
             }
-            .padding(.bottom, 4)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(headerRule).frame(height: 0.8)
-            }
+            .exportTableHeaderRule()
 
             VStack(spacing: 0) {
                 ForEach(Array(model.agentSummaries.enumerated()), id: \.element.id) { index, row in
@@ -990,11 +987,7 @@ struct SubscriptionLedgerCardView: View, ExportCardStyled {
                         )
                     }
                     .padding(.vertical, 5.5)
-                    .overlay(alignment: .bottom) {
-                        if index < model.agentSummaries.count - 1 {
-                            Rectangle().fill(hairline).frame(height: 0.6)
-                        }
-                    }
+                    .exportTableRowDivider(index: index, count: model.agentSummaries.count)
                 }
             }
         }
@@ -1031,10 +1024,7 @@ struct SubscriptionLedgerCardView: View, ExportCardStyled {
                     exportTableHead(L("Cycle"), width: 48)
                     exportTableHead(L("Amount"), width: 92)
                 }
-                .padding(.bottom, 4)
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(headerRule).frame(height: 0.8)
-                }
+                .exportTableHeaderRule()
 
                 VStack(spacing: 0) {
                     ForEach(Array(visible.enumerated()), id: \.element.id) { index, entry in
@@ -1081,11 +1071,7 @@ struct SubscriptionLedgerCardView: View, ExportCardStyled {
                             )
                         }
                         .padding(.vertical, 4.5)
-                        .overlay(alignment: .bottom) {
-                            if index < visible.count - 1 {
-                                Rectangle().fill(hairline).frame(height: 0.6)
-                            }
-                        }
+                        .exportTableRowDivider(index: index, count: visible.count)
                     }
                 }
             }
@@ -1169,6 +1155,27 @@ enum SubscriptionLedgerExporter {
         }
     }
 
+    private static func prepareCard(
+        year: Int,
+        subscriptions: [String: [AgentSubscription]],
+        calendar: Calendar,
+        generatedAt: Date,
+        currencyContext: CurrencyDisplayContext
+    ) -> (clientIDs: [String], card: SubscriptionLedgerCardView) {
+        let model = SubscriptionLedgerBuilder.buildYear(
+            year, from: subscriptions, calendar: calendar, currencyContext: currencyContext
+        )
+        let clientIDs = Array(
+            Set(model.agentSummaries.map(\.agentID))
+                .union(model.entries.map(\.agentID))
+                .union(model.undatedEntries.map(\.agentID))
+        )
+        return (
+            clientIDs,
+            SubscriptionLedgerCardView(model: model, generatedAt: generatedAt, currencyContext: currencyContext)
+        )
+    }
+
     static func renderPNGData(
         year: Int,
         subscriptions: [String: [AgentSubscription]],
@@ -1176,25 +1183,11 @@ enum SubscriptionLedgerExporter {
         generatedAt: Date = Date(),
         currencyContext: CurrencyDisplayContext = .usdFallback
     ) -> Result<Data, ReportExportError> {
-        let model = SubscriptionLedgerBuilder.buildYear(
-            year,
-            from: subscriptions,
-            calendar: calendar,
-            currencyContext: currencyContext
+        let (clientIDs, card) = prepareCard(
+            year: year, subscriptions: subscriptions, calendar: calendar,
+            generatedAt: generatedAt, currencyContext: currencyContext
         )
-        let clientIDs = Array(
-            Set(model.agentSummaries.map(\.agentID))
-                .union(model.entries.map(\.agentID))
-                .union(model.undatedEntries.map(\.agentID))
-        )
-        AgentIcon.prewarmSync(clientIDs: clientIDs)
-        return ExportPipeline.renderPNGResult(
-            SubscriptionLedgerCardView(
-                model: model,
-                generatedAt: generatedAt,
-                currencyContext: currencyContext
-            )
-        )
+        return ReportExportRenderer.renderPNGResult(clientIDs: clientIDs, content: card)
     }
 
     static func imageData(
@@ -1384,24 +1377,10 @@ extension SubscriptionLedgerExporter {
         generatedAt: Date = Date(),
         currencyContext: CurrencyDisplayContext = .usdFallback
     ) async -> Result<CGImage, ReportExportError> {
-        let model = SubscriptionLedgerBuilder.buildYear(
-            year,
-            from: subscriptions,
-            calendar: calendar,
-            currencyContext: currencyContext
+        let (clientIDs, card) = prepareCard(
+            year: year, subscriptions: subscriptions, calendar: calendar,
+            generatedAt: generatedAt, currencyContext: currencyContext
         )
-        let clientIDs = Array(
-            Set(model.agentSummaries.map(\.agentID))
-                .union(model.entries.map(\.agentID))
-                .union(model.undatedEntries.map(\.agentID))
-        )
-        await AgentIcon.prewarmAsync(clientIDs: clientIDs)
-        return ExportPipeline.renderCGImage(
-            SubscriptionLedgerCardView(
-                model: model,
-                generatedAt: generatedAt,
-                currencyContext: currencyContext
-            )
-        )
+        return await ReportExportRenderer.captureCGImage(clientIDs: clientIDs, content: card)
     }
 }
