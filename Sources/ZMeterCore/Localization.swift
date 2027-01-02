@@ -905,10 +905,11 @@ private let baseZhMap: [String: String] = [
     "Show All Sessions": "显示全部会话",
     "Reset Filters": "重置筛选",
     "Hide personal info": "隐藏个人信息",
-    "Mask account names, plan tiers, project names, and folder paths":
-        "隐藏账号名称、套餐等级、项目名称和文件夹路径",
+    "Mask account names, plan tiers, projects, Git branches, folder paths, and desktop widgets":
+        "隐藏账号名称、套餐等级、项目、Git 分支、文件夹路径和桌面小组件",
     "Hidden folder": "已隐藏文件夹",
     "Project %d": "项目 %d",
+    "Branch %d": "分支 %d",
     "/day": "/天",
     "Biggest Movers": "变化最大项",
     "By Model": "按模型",

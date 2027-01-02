@@ -128,6 +128,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
             quotaOrientation: displaySettings.quotaOrientation,
             resetTimeDisplayStyle: displaySettings.resetTimeDisplayStyle,
             appLanguage: displaySettings.appLanguage,
+            hidePersonalInfo: displaySettings.hidePersonalInfo,
             paceSchedule: displaySettings.paceSchedule,
             isQuotaStale: isQuotaStale,
             tokenTotals: tokenTotals,
@@ -213,6 +214,7 @@ public extension WidgetSnapshot {
         public let quotaOrientation: StatusBarQuotaOrientation
         public let resetTimeDisplayStyle: ResetTimeDisplayStyle
         public let appLanguage: AppLanguagePreference
+        public let hidePersonalInfo: Bool
         public let paceSchedule: QuotaPaceSchedule
         public let isQuotaStale: Bool
         public let tokenTotals: WidgetTokenTotals?
@@ -230,6 +232,7 @@ public extension WidgetSnapshot {
             quotaOrientation: StatusBarQuotaOrientation = .remaining,
             resetTimeDisplayStyle: ResetTimeDisplayStyle = .countdown,
             appLanguage: AppLanguagePreference = .system,
+            hidePersonalInfo: Bool = false,
             paceSchedule: QuotaPaceSchedule = .default,
             isQuotaStale: Bool,
             tokenTotals: WidgetTokenTotals?,
@@ -246,6 +249,7 @@ public extension WidgetSnapshot {
             self.quotaOrientation = quotaOrientation
             self.resetTimeDisplayStyle = resetTimeDisplayStyle
             self.appLanguage = appLanguage
+            self.hidePersonalInfo = hidePersonalInfo
             self.paceSchedule = paceSchedule.sanitized
             self.isQuotaStale = isQuotaStale
             self.tokenTotals = tokenTotals

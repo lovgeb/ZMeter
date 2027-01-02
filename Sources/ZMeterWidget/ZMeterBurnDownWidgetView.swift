@@ -79,8 +79,13 @@ struct ZMeterBurnDownWidgetView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if isLarge, let weeklySeries, primaryWindow == .session {
+                let displayTitle = PersonalInfoRedaction.displayTitle(
+                    for: quota,
+                    in: snapshot.quotas,
+                    hidePersonalInfo: snapshot.displaySettings.hidePersonalInfo
+                )
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("\(quota.displayTitle) · 7d")
+                    Text("\(displayTitle) · 7d")
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
                         .foregroundStyle(.secondary)
                     ZMeterBurnDownChartPlot(
@@ -127,6 +132,11 @@ struct ZMeterBurnDownWidgetView: View {
         let remaining = isWeekly ? quota.weeklyRemainingPercent : quota.sessionRemainingPercent
         let statusColor = headerHealthColor(for: quota, window: window)
         let windowTag = isWeekly ? "7d" : L("5h")
+        let displayTitle = PersonalInfoRedaction.displayTitle(
+            for: quota,
+            in: snapshot.quotas,
+            hidePersonalInfo: snapshot.displaySettings.hidePersonalInfo
+        )
         let statusLabel: String = remaining.flatMap {
             QuotaOrientationFormatter.labeledPercent(fromRemaining: $0, orientation: orientation)
         } ?? "—"
@@ -137,7 +147,7 @@ struct ZMeterBurnDownWidgetView: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
 
-            Text("\(quota.displayTitle) · \(windowTag)")
+            Text("\(displayTitle) · \(windowTag)")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)

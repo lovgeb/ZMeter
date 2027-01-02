@@ -46,9 +46,20 @@ public extension WidgetSnapshot {
         if let matched = quotas.first(where: { $0.accountKey == lookupKey })
             ?? quotas.first(where: { $0.canonicalKey == lookupKey })
         {
-            let trimmedTitle = matched.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = PersonalInfoRedaction.displayTitle(
+                for: matched,
+                in: quotas,
+                hidePersonalInfo: displaySettings.hidePersonalInfo
+            )
+            let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmedTitle.isEmpty {
-                return matched.displayTitle
+                return title
+            }
+        }
+        if displaySettings.hidePersonalInfo {
+            let providerKey = QuotaParser.providerKey(fromAccountKey: lookupKey)
+            if !providerKey.isEmpty {
+                return QuotaParser.displayName(forProvider: providerKey)
             }
         }
         return Self.fallbackProviderDisplayName(for: trimmed)
@@ -103,7 +114,12 @@ public enum WidgetProviderPickerResolver {
         for item in snapshot.allQuotaItems {
             let key = item.quota.accountKey
             guard !key.isEmpty, seen.insert(key).inserted else { continue }
-            options.append(WidgetProviderOption(id: key, displayName: item.quota.displayTitle))
+            let displayName = PersonalInfoRedaction.displayTitle(
+                for: item.quota,
+                in: snapshot.quotas,
+                hidePersonalInfo: snapshot.displaySettings.hidePersonalInfo
+            )
+            options.append(WidgetProviderOption(id: key, displayName: displayName))
         }
         return options
     }

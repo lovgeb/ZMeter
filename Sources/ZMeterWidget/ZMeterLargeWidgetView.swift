@@ -40,6 +40,8 @@ struct ZMeterLargeWidgetView: View {
         if slice.items.count == 1, slice.overflowCount == 0, let singleItem = slice.items.first {
             ZMeterSingleProviderView(
                 item: singleItem,
+                allQuotas: snapshot.quotas,
+                hidePersonalInfo: snapshot.displaySettings.hidePersonalInfo,
                 tokenTotals: snapshot.tokenTotals,
                 isStale: isStale,
                 orientation: orientation,
@@ -66,6 +68,8 @@ struct ZMeterLargeWidgetView: View {
             ForEach(items) { item in
                 ZMeterLargeRichProviderCard(
                     item: item,
+                    allQuotas: snapshot.quotas,
+                    hidePersonalInfo: snapshot.displaySettings.hidePersonalInfo,
                     isStale: isStale,
                     orientation: orientation,
                     resetTimeDisplayStyle: snapshot.displaySettings.resetTimeDisplayStyle,
@@ -127,6 +131,9 @@ struct ZMeterLargeWidgetView: View {
         let quota = item.quota
         let paceSchedule = snapshot.displaySettings.paceSchedule
         let dominantTier = QuotaPaceCalculator.dominantTier(for: quota, now: now, schedule: paceSchedule)
+        let hideInfo = snapshot.displaySettings.hidePersonalInfo
+        let displayTitle = quota.displayTitle(in: snapshot.quotas, hidePersonalInfo: hideInfo)
+        let visiblePlan = quota.visiblePlan(hidePersonalInfo: hideInfo) ?? ""
         let nextReset = WidgetResetFormatter.nextResetDate(for: quota, after: now)
 
         return HStack(alignment: .center, spacing: 10) {
@@ -140,8 +147,8 @@ struct ZMeterLargeWidgetView: View {
                 frameSize: 26
             )
             ZMeterProviderIdentityView(
-                title: quota.displayTitle,
-                plan: quota.plan,
+                title: displayTitle,
+                plan: visiblePlan,
                 spacing: 1.5,
                 providerFontSize: 12,
                 planFontSize: 10,
@@ -200,6 +207,8 @@ struct ZMeterLargeWidgetView: View {
 
 private struct ZMeterLargeRichProviderCard: View {
     let item: StatusBarQuotaItem
+    var allQuotas: [ProviderQuota] = []
+    var hidePersonalInfo: Bool = false
     let isStale: Bool
     let orientation: StatusBarQuotaOrientation
     let resetTimeDisplayStyle: ResetTimeDisplayStyle
@@ -212,6 +221,8 @@ private struct ZMeterLargeRichProviderCard: View {
         VStack(alignment: .leading, spacing: compact ? 7 : 10) {
             ZMeterWidgetProviderHeroHeader(
                 item: item,
+                allQuotas: allQuotas,
+                hidePersonalInfo: hidePersonalInfo,
                 isStale: isStale,
                 orientation: orientation,
                 paceSchedule: paceSchedule,

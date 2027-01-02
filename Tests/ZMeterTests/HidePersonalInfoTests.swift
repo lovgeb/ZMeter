@@ -220,3 +220,61 @@ final class HidePersonalInfoTests: XCTestCase {
         XCTAssertFalse(redacted.contains("/Users/alice"))
     }
 }
+
+extension HidePersonalInfoTests {
+    func testProjectLabelRedaction() {
+        XCTAssertEqual(
+            PersonalInfoRedaction.projectLabel("acme-secret", position: 1, hidePersonalInfo: false, chinese: false),
+            "acme-secret"
+        )
+        XCTAssertEqual(
+            PersonalInfoRedaction.projectLabel("acme-secret", position: 1, hidePersonalInfo: true, chinese: false),
+            "Project 1"
+        )
+        XCTAssertEqual(
+            PersonalInfoRedaction.projectLabel("acme-secret", position: 3, hidePersonalInfo: true, chinese: true),
+            "项目 3"
+        )
+        XCTAssertEqual(
+            PersonalInfoRedaction.projectLabel(
+                "Unattributed", isUnattributed: true, position: 1, hidePersonalInfo: true, chinese: false
+            ),
+            "Unattributed"
+        )
+        XCTAssertEqual(
+            PersonalInfoRedaction.projectLabel("   ", position: 1, hidePersonalInfo: true, chinese: false),
+            "   "
+        )
+    }
+
+    func testBranchDisplayTitleRedaction() {
+        XCTAssertEqual(
+            PersonalInfoRedaction.branchDisplayTitle(
+                "feat/secret-billing", position: 1, hidePersonalInfo: false, chinese: false
+            ),
+            "feat/secret-billing"
+        )
+        XCTAssertEqual(
+            PersonalInfoRedaction.branchDisplayTitle(
+                "feat/secret-billing", position: 1, hidePersonalInfo: true, chinese: false
+            ),
+            "Branch 1"
+        )
+        XCTAssertEqual(
+            PersonalInfoRedaction.branchDisplayTitle(
+                "fix/customer-123", position: 2, hidePersonalInfo: true, chinese: true
+            ),
+            "分支 2"
+        )
+        XCTAssertEqual(
+            PersonalInfoRedaction.branchDisplayTitle(
+                "feat/zero-index", position: 0, hidePersonalInfo: true, chinese: false
+            ),
+            "Branch 1"
+        )
+        XCTAssertEqual(
+            PersonalInfoRedaction.branchDisplayTitle("", position: 1, hidePersonalInfo: true, chinese: false),
+            ""
+        )
+    }
+}

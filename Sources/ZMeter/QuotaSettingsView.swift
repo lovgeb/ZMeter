@@ -590,7 +590,7 @@ struct QuotaSettingsView: View {
     private func hidePersonalInfoSection() -> some View {
         SettingsToggleRow(
             title: L("Hide personal info"),
-            subtitle: L("Mask account names, plan tiers, project names, and folder paths"),
+            subtitle: L("Mask account names, plan tiers, projects, Git branches, folder paths, and desktop widgets"),
             isOn: Binding(
                 get: { store.quotaSettings.hidePersonalInfo },
                 set: { store.setHidePersonalInfo($0) }

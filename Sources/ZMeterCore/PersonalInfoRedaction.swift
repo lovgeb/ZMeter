@@ -123,13 +123,52 @@ public enum PersonalInfoRedaction {
         hidePersonalInfo: Bool,
         chinese: Bool = prefersChinese
     ) -> String {
-        if project.isUnattributed {
+        projectLabel(
+            project.name,
+            isUnattributed: project.isUnattributed,
+            position: position,
+            hidePersonalInfo: hidePersonalInfo,
+            chinese: chinese
+        )
+    }
+
+    /// Returns the display label for a project name string.
+    /// Keeps `Unattributed` visible; when `hidePersonalInfo` is `true`, replaces local
+    /// repository names with neutral positional labels such as `"Project 1"` / `"项目 1"`.
+    public static func projectLabel(
+        _ name: String,
+        isUnattributed: Bool = false,
+        position: Int = 1,
+        hidePersonalInfo: Bool,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        if isUnattributed {
             return L("Unattributed", chinese: chinese)
         }
-        guard hidePersonalInfo else {
-            return project.name
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed == "Unattributed" || trimmed == L("Unattributed", chinese: true) {
+            return L("Unattributed", chinese: chinese)
+        }
+        guard !trimmed.isEmpty, hidePersonalInfo else {
+            return name
         }
         return String(format: L("Project %d", chinese: chinese), max(1, position))
+    }
+
+    /// Returns the display label for a Git branch name.
+    /// When `hidePersonalInfo` is `true`, replaces raw branch names with neutral
+    /// positional labels such as `"Branch 1"` / `"分支 1"`.
+    public static func branchDisplayTitle(
+        _ branch: String,
+        position: Int = 1,
+        hidePersonalInfo: Bool,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        let trimmed = branch.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, hidePersonalInfo else {
+            return branch
+        }
+        return String(format: L("Branch %d", chinese: chinese), max(1, position))
     }
 
     /// Returns the display path for an account profile's config folder.

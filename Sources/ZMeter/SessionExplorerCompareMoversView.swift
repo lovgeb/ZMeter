@@ -7,12 +7,28 @@ struct SessionExplorerCompareMoversView: View {
     let projectMovers: [ComparisonMover]
     let metric: ComparisonMetric
     let currencyContext: CurrencyDisplayContext
+    var hidePersonalInfo: Bool = false
     let paneBackground: Color
     let paneBorder: Color
     let onSelectModel: (String) -> Void
     let onSelectProject: (String, String) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+
+    static func displayedProjectMoverName(
+        _ mover: ComparisonMover,
+        position: Int,
+        hidePersonalInfo: Bool,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        PersonalInfoRedaction.projectLabel(
+            mover.displayName,
+            isUnattributed: mover.id == ProjectPeriodUsage.unattributedID,
+            position: position,
+            hidePersonalInfo: hidePersonalInfo,
+            chinese: chinese
+        )
+    }
 
     static func headerBackground(for colorScheme: ColorScheme) -> Color {
         colorScheme == .dark ? Color.black.opacity(0.22) : Color.black.opacity(0.03)
@@ -42,7 +58,8 @@ struct SessionExplorerCompareMoversView: View {
                 moverCard(
                     title: L("By Project"),
                     movers: projectMovers,
-                    emptyMessage: L("No attributed project activity in selected ranges")
+                    emptyMessage: L("No attributed project activity in selected ranges"),
+                    masksProjectNames: hidePersonalInfo
                 ) { mover in
                     onSelectProject(mover.id, mover.displayName)
                 }
@@ -54,6 +71,7 @@ struct SessionExplorerCompareMoversView: View {
         title: String,
         movers: [ComparisonMover],
         emptyMessage: String,
+        masksProjectNames: Bool = false,
         onSelect: @escaping (ComparisonMover) -> Void
     ) -> some View {
         VStack(spacing: 0) {
@@ -68,8 +86,12 @@ struct SessionExplorerCompareMoversView: View {
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(movers.enumerated()), id: \.element.id) { idx, mover in
+                        let displayedName = masksProjectNames
+                            ? Self.displayedProjectMoverName(mover, position: idx + 1, hidePersonalInfo: true)
+                            : mover.displayName
                         CompareMoverRowButton(
                             mover: mover,
+                            displayName: displayedName,
                             metric: metric,
                             currencyContext: currencyContext,
                             onSelect: { onSelect(mover) }
@@ -119,6 +141,7 @@ struct SessionExplorerCompareMoversView: View {
 
 private struct CompareMoverRowButton: View {
     let mover: ComparisonMover
+    let displayName: String
     let metric: ComparisonMetric
     let currencyContext: CurrencyDisplayContext
     let onSelect: () -> Void
@@ -165,7 +188,7 @@ private struct CompareMoverRowButton: View {
     var body: some View {
         Button(action: onSelect) {
             HStack(spacing: 12) {
-                Text(mover.displayName)
+                Text(displayName)
                     .font(ZType.rowTitle)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
@@ -205,7 +228,7 @@ private struct CompareMoverRowButton: View {
         .accessibilityElement(children: .ignore)
         .accessibilityDescriptor(
             AccessibilityDescriptors.compareMoverRow(
-                name: mover.displayName,
+                name: displayName,
                 valueAText: valueAText,
                 valueBText: valueBText,
                 deltaText: deltaText
