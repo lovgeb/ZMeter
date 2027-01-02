@@ -6,6 +6,7 @@ import ZMeterCore
 enum SessionExplorerMode: String, CaseIterable, Equatable, Sendable {
     case sessions
     case compare
+    case optimize
 }
 
 /// Date range selector options inside the Session Explorer toolbar.
@@ -28,11 +29,15 @@ final class SessionExplorerWindowState: ObservableObject {
     @Published var compareRangeB: ComparisonDateRange
     @Published var compareMetric: ComparisonMetric = .cost
     @Published var selectedCompareDayIndex: Int?
+    @Published var optimizeTimeWindow: TokenWasteTimeWindow = .last30Days
+    @Published var optimizeCategoryFilter: TokenWasteCategoryFilter = .all
     @Published var searchText: String = ""
     @Published var selectedAgentID: String?
     @Published var selectedModelID: String?
     @Published var selectedProjectKey: String?
     @Published var selectedProjectName: String?
+    @Published var selectedSessionIDsFilter: Set<String>?
+    @Published var selectedSessionIDsFilterLabel: String?
     @Published var datePreset: SessionExplorerDatePreset = .all
     @Published var sortField: SessionSortField = .startTime
     @Published var sortAscending: Bool = false
@@ -57,6 +62,7 @@ final class SessionExplorerWindowState: ObservableObject {
             || selectedAgentID != nil
             || selectedModelID != nil
             || selectedProjectKey != nil
+            || selectedSessionIDsFilter != nil
     }
 
     var hasActiveFilters: Bool {
@@ -71,6 +77,8 @@ final class SessionExplorerWindowState: ObservableObject {
             selectedModelID = nil
             selectedProjectKey = nil
             selectedProjectName = nil
+            selectedSessionIDsFilter = nil
+            selectedSessionIDsFilterLabel = nil
             datePreset = .day(dayKey)
             sortField = .cost
             sortAscending = false
@@ -86,6 +94,8 @@ final class SessionExplorerWindowState: ObservableObject {
             selectedModelID = nil
             selectedProjectKey = key
             selectedProjectName = name
+            selectedSessionIDsFilter = nil
+            selectedSessionIDsFilterLabel = nil
             datePreset = .all
             sortField = .cost
             sortAscending = false
@@ -106,6 +116,8 @@ final class SessionExplorerWindowState: ObservableObject {
             selectedModelID = nil
             selectedProjectKey = nil
             selectedProjectName = nil
+            selectedSessionIDsFilter = nil
+            selectedSessionIDsFilterLabel = nil
             datePreset = .all
             sortField = .startTime
             sortAscending = false
@@ -120,6 +132,8 @@ final class SessionExplorerWindowState: ObservableObject {
             selectedModelID = nil
             selectedProjectKey = nil
             selectedProjectName = nil
+            selectedSessionIDsFilter = nil
+            selectedSessionIDsFilterLabel = nil
             datePreset = .all
         }
     }
@@ -173,6 +187,7 @@ final class SessionExplorerWindowState: ObservableObject {
             agentFilter: selectedAgentID,
             modelFilter: selectedModelID,
             projectFilter: selectedProjectKey,
+            sessionIDsFilter: selectedSessionIDsFilter,
             searchText: searchText,
             sortField: sortField,
             sortAscending: sortAscending
@@ -303,6 +318,8 @@ final class SessionExplorerWindowController: NSObject, NSWindowDelegate {
             let referenceDate = store?.snapshot?.generatedAt ?? store?.now() ?? Date()
             let calendar = store?.snapshot?.calendar ?? .current
             state.configureForCompare(referenceDate: referenceDate, calendar: calendar)
+        } else if mode == .optimize {
+            state.configureForOptimize()
         } else if let projectKey, !projectKey.isEmpty {
             let resolvedName = (projectName?.isEmpty == false ? projectName : nil) ?? projectKey
             state.configureForProject(key: projectKey, name: resolvedName)

@@ -89,6 +89,8 @@ extension SessionExplorerWindowState {
             selectedModelID = canonicalModel
             selectedProjectKey = nil
             selectedProjectName = nil
+            selectedSessionIDsFilter = nil
+            selectedSessionIDsFilterLabel = nil
             datePreset = .customRange(startKey: compareRangeB.startKey, endKey: compareRangeB.endKey)
             sortField = .cost
             sortAscending = false
@@ -107,6 +109,8 @@ extension SessionExplorerWindowState {
             selectedModelID = nil
             selectedProjectKey = projectKey
             selectedProjectName = projectName
+            selectedSessionIDsFilter = nil
+            selectedSessionIDsFilterLabel = nil
             datePreset = .customRange(startKey: compareRangeB.startKey, endKey: compareRangeB.endKey)
             sortField = .cost
             sortAscending = false

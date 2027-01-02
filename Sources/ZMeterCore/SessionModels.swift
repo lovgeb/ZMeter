@@ -310,6 +310,7 @@ public struct SessionQuery: Equatable, Sendable {
     public var agentFilter: String?
     public var modelFilter: String?
     public var projectFilter: String?
+    public var sessionIDsFilter: Set<String>?
     public var searchText: String
     public var sortField: SessionSortField
     public var sortAscending: Bool
@@ -319,6 +320,7 @@ public struct SessionQuery: Equatable, Sendable {
         agentFilter: String? = nil,
         modelFilter: String? = nil,
         projectFilter: String? = nil,
+        sessionIDsFilter: Set<String>? = nil,
         searchText: String = "",
         sortField: SessionSortField = .startTime,
         sortAscending: Bool = false
@@ -327,6 +329,7 @@ public struct SessionQuery: Equatable, Sendable {
         self.agentFilter = agentFilter
         self.modelFilter = modelFilter
         self.projectFilter = projectFilter
+        self.sessionIDsFilter = sessionIDsFilter
         self.searchText = searchText
         self.sortField = sortField
         self.sortAscending = sortAscending
