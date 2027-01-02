@@ -268,11 +268,9 @@ private extension ProvidersAndKeysSectionView {
         let inputValue = binding.wrappedValue
         let trimmedDraft = inputValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasKeychain = store.hasKeychainKey(forProvider: key)
-        let source = store.keySource(forProvider: key)
-        let isKiroLocalConfig = key == "kiro" && source == .localConfig
+        let isKiroLocalConfig = key == "kiro" && store.keySource(forProvider: key) == .localConfig
         let keychainDisabled = store.isKeychainAccessDisabled
-        let capability = store.runtimeCapability(forProvider: key)
-        let supportsCustomEnv = capability.supportsCustomEnvVarConfiguration
+        let supportsCustomEnv = store.runtimeCapability(forProvider: key).supportsCustomEnvVarConfiguration
         let envVarValid = !supportsCustomEnv || isEnvVarDraftValid(for: key)
         let hasEnvVarDraft = supportsCustomEnv && store.hasUnsavedProviderEnvVarDraft(forProvider: key)
         let canSave = ((!trimmedDraft.isEmpty && !keychainDisabled) || hasEnvVarDraft)
@@ -284,9 +282,7 @@ private extension ProvidersAndKeysSectionView {
         )
 
         return AnyView(VStack(alignment: .leading, spacing: 6) {
-            if isKiroLocalConfig {
-                kiroLocalConfigNotice()
-            }
+            if isKiroLocalConfig { kiroLocalConfigNotice() }
             if supportsCustomEnv {
                 providerEnvVarField(for: key, isDisabled: store.isTestingAPIKey) {
                     guard canSave else { return }
@@ -295,11 +291,7 @@ private extension ProvidersAndKeysSectionView {
             }
             KeychainSecretFieldView(placeholder: placeholder, text: binding, isDisabled: keychainDisabled) {
                 guard canSave else { return }
-                if supportsCustomEnv {
-                    submitUnmappedProviderKeyOrEnvVar(for: item)
-                } else {
-                    submitProviderKey(for: item)
-                }
+                submitAPIKeyDraft(for: item, supportsCustomEnv: supportsCustomEnv)
             }
             providerActionRow(
                 for: item,
@@ -308,39 +300,9 @@ private extension ProvidersAndKeysSectionView {
                 hasKeychain: hasKeychain,
                 onRemove: onRemove
             )
-            if supportsCustomEnv {
-                referenceOnlyGuidance(for: item, hasKeychain: hasKeychain)
-            }
-            if keychainDisabled {
-                keychainDisabledNotice()
-            }
+            if supportsCustomEnv { referenceOnlyGuidance(for: item, hasKeychain: hasKeychain) }
+            if keychainDisabled { keychainDisabledNotice() }
         })
-    }
-
-    func apiKeyPlaceholder(
-        for item: ProviderListItem,
-        hasKeychain: Bool,
-        isKiroLocalConfig: Bool
-    ) -> String {
-        if hasKeychain {
-            return L("Saved in Keychain — enter to replace")
-        }
-        if isKiroLocalConfig {
-            return L("Optional Keychain override token")
-        }
-        return item.inputPlaceholder
-    }
-
-    func kiroLocalConfigNotice() -> some View {
-        HStack(alignment: .center, spacing: 5) {
-            Image(systemName: "checkmark.circle")
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(ZColor.positive(for: colorScheme))
-            Text(L("Auto-detected from local kiro-cli token database"))
-                .font(ZType.micro)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
     }
 
     func toggleAddDropdown() {

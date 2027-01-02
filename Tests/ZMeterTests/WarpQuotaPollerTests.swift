@@ -25,51 +25,10 @@ final class WarpQuotaPollerTests: XCTestCase {
 
     func testWarpGraphQLParsingMonthlyAddOnAndExpiredGrants() throws {
         let now = try XCTUnwrap(QuotaParser.parseDate("2026-04-20T00:00:00Z"))
-        let json = """
-        {
-          "data": {
-            "user": {
-              "__typename": "UserOutput",
-              "user": {
-                "planName": "Turbo",
-                "requestLimitInfo": {
-                  "isUnlimited": false,
-                  "nextRefreshTime": "2026-05-01T00:00:00Z",
-                  "requestLimit": 2500,
-                  "requestsUsedSinceLastRefresh": 950
-                },
-                "bonusGrants": [
-                  {
-                    "requestCreditsGranted": 500,
-                    "requestCreditsRemaining": 250,
-                    "expiration": "2026-06-01T00:00:00Z"
-                  },
-                  {
-                    "requestCreditsGranted": 300,
-                    "requestCreditsRemaining": 100,
-                    "expiration": "2026-04-01T00:00:00Z"
-                  }
-                ],
-                "workspaces": [
-                  {
-                    "bonusGrantsInfo": {
-                      "grants": [
-                        {
-                          "requestCreditsGranted": 200,
-                          "requestCreditsRemaining": 150,
-                          "expiration": "2026-05-15T00:00:00Z"
-                        }
-                      ]
-                    }
-                  }
-                ]
-              }
-            }
-          }
-        }
-        """
-
-        let quota = try DirectAPIBalancePoller.parseWarpQuota(data: Data(json.utf8), now: now)
+        let quota = try DirectAPIBalancePoller.parseWarpQuota(
+            data: Data(Self.warpMonthlyAndAddOnJSON.utf8),
+            now: now
+        )
         XCTAssertEqual(quota.canonicalKey, "warp")
         XCTAssertEqual(quota.provider, "Warp")
         XCTAssertEqual(quota.plan, "Turbo")
@@ -128,29 +87,13 @@ final class WarpQuotaPollerTests: XCTestCase {
 
     func testWarpFetchSendsGraphQLPostAndMapsAuthAndRateLimitErrors() throws {
         let capturedRequests = LockedList<URLRequest>()
-        let body = """
-        {
-          "data": {
-            "user": {
-              "user": {
-                "requestLimitInfo": {
-                  "isUnlimited": false,
-                  "nextRefreshTime": "2026-05-01T00:00:00Z",
-                  "requestLimit": 1000,
-                  "requestsUsedSinceLastRefresh": 250
-                }
-              }
-            }
-          }
-        }
-        """
         let token = "wk-warp-test-secret-4a9f"
         let quota = try DirectAPIBalancePoller.fetchBalance(
             for: "warp",
             apiKey: token,
             runner: { request in
                 capturedRequests.append(request)
-                return DirectAPIHTTPResponse(statusCode: 200, body: Data(body.utf8))
+                return DirectAPIHTTPResponse(statusCode: 200, body: Data(Self.warpSimpleQuotaJSON.utf8))
             }
         )
         XCTAssertEqual(quota.canonicalKey, "warp")
@@ -189,22 +132,6 @@ final class WarpQuotaPollerTests: XCTestCase {
     func testTokscaleServiceProbesWarpNativelyWithoutTokscaleCLI() throws {
         let missingConfig = FileManager.default.temporaryDirectory
             .appending(component: "warp-probe-\(UUID().uuidString).json")
-        let warpJSON = """
-        {
-          "data": {
-            "user": {
-              "user": {
-                "requestLimitInfo": {
-                  "isUnlimited": false,
-                  "nextRefreshTime": "2026-05-01T00:00:00Z",
-                  "requestLimit": 2500,
-                  "requestsUsedSinceLastRefresh": 950
-                }
-              }
-            }
-          }
-        }
-        """
         let keychain = DirectAPIMockKeychain()
         XCTAssertTrue(keychain.saveKey("wk-keychain-probe-9999", account: KeychainStore.providerAccount(for: "warp")))
 
@@ -220,7 +147,7 @@ final class WarpQuotaPollerTests: XCTestCase {
             },
             directAPIResponseRunner: { request in
                 XCTAssertEqual(request.url?.absoluteString, DirectAPIBalancePoller.warpGraphQLURLString)
-                return DirectAPIHTTPResponse(statusCode: 200, body: Data(warpJSON.utf8))
+                return DirectAPIHTTPResponse(statusCode: 200, body: Data(Self.warpSimpleQuotaJSON.utf8))
             }
         )
 
@@ -238,4 +165,67 @@ final class WarpQuotaPollerTests: XCTestCase {
         XCTAssertEqual(probe.status, .connectedWithQuota)
         XCTAssertEqual(probe.quotas.first?.canonicalKey, "warp")
     }
+}
+
+private extension WarpQuotaPollerTests {
+    static let warpSimpleQuotaJSON = """
+    {
+      "data": {
+        "user": {
+          "user": {
+            "requestLimitInfo": {
+              "isUnlimited": false,
+              "nextRefreshTime": "2026-05-01T00:00:00Z",
+              "requestLimit": 2500,
+              "requestsUsedSinceLastRefresh": 950
+            }
+          }
+        }
+      }
+    }
+    """
+
+    static let warpMonthlyAndAddOnJSON = """
+    {
+      "data": {
+        "user": {
+          "__typename": "UserOutput",
+          "user": {
+            "planName": "Turbo",
+            "requestLimitInfo": {
+              "isUnlimited": false,
+              "nextRefreshTime": "2026-05-01T00:00:00Z",
+              "requestLimit": 2500,
+              "requestsUsedSinceLastRefresh": 950
+            },
+            "bonusGrants": [
+              {
+                "requestCreditsGranted": 500,
+                "requestCreditsRemaining": 250,
+                "expiration": "2026-06-01T00:00:00Z"
+              },
+              {
+                "requestCreditsGranted": 300,
+                "requestCreditsRemaining": 100,
+                "expiration": "2026-04-01T00:00:00Z"
+              }
+            ],
+            "workspaces": [
+              {
+                "bonusGrantsInfo": {
+                  "grants": [
+                    {
+                      "requestCreditsGranted": 200,
+                      "requestCreditsRemaining": 150,
+                      "expiration": "2026-05-15T00:00:00Z"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+    """
 }

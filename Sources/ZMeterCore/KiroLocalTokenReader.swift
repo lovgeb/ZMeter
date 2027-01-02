@@ -153,9 +153,7 @@ public enum KiroLocalTokenReader {
 
     private static func extractTokenFromJSON(_ jsonText: String) -> ReadResult {
         guard let data = jsonText.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return .unreadable
-        }
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return .unreadable }
         let rawToken = (object["access_token"] as? String)
             ?? (object["accessToken"] as? String)
             ?? (object["token"] as? String)

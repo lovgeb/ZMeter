@@ -136,8 +136,10 @@ public enum ProviderCatalog {
             isBuiltInCredentialProvider: true
         )
     ]
+}
 
-    public static let knownAgentEntries: [ProviderCatalogEntry] = [
+public extension ProviderCatalog {
+    static let knownAgentEntries: [ProviderCatalogEntry] = [
         ProviderCatalogEntry(key: "amp", agentIDs: ["amp"], searchAliases: ["sourcegraph"]),
         ProviderCatalogEntry(key: "augment", agentIDs: ["augment"], searchAliases: ["auggie"]),
         ProviderCatalogEntry(key: "autoclaw", agentIDs: ["autoclaw"]),
@@ -165,7 +167,7 @@ public enum ProviderCatalog {
         ProviderCatalogEntry(key: "zed", agentIDs: ["zed"])
     ]
 
-    public static let extraAPIProviderEntries: [ProviderCatalogEntry] = [
+    static let extraAPIProviderEntries: [ProviderCatalogEntry] = [
         ProviderCatalogEntry(key: "deepseek", searchAliases: ["deep seek", "深度求索"]),
         ProviderCatalogEntry(key: "openrouter", searchAliases: ["open router"]),
         ProviderCatalogEntry(key: "mistral", searchAliases: ["mistral ai"]),
@@ -179,7 +181,7 @@ public enum ProviderCatalog {
         ProviderCatalogEntry(key: "meta", searchAliases: ["llama"])
     ]
 
-    public static let localRuntimeEntries: [ProviderCatalogEntry] = [
+    static let localRuntimeEntries: [ProviderCatalogEntry] = [
         ProviderCatalogEntry(
             key: "ollama",
             agentIDs: ["ollama"],
@@ -197,20 +199,20 @@ public enum ProviderCatalog {
         )
     ]
 
-    public static let allEntries: [ProviderCatalogEntry] =
+    static let allEntries: [ProviderCatalogEntry] =
         builtInEntries + knownAgentEntries + extraAPIProviderEntries + localRuntimeEntries
 
     private static let entriesByKey: [String: ProviderCatalogEntry] = Dictionary(
         uniqueKeysWithValues: allEntries.map { ($0.key, $0) }
     )
 
-    public static func entry(for rawKey: String) -> ProviderCatalogEntry? {
+    static func entry(for rawKey: String) -> ProviderCatalogEntry? {
         entriesByKey[normalizeProviderKey(rawKey)]
     }
 
     /// Returns `true` when `rawKey` normalizes to any built-in, catalog, or mapped API provider key
     /// that must not be shadowed by a user-defined `CustomProviderEntry`.
-    public static func isReservedProviderKey(_ rawKey: String) -> Bool {
+    static func isReservedProviderKey(_ rawKey: String) -> Bool {
         let key = normalizeProviderKey(rawKey)
         guard !key.isEmpty else { return false }
         return entry(for: key) != nil
@@ -218,7 +220,7 @@ public enum ProviderCatalog {
             || ProviderCredentialRegistry.extraProviderEnvironmentVariables[key] != nil
     }
 
-    public static func normalizeProviderKey(_ raw: String) -> String {
+    static func normalizeProviderKey(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !trimmed.isEmpty else { return "" }
         let canonical = SubscriptionAttribution.canonicalKey(for: trimmed)
@@ -233,7 +235,7 @@ public enum ProviderCatalog {
     }
 
     /// Generates a stable, unique Keychain-safe key for a custom provider display name.
-    public static func slugKey(for displayName: String, existingKeys: Set<String>) -> String {
+    static func slugKey(for displayName: String, existingKeys: Set<String>) -> String {
         let lowered = displayName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         var slug = ""
         var previousWasDash = false
@@ -267,7 +269,7 @@ public enum ProviderCatalog {
         return candidate
     }
 
-    public static func matches(
+    static func matches(
         _ entry: ProviderCatalogEntry,
         query rawQuery: String,
         chinese: Bool = prefersChinese
@@ -282,7 +284,7 @@ public enum ProviderCatalog {
         return candidates.contains { $0.lowercased().contains(needle) }
     }
 
-    public static func hasExactMatch(
+    static func hasExactMatch(
         query rawQuery: String,
         customProviders: [CustomProviderEntry] = [],
         chinese: Bool = prefersChinese
@@ -303,12 +305,12 @@ public enum ProviderCatalog {
         }
     }
 
-    public static func iconClientID(for rawKey: String) -> String {
+    static func iconClientID(for rawKey: String) -> String {
         let key = normalizeProviderKey(rawKey)
         return entriesByKey[key]?.iconClientID ?? key
     }
 
-    public static func displayName(
+    static func displayName(
         for rawKey: String,
         customProviders: [CustomProviderEntry] = [],
         chinese: Bool = prefersChinese

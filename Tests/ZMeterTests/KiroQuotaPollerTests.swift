@@ -61,43 +61,7 @@ final class KiroQuotaPollerTests: XCTestCase {
         let now = try XCTUnwrap(QuotaParser.parseDate("2026-04-20T00:00:00Z"))
         let resetEpoch: Double = 1_777_593_600
         let bonusExpiryEpoch: Double = 1_778_803_200
-        let json = """
-        {
-          "daysUntilReset": 11,
-          "nextDateReset": \(resetEpoch),
-          "subscriptionInfo": {
-            "subscriptionTitle": "KIRO PRO",
-            "type": "Q_DEVELOPER_STANDALONE_PRO"
-          },
-          "usageBreakdownList": [
-            {
-              "resourceType": "CREDIT",
-              "currentUsage": 130,
-              "currentUsageWithPrecision": 130.0,
-              "usageLimit": 500,
-              "usageLimitWithPrecision": 500.0,
-              "nextDateReset": \(resetEpoch),
-              "freeTrialInfo": {
-                "freeTrialStatus": "ACTIVE",
-                "currentUsageWithPrecision": 15.0,
-                "usageLimitWithPrecision": 50.0,
-                "freeTrialExpiry": \(bonusExpiryEpoch)
-              },
-              "bonuses": [
-                {
-                  "status": "ACTIVE",
-                  "currentUsage": 0,
-                  "usageLimit": 50,
-                  "expiresAt": \(bonusExpiryEpoch)
-                }
-              ],
-              "currentOveragesWithPrecision": 12.0,
-              "overageCharges": 1.25,
-              "currency": "USD"
-            }
-          ]
-        }
-        """
+        let json = Self.kiroProUsageLimitsJSON(resetEpoch: resetEpoch, bonusExpiryEpoch: bonusExpiryEpoch)
 
         let quota = try DirectAPIBalancePoller.parseKiroQuota(data: Data(json.utf8), now: now)
         XCTAssertEqual(quota.canonicalKey, "kiro")
@@ -131,22 +95,13 @@ final class KiroQuotaPollerTests: XCTestCase {
         }
 
         let capturedRequests = LockedList<URLRequest>()
-        let validBody = """
-        {
-          "daysUntilReset": 9,
-          "subscriptionInfo": { "subscriptionTitle": "KIRO FREE" },
-          "usageBreakdownList": [
-            { "resourceType": "CREDIT", "currentUsage": 10, "usageLimit": 50 }
-          ]
-        }
-        """
         let token = "kiro_fetch_token_12345"
         let quota = try DirectAPIBalancePoller.fetchBalance(
             for: "kiro",
             apiKey: token,
             runner: { request in
                 capturedRequests.append(request)
-                return DirectAPIHTTPResponse(statusCode: 200, body: Data(validBody.utf8))
+                return DirectAPIHTTPResponse(statusCode: 200, body: Data(Self.kiroFreeUsageLimitsJSON.utf8))
             }
         )
         XCTAssertEqual(quota.plan, "Free")
@@ -160,30 +115,10 @@ final class KiroQuotaPollerTests: XCTestCase {
         XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/x-amz-json-1.0")
         XCTAssertFalse(request.httpShouldHandleCookies)
 
-        for statusCode in [401, 403] {
-            XCTAssertThrowsError(try DirectAPIBalancePoller.fetchBalance(
-                for: "kiro",
-                apiKey: token,
-                runner: { _ in DirectAPIHTTPResponse(statusCode: statusCode, body: Data()) }
-            )) { error in
-                let categorized = DirectAPIBalancePoller.categorizeError(error)
-                XCTAssertEqual(categorized?.category, .authExpired)
-                XCTAssertEqual(categorized?.exitCode, Int32(statusCode))
-            }
-        }
-
-        XCTAssertThrowsError(try DirectAPIBalancePoller.fetchBalance(
-            for: "kiro",
-            apiKey: token,
-            runner: { _ in DirectAPIHTTPResponse(statusCode: 429, body: Data(), retryAfter: 30) }
-        )) { error in
-            let categorized = DirectAPIBalancePoller.categorizeError(error)
-            XCTAssertEqual(categorized?.category, .rateLimited)
-            XCTAssertEqual(categorized?.exitCode, 429)
-        }
+        assertKiroHTTPErrorMapping(token: token)
     }
 
-    func testKiroCredentialResolutionPriorityAndNativeProbe() throws {
+    func testKiroCredentialResolutionPriority() throws {
         let dir = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
 
@@ -225,16 +160,18 @@ final class KiroQuotaPollerTests: XCTestCase {
         )
         XCTAssertEqual(fromKeychain.key, "kiro_keychain_override")
         XCTAssertEqual(fromKeychain.source, .keychain)
+    }
 
-        let kiroJSON = """
-        {
-          "daysUntilReset": 11,
-          "subscriptionInfo": { "subscriptionTitle": "KIRO PRO" },
-          "usageBreakdownList": [
-            { "resourceType": "CREDIT", "currentUsage": 130, "usageLimit": 500 }
-          ]
-        }
-        """
+    func testTokscaleServiceProbesKiroNativelyWithoutTokscaleCLI() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let kiroDB = dir.appending(component: "data.sqlite3")
+        try writeKiroAuthDB(
+            at: kiroDB,
+            rows: ["kirocli:odic:token": "{\"access_token\":\"kiro_local_db_token\"}"]
+        )
+        let missingConfig = dir.appending(component: "missing.json")
         let service = TokscaleService(
             keychain: DirectAPIMockKeychain(),
             localConfigURL: missingConfig,
@@ -248,7 +185,7 @@ final class KiroQuotaPollerTests: XCTestCase {
             },
             directAPIResponseRunner: { request in
                 XCTAssertEqual(request.url?.absoluteString, DirectAPIBalancePoller.kiroUsageLimitsURLString)
-                return DirectAPIHTTPResponse(statusCode: 200, body: Data(kiroJSON.utf8))
+                return DirectAPIHTTPResponse(statusCode: 200, body: Data(Self.kiroSimpleProJSON.utf8))
             }
         )
 
@@ -266,27 +203,113 @@ final class KiroQuotaPollerTests: XCTestCase {
         XCTAssertEqual(probe.status, .connectedWithQuota)
         XCTAssertEqual(probe.quotas.first?.canonicalKey, "kiro")
     }
+}
 
-    private func makeTempDirectory() throws -> URL {
+private extension KiroQuotaPollerTests {
+    static let kiroFreeUsageLimitsJSON = """
+    {
+      "daysUntilReset": 9,
+      "subscriptionInfo": { "subscriptionTitle": "KIRO FREE" },
+      "usageBreakdownList": [
+        { "resourceType": "CREDIT", "currentUsage": 10, "usageLimit": 50 }
+      ]
+    }
+    """
+
+    static let kiroSimpleProJSON = """
+    {
+      "daysUntilReset": 11,
+      "subscriptionInfo": { "subscriptionTitle": "KIRO PRO" },
+      "usageBreakdownList": [
+        { "resourceType": "CREDIT", "currentUsage": 130, "usageLimit": 500 }
+      ]
+    }
+    """
+
+    static func kiroProUsageLimitsJSON(resetEpoch: Double, bonusExpiryEpoch: Double) -> String {
+        """
+        {
+          "daysUntilReset": 11,
+          "nextDateReset": \(resetEpoch),
+          "subscriptionInfo": {
+            "subscriptionTitle": "KIRO PRO",
+            "type": "Q_DEVELOPER_STANDALONE_PRO"
+          },
+          "usageBreakdownList": [
+            {
+              "resourceType": "CREDIT",
+              "currentUsage": 130,
+              "currentUsageWithPrecision": 130.0,
+              "usageLimit": 500,
+              "usageLimitWithPrecision": 500.0,
+              "nextDateReset": \(resetEpoch),
+              "freeTrialInfo": {
+                "freeTrialStatus": "ACTIVE",
+                "currentUsageWithPrecision": 15.0,
+                "usageLimitWithPrecision": 50.0,
+                "freeTrialExpiry": \(bonusExpiryEpoch)
+              },
+              "bonuses": [
+                {
+                  "status": "ACTIVE",
+                  "currentUsage": 0,
+                  "usageLimit": 50,
+                  "expiresAt": \(bonusExpiryEpoch)
+                }
+              ],
+              "currentOveragesWithPrecision": 12.0,
+              "overageCharges": 1.25,
+              "currency": "USD"
+            }
+          ]
+        }
+        """
+    }
+
+    func assertKiroHTTPErrorMapping(token: String) {
+        for statusCode in [401, 403] {
+            XCTAssertThrowsError(try DirectAPIBalancePoller.fetchBalance(
+                for: "kiro",
+                apiKey: token,
+                runner: { _ in DirectAPIHTTPResponse(statusCode: statusCode, body: Data()) }
+            )) { error in
+                let categorized = DirectAPIBalancePoller.categorizeError(error)
+                XCTAssertEqual(categorized?.category, .authExpired)
+                XCTAssertEqual(categorized?.exitCode, Int32(statusCode))
+            }
+        }
+
+        XCTAssertThrowsError(try DirectAPIBalancePoller.fetchBalance(
+            for: "kiro",
+            apiKey: token,
+            runner: { _ in DirectAPIHTTPResponse(statusCode: 429, body: Data(), retryAfter: 30) }
+        )) { error in
+            let categorized = DirectAPIBalancePoller.categorizeError(error)
+            XCTAssertEqual(categorized?.category, .rateLimited)
+            XCTAssertEqual(categorized?.exitCode, 429)
+        }
+    }
+
+    func makeTempDirectory() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appending(component: "zmeter-kiro-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
 
-    private func writeKiroAuthDB(at url: URL, rows: [String: String]) throws {
-        var db: OpaquePointer?
-        let openRC = sqlite3_open(url.path(percentEncoded: false), &db)
+    func writeKiroAuthDB(at url: URL, rows: [String: String]) throws {
+        var database: OpaquePointer?
+        let openRC = sqlite3_open(url.path(percentEncoded: false), &database)
         XCTAssertEqual(openRC, SQLITE_OK)
-        defer { sqlite3_close(db) }
+        defer { sqlite3_close(database) }
 
         let createSQL = "CREATE TABLE auth_kv (key TEXT PRIMARY KEY, value TEXT);"
-        XCTAssertEqual(sqlite3_exec(db, createSQL, nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(database, createSQL, nil, nil, nil), SQLITE_OK)
 
         for (key, value) in rows {
             var stmt: OpaquePointer?
             let insertSQL = "INSERT INTO auth_kv (key, value) VALUES (?, ?);"
-            XCTAssertEqual(sqlite3_prepare_v2(db, insertSQL, -1, &stmt, nil), SQLITE_OK)
+            XCTAssertEqual(sqlite3_prepare_v2(database, insertSQL, -1, &stmt, nil), SQLITE_OK)
             defer { sqlite3_finalize(stmt) }
             sqlite3_bind_text(stmt, 1, key, -1, ReadOnlySQLite.transient)
             sqlite3_bind_text(stmt, 2, value, -1, ReadOnlySQLite.transient)
