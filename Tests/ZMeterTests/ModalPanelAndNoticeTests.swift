@@ -63,6 +63,14 @@ final class ModalPanelAndNoticeTests: XCTestCase {
     }
 
     @MainActor
+    private func waitUntilAsync(timeout: TimeInterval = 1.0, condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+    }
+
+    @MainActor
     func testModalPanelCoordinatorSuspendsPopoverDismissalAcrossNestedAndThrowingPanels() throws {
         let store = try makeTestStore()
         var activationCount = 0
@@ -155,7 +163,7 @@ final class ModalPanelAndNoticeTests: XCTestCase {
         XCTAssertFalse(bundle.isEmpty)
         XCTAssertEqual(store.exportNotice?.destination, .clipboard(L("diagnostics")))
 
-        waitUntil(timeout: 1.0) { store.exportNotice == nil }
+        try await waitUntilAsync(timeout: 1.0) { store.exportNotice == nil }
         XCTAssertNil(store.exportNotice)
     }
 
@@ -169,13 +177,13 @@ final class ModalPanelAndNoticeTests: XCTestCase {
         XCTAssertFalse(bundle.isEmpty)
         XCTAssertEqual(store.exportNotice?.destination, .clipboard(L("diagnostics")))
 
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.16))
+        try await Task.sleep(nanoseconds: 160_000_000)
         XCTAssertEqual(store.exportNotice?.destination, .clipboard(L("diagnostics")))
 
         store.isPopoverOpen = true
         XCTAssertEqual(store.exportNotice?.destination, .clipboard(L("diagnostics")))
 
-        waitUntil(timeout: 1.0) { store.exportNotice == nil }
+        try await waitUntilAsync(timeout: 1.0) { store.exportNotice == nil }
         XCTAssertNil(store.exportNotice)
     }
 
