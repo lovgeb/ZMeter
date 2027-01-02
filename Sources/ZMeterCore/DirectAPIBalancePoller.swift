@@ -20,7 +20,9 @@ public struct DirectAPICategorizedError: Equatable, Sendable {
 /// Native direct HTTP API balance poller with typed provider adapters for pay-as-you-go API keys.
 public enum DirectAPIBalancePoller {
     public static let defaultMaxConcurrency = 3
-    public static let supportedProviderKeys: [String] = ["deepseek", "openrouter", "copilot", "warp", "kiro"]
+    public static let supportedProviderKeys: [String] = [
+        "deepseek", "openrouter", "copilot", "warp", "kiro", "amp", "droid", "zed"
+    ]
 
     static let deepSeekBalanceURLString = "https://api.deepseek.com/user/balance"
     static let openRouterCreditsURLString = "https://openrouter.ai/api/v1/credits"
@@ -83,8 +85,12 @@ public enum DirectAPIBalancePoller {
         }
 
         switch providerKey {
+        case "amp":
+            return try fetchAmpQuota(apiKey: trimmedKey, timeout: timeout, runner: execute)
         case "deepseek":
             return try fetchDeepSeekBalance(apiKey: trimmedKey, timeout: timeout, runner: execute)
+        case "droid":
+            return try fetchFactoryDroidQuota(apiKey: trimmedKey, timeout: timeout, runner: execute)
         case "openrouter":
             return try fetchOpenRouterBalance(apiKey: trimmedKey, timeout: timeout, runner: execute)
         case "copilot":
@@ -93,6 +99,8 @@ public enum DirectAPIBalancePoller {
             return try fetchWarpQuota(apiKey: trimmedKey, timeout: timeout, runner: execute)
         case "kiro":
             return try fetchKiroQuota(apiKey: trimmedKey, timeout: timeout, runner: execute)
+        case "zed":
+            return try fetchZedQuota(apiKey: trimmedKey, timeout: timeout, runner: execute)
         default:
             throw DirectAPIBalanceError.invalidURL
         }
@@ -106,6 +114,7 @@ public enum DirectAPIBalancePoller {
         keychain: APIKeyStoring,
         environment: [String: String],
         localConfigURL: URL,
+        ampSecretsURL: URL? = nil,
         pausedProviderKeys: Set<String> = [],
         customProviders: [CustomProviderEntry] = [],
         maxConcurrency: Int = defaultMaxConcurrency,
@@ -124,6 +133,7 @@ public enum DirectAPIBalancePoller {
             keychain: keychain,
             environment: environment,
             localConfigURL: localConfigURL,
+            ampSecretsURL: ampSecretsURL,
             pausedProviderKeys: pausedProviderKeys,
             customProviders: customProviders,
             maxConcurrency: maxConcurrency,
@@ -197,60 +207,6 @@ public extension DirectAPIBalancePoller {
 
 extension DirectAPIBalancePoller {
     // MARK: - Helpers
-
-    struct DirectAPIPostConfig {
-        let url: URL
-        let apiKey: String
-        let body: Data
-        let contentType: String
-        let timeout: TimeInterval
-        let additionalHeaders: [String: String]
-        let httpShouldHandleCookies: Bool
-
-        init(
-            url: URL,
-            apiKey: String,
-            body: Data,
-            contentType: String = "application/json",
-            timeout: TimeInterval = DirectAPIHTTPTransport.defaultTimeout,
-            additionalHeaders: [String: String] = [:],
-            httpShouldHandleCookies: Bool = false
-        ) {
-            self.url = url
-            self.apiKey = apiKey
-            self.body = body
-            self.contentType = contentType
-            self.timeout = timeout
-            self.additionalHeaders = additionalHeaders
-            self.httpShouldHandleCookies = httpShouldHandleCookies
-        }
-    }
-
-    static func makeAuthorizedPostRequest(_ config: DirectAPIPostConfig) -> URLRequest {
-        var request = URLRequest(
-            url: config.url,
-            cachePolicy: .reloadIgnoringLocalCacheData,
-            timeoutInterval: config.timeout
-        )
-        request.httpMethod = "POST"
-        request.httpBody = config.body
-        request.httpShouldHandleCookies = config.httpShouldHandleCookies
-        request.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue(config.contentType, forHTTPHeaderField: "Content-Type")
-        for (name, value) in config.additionalHeaders {
-            request.setValue(value, forHTTPHeaderField: name)
-        }
-        return request
-    }
-
-    static func executePostHTTP(
-        _ config: DirectAPIPostConfig,
-        runner: DirectAPIHTTPTransport.ResponseRunner
-    ) throws -> DirectAPIHTTPResponse {
-        let request = makeAuthorizedPostRequest(config)
-        return try QuotaPollingSupport.executeMappedRequest(request, runner: runner)
-    }
 
     static func executeHTTP(
         url: URL,

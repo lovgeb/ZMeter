@@ -265,6 +265,9 @@ public enum QuotaParser {
         if key == "opencode" || key == "opencode-go" {
             return "opencode-go"
         }
+        if key == "factory" || key == "factory-droid" || key == "factory_droid" || key == "factory droid" {
+            return "droid"
+        }
         return key
     }
 
@@ -343,6 +346,8 @@ public enum QuotaParser {
         case "cursor": return "Cursor"
         case "grok": return "Grok"
         case "amp": return "Amp"
+        case "droid": return "Factory Droid"
+        case "zed": return "Zed"
         case "sakana": return "Sakana"
         case "deepseek": return "DeepSeek"
         case "openrouter": return "OpenRouter"
@@ -434,6 +439,7 @@ public enum QuotaParser {
         tokscale: [ProviderQuota],
         omp: [ProviderQuota],
         agy: [ProviderQuota] = [],
+        amp: [ProviderQuota] = [],
         extensions: [ProviderQuota] = [],
         directAPI: [ProviderQuota] = [],
         webSession: [ProviderQuota] = []
@@ -441,7 +447,7 @@ public enum QuotaParser {
         var byKey: [String: ProviderQuota] = [:]
         var keyOrder: [String] = []
 
-        for source in [agy, tokscale, omp, webSession, directAPI, extensions] {
+        for source in [agy, amp, tokscale, omp, webSession, directAPI, extensions] {
             for item in source {
                 let key = item.accountKey
                 if let existing = byKey[key] {

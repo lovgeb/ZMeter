@@ -134,20 +134,39 @@ public enum ProviderCatalog {
             iconClientID: "warp",
             agentIDs: ["warp"],
             isBuiltInCredentialProvider: true
+        ),
+        ProviderCatalogEntry(
+            key: "amp",
+            iconClientID: "amp",
+            agentIDs: ["amp"],
+            searchAliases: ["sourcegraph"],
+            isBuiltInCredentialProvider: true
+        ),
+        ProviderCatalogEntry(
+            key: "droid",
+            iconClientID: "droid",
+            agentIDs: ["droid"],
+            searchAliases: ["factory", "factory droid"],
+            isBuiltInCredentialProvider: true
+        ),
+        ProviderCatalogEntry(
+            key: "zed",
+            iconClientID: "zed",
+            agentIDs: ["zed"],
+            searchAliases: ["zed.dev"],
+            isBuiltInCredentialProvider: true
         )
     ]
 }
 
 public extension ProviderCatalog {
     static let knownAgentEntries: [ProviderCatalogEntry] = [
-        ProviderCatalogEntry(key: "amp", agentIDs: ["amp"], searchAliases: ["sourcegraph"]),
         ProviderCatalogEntry(key: "augment", agentIDs: ["augment"], searchAliases: ["auggie"]),
         ProviderCatalogEntry(key: "autoclaw", agentIDs: ["autoclaw"]),
         ProviderCatalogEntry(key: "cline", agentIDs: ["cline"], searchAliases: ["claude-dev"]),
         ProviderCatalogEntry(key: "codebuddy", agentIDs: ["codebuddy"], searchAliases: ["tencent", "buddycn", "腾讯"]),
         ProviderCatalogEntry(key: "crush", agentIDs: ["crush"]),
         ProviderCatalogEntry(key: "deveco", agentIDs: ["deveco"], searchAliases: ["huawei", "harmonyos", "华为"]),
-        ProviderCatalogEntry(key: "droid", agentIDs: ["droid"], searchAliases: ["factory"]),
         ProviderCatalogEntry(key: "dsh", agentIDs: ["dsh"], searchAliases: ["deepseek harness", "deepseek"]),
         ProviderCatalogEntry(key: "goose", agentIDs: ["goose"], searchAliases: ["block"]),
         ProviderCatalogEntry(key: "grok", agentIDs: ["grok"], searchAliases: ["xai", "x.ai"]),
@@ -163,8 +182,7 @@ public extension ProviderCatalog {
         ProviderCatalogEntry(key: "qwen", agentIDs: ["qwen"], searchAliases: ["qwen code", "alibaba", "通义", "千问"]),
         ProviderCatalogEntry(key: "roocode", agentIDs: ["roocode"], searchAliases: ["roo code", "roo"]),
         ProviderCatalogEntry(key: "t3", agentIDs: ["t3"], searchAliases: ["t3 code"]),
-        ProviderCatalogEntry(key: "trae", agentIDs: ["trae"], searchAliases: ["bytedance", "字节"]),
-        ProviderCatalogEntry(key: "zed", agentIDs: ["zed"])
+        ProviderCatalogEntry(key: "trae", agentIDs: ["trae"], searchAliases: ["bytedance", "字节"])
     ]
 
     static let extraAPIProviderEntries: [ProviderCatalogEntry] = [
@@ -209,7 +227,9 @@ public extension ProviderCatalog {
     static func entry(for rawKey: String) -> ProviderCatalogEntry? {
         entriesByKey[normalizeProviderKey(rawKey)]
     }
+}
 
+public extension ProviderCatalog {
     /// Returns `true` when `rawKey` normalizes to any built-in, catalog, or mapped API provider key
     /// that must not be shadowed by a user-defined `CustomProviderEntry`.
     static func isReservedProviderKey(_ rawKey: String) -> Bool {

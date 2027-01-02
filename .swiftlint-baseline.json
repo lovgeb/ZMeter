@@ -1010,9 +1010,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/KeychainCredentialControls.swift",
-        "line": 476
+        "line": 511
       },
-      "reason": "File should contain 400 lines or less: currently contains 476",
+      "reason": "File should contain 400 lines or less: currently contains 511",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
@@ -1910,9 +1910,9 @@
       "location": {
         "character": 12,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 333
+        "line": 336
       },
-      "reason": "Function should have complexity 10 or less; currently complexity is 15",
+      "reason": "Function should have complexity 10 or less; currently complexity is 17",
       "ruleDescription": "Complexity of function bodies should be limited.",
       "ruleIdentifier": "cyclomatic_complexity",
       "ruleName": "Cyclomatic Complexity",
@@ -1925,7 +1925,7 @@
       "location": {
         "character": 39,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 389
+        "line": 394
       },
       "reason": "Variable name 'm' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -1940,7 +1940,7 @@
       "location": {
         "character": 45,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 402
+        "line": 407
       },
       "reason": "Variable name 'm' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -1955,7 +1955,7 @@
       "location": {
         "character": 17,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 463
+        "line": 469
       },
       "reason": "Variable name 'lp' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -1970,7 +1970,7 @@
       "location": {
         "character": 17,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 464
+        "line": 470
       },
       "reason": "Variable name 'rp' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -1985,7 +1985,7 @@
       "location": {
         "character": 17,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 466
+        "line": 472
       },
       "reason": "Variable name 'lk' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -2000,7 +2000,7 @@
       "location": {
         "character": 17,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 467
+        "line": 473
       },
       "reason": "Variable name 'rk' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -2015,7 +2015,7 @@
       "location": {
         "character": 20,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 520
+        "line": 526
       },
       "reason": "Variable name 's' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -2030,7 +2030,7 @@
       "location": {
         "character": 9,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 546
+        "line": 552
       },
       "reason": "Types should be nested at most 1 level deep",
       "ruleDescription": "Types should be nested at most 1 level deep, and functions should be nested at most 2 levels deep.",
@@ -2045,7 +2045,7 @@
       "location": {
         "character": 9,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 551
+        "line": 557
       },
       "reason": "Types should be nested at most 1 level deep",
       "ruleDescription": "Types should be nested at most 1 level deep, and functions should be nested at most 2 levels deep.",
@@ -2060,7 +2060,7 @@
       "location": {
         "character": 9,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 558
+        "line": 564
       },
       "reason": "Types should be nested at most 1 level deep",
       "ruleDescription": "Types should be nested at most 1 level deep, and functions should be nested at most 2 levels deep.",
@@ -2075,7 +2075,7 @@
       "location": {
         "character": 9,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 694
+        "line": 700
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -2090,7 +2090,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 700
+        "line": 706
       },
       "reason": "Opening braces should be preceded by a single space and on the same line as the declaration",
       "ruleDescription": "The correct positioning of braces that introduce a block of code or member list is highly controversial. No matter which style is preferred, consistency is key. Apart from different tastes, the positioning of braces can also have a significant impact on the readability of the code, especially for visually impaired developers. This rule ensures that braces are preceded by a single space and on the same line as the declaration. Comments between the declaration and the opening brace are respected. Check out the `contrasted_opening_brace` rule for a different style.",
@@ -2105,7 +2105,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 767
+        "line": 773
       },
       "reason": "Variable name 'remaining_fraction' should only contain alphanumeric and other allowed characters",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -2120,7 +2120,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 768
+        "line": 774
       },
       "reason": "Variable name 'reset_time' should only contain alphanumeric and other allowed characters",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -2135,7 +2135,7 @@
       "location": {
         "character": 20,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 884
+        "line": 890
       },
       "reason": "Optional should be implicitly initialized without nil",
       "ruleDescription": "Optionals should be consistently initialized, either with `= nil` or without.",
@@ -2146,21 +2146,6 @@
   },
   {
     "text": "        public var cost: Double? = nil",
-    "violation": {
-      "location": {
-        "character": 20,
-        "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 902
-      },
-      "reason": "Optional should be implicitly initialized without nil",
-      "ruleDescription": "Optionals should be consistently initialized, either with `= nil` or without.",
-      "ruleIdentifier": "implicit_optional_initialization",
-      "ruleName": "Implicit Optional Initialization",
-      "severity": "warning"
-    }
-  },
-  {
-    "text": "        public var providerId: String? = nil",
     "violation": {
       "location": {
         "character": 20,
@@ -2175,12 +2160,27 @@
     }
   },
   {
+    "text": "        public var providerId: String? = nil",
+    "violation": {
+      "location": {
+        "character": 20,
+        "file": "Sources/ZMeterCore/GraphJSON.swift",
+        "line": 914
+      },
+      "reason": "Optional should be implicitly initialized without nil",
+      "ruleDescription": "Optionals should be consistently initialized, either with `= nil` or without.",
+      "ruleIdentifier": "implicit_optional_initialization",
+      "ruleName": "Implicit Optional Initialization",
+      "severity": "warning"
+    }
+  },
+  {
     "text": "        public var cost: Double? = nil",
     "violation": {
       "location": {
         "character": 20,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 910
+        "line": 916
       },
       "reason": "Optional should be implicitly initialized without nil",
       "ruleDescription": "Optionals should be consistently initialized, either with `= nil` or without.",
@@ -2195,7 +2195,7 @@
       "location": {
         "character": 8,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 1799
+        "line": 1805
       },
       "reason": "Enum body should span 350 lines or less excluding comments and whitespace: currently spans 953 lines",
       "ruleDescription": "Type bodies should not span too many lines",
@@ -2210,7 +2210,7 @@
       "location": {
         "character": 9,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 1961
+        "line": 1967
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 86 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -2225,7 +2225,7 @@
       "location": {
         "character": 20,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2058
+        "line": 2064
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 93 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -2240,7 +2240,7 @@
       "location": {
         "character": 20,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2058
+        "line": 2064
       },
       "reason": "Function should have 5 parameters or less: it currently has 8",
       "ruleDescription": "Number of function parameters should be low.",
@@ -2255,7 +2255,7 @@
       "location": {
         "character": 99,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2071
+        "line": 2077
       },
       "reason": "Force unwrapping should be avoided",
       "ruleDescription": "Force unwrapping should be avoided",
@@ -2270,7 +2270,7 @@
       "location": {
         "character": 106,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2073
+        "line": 2079
       },
       "reason": "Force unwrapping should be avoided",
       "ruleDescription": "Force unwrapping should be avoided",
@@ -2285,7 +2285,7 @@
       "location": {
         "character": 108,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2083
+        "line": 2089
       },
       "reason": "Force unwrapping should be avoided",
       "ruleDescription": "Force unwrapping should be avoided",
@@ -2300,7 +2300,7 @@
       "location": {
         "character": 87,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2084
+        "line": 2090
       },
       "reason": "Force unwrapping should be avoided",
       "ruleDescription": "Force unwrapping should be avoided",
@@ -2315,7 +2315,7 @@
       "location": {
         "character": 100,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2088
+        "line": 2094
       },
       "reason": "Force unwrapping should be avoided",
       "ruleDescription": "Force unwrapping should be avoided",
@@ -2330,7 +2330,7 @@
       "location": {
         "character": 89,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2095
+        "line": 2101
       },
       "reason": "Force unwrapping should be avoided",
       "ruleDescription": "Force unwrapping should be avoided",
@@ -2345,7 +2345,7 @@
       "location": {
         "character": 81,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2097
+        "line": 2103
       },
       "reason": "Force unwrapping should be avoided",
       "ruleDescription": "Force unwrapping should be avoided",
@@ -2360,7 +2360,7 @@
       "location": {
         "character": 79,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2098
+        "line": 2104
       },
       "reason": "Force unwrapping should be avoided",
       "ruleDescription": "Force unwrapping should be avoided",
@@ -2375,7 +2375,7 @@
       "location": {
         "character": 118,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2109
+        "line": 2115
       },
       "reason": "Force unwrapping should be avoided",
       "ruleDescription": "Force unwrapping should be avoided",
@@ -2390,7 +2390,7 @@
       "location": {
         "character": 107,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2110
+        "line": 2116
       },
       "reason": "Force unwrapping should be avoided",
       "ruleDescription": "Force unwrapping should be avoided",
@@ -2405,7 +2405,7 @@
       "location": {
         "character": 98,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2112
+        "line": 2118
       },
       "reason": "Force unwrapping should be avoided",
       "ruleDescription": "Force unwrapping should be avoided",
@@ -2420,7 +2420,7 @@
       "location": {
         "character": 93,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2120
+        "line": 2126
       },
       "reason": "Force unwrapping should be avoided",
       "ruleDescription": "Force unwrapping should be avoided",
@@ -2435,7 +2435,7 @@
       "location": {
         "character": 105,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2123
+        "line": 2129
       },
       "reason": "Force unwrapping should be avoided",
       "ruleDescription": "Force unwrapping should be avoided",
@@ -2450,7 +2450,7 @@
       "location": {
         "character": 101,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2136
+        "line": 2142
       },
       "reason": "Force unwrapping should be avoided",
       "ruleDescription": "Force unwrapping should be avoided",
@@ -2465,7 +2465,7 @@
       "location": {
         "character": 95,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2138
+        "line": 2144
       },
       "reason": "Force unwrapping should be avoided",
       "ruleDescription": "Force unwrapping should be avoided",
@@ -2480,7 +2480,7 @@
       "location": {
         "character": 96,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2143
+        "line": 2149
       },
       "reason": "Force unwrapping should be avoided",
       "ruleDescription": "Force unwrapping should be avoided",
@@ -2495,7 +2495,7 @@
       "location": {
         "character": 108,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2147
+        "line": 2153
       },
       "reason": "Force unwrapping should be avoided",
       "ruleDescription": "Force unwrapping should be avoided",
@@ -2510,7 +2510,7 @@
       "location": {
         "character": 103,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2150
+        "line": 2156
       },
       "reason": "Force unwrapping should be avoided",
       "ruleDescription": "Force unwrapping should be avoided",
@@ -2525,7 +2525,7 @@
       "location": {
         "character": 12,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2192
+        "line": 2198
       },
       "reason": "Function should have complexity 10 or less; currently complexity is 41",
       "ruleDescription": "Complexity of function bodies should be limited.",
@@ -2540,7 +2540,7 @@
       "location": {
         "character": 19,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2192
+        "line": 2198
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 445 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -2555,7 +2555,7 @@
       "location": {
         "character": 60,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2193
+        "line": 2199
       },
       "reason": "Variable name 't3' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -2570,7 +2570,7 @@
       "location": {
         "character": 16,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2208
+        "line": 2214
       },
       "reason": "Variable name 't3' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -2585,7 +2585,7 @@
       "location": {
         "character": 109,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2222
+        "line": 2228
       },
       "reason": "Force unwrapping should be avoided",
       "ruleDescription": "Force unwrapping should be avoided",
@@ -2600,7 +2600,7 @@
       "location": {
         "character": 68,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2519
+        "line": 2525
       },
       "reason": "Force unwrapping should be avoided",
       "ruleDescription": "Force unwrapping should be avoided",
@@ -2615,7 +2615,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2632
+        "line": 2638
       },
       "reason": "Variable name 'i' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -2630,9 +2630,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeterCore/GraphJSON.swift",
-        "line": 2845
+        "line": 2851
       },
-      "reason": "File should contain 1000 lines or less: currently contains 2845",
+      "reason": "File should contain 1000 lines or less: currently contains 2851",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
@@ -3455,7 +3455,7 @@
       "location": {
         "character": 54,
         "file": "Sources/ZMeterCore/TokscaleService.swift",
-        "line": 281
+        "line": 288
       },
       "reason": "Tuples should have at most 2 members",
       "ruleDescription": "Tuples shouldn't have too many members. Create a custom type instead.",
@@ -3470,9 +3470,9 @@
       "location": {
         "character": 14,
         "file": "Sources/ZMeterCore/TokscaleService.swift",
-        "line": 560
+        "line": 567
       },
-      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 1372 lines",
+      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 1417 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -3485,7 +3485,7 @@
       "location": {
         "character": 21,
         "file": "Sources/ZMeterCore/TokscaleService.swift",
-        "line": 2055
+        "line": 2109
       },
       "reason": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
       "ruleDescription": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
@@ -3500,9 +3500,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeterCore/TokscaleService.swift",
-        "line": 2100
+        "line": 2165
       },
-      "reason": "File should contain 1000 lines or less: currently contains 2100",
+      "reason": "File should contain 1000 lines or less: currently contains 2165",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",

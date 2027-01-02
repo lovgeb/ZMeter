@@ -301,8 +301,16 @@ private extension ProvidersAndKeysSectionView {
                 onRemove: onRemove
             )
             if supportsCustomEnv { referenceOnlyGuidance(for: item, hasKeychain: hasKeychain) }
+            if key == "zed" { zedNonInteractiveCaption }
             if keychainDisabled { keychainDisabledNotice() }
         })
+    }
+
+    private var zedNonInteractiveCaption: some View {
+        Text(L("Polls cloud.zed.dev using ZMeter Keychain token (non-interactive in background)."))
+            .font(ZType.micro)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     func toggleAddDropdown() {

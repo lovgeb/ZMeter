@@ -6,13 +6,31 @@ extension DirectAPIBalancePoller {
         let customProviders: [CustomProviderEntry]
         let kiroDatabaseURL: URL?
         let ghAuthTokenProvider: (() -> String?)?
+        let ampSecretsURL: URL?
         let backoff: QuotaBackoffContext
+
+        init(
+            pausedProviderKeys: Set<String>,
+            customProviders: [CustomProviderEntry],
+            kiroDatabaseURL: URL? = nil,
+            ghAuthTokenProvider: (() -> String?)?,
+            ampSecretsURL: URL? = nil,
+            backoff: QuotaBackoffContext
+        ) {
+            self.pausedProviderKeys = pausedProviderKeys
+            self.customProviders = customProviders
+            self.kiroDatabaseURL = kiroDatabaseURL
+            self.ghAuthTokenProvider = ghAuthTokenProvider
+            self.ampSecretsURL = ampSecretsURL
+            self.backoff = backoff
+        }
     }
 
     static func resolvePollTargets(
         keychain: APIKeyStoring,
         environment: [String: String],
         localConfigURL: URL,
+        ampSecretsURL: URL? = nil,
         pausedProviderKeys: Set<String>,
         customProviders: [CustomProviderEntry] = [],
         kiroDatabaseURL: URL? = nil,
@@ -23,6 +41,7 @@ extension DirectAPIBalancePoller {
             customProviders: customProviders,
             kiroDatabaseURL: kiroDatabaseURL,
             ghAuthTokenProvider: ghAuthTokenProvider,
+            ampSecretsURL: ampSecretsURL,
             backoff: QuotaBackoffContext()
         )
         return resolvePollEntries(
@@ -65,7 +84,8 @@ extension DirectAPIBalancePoller {
                 environment: environment,
                 localConfigURL: localConfigURL,
                 kiroDatabaseURL: options.kiroDatabaseURL,
-                ghAuthTokenProvider: options.ghAuthTokenProvider
+                ghAuthTokenProvider: options.ghAuthTokenProvider,
+                ampSecretsURL: options.ampSecretsURL
             )
             if let key = resolved.key, !key.isEmpty {
                 seenProviders.insert(providerKey)

@@ -1,33 +1,44 @@
 import Foundation
 
 extension ProviderCredentialRegistry {
+    struct LocalConfigSources {
+        let localConfigURL: URL
+        let cursorStateDBURL: URL?
+        let kiroDatabaseURL: URL?
+        let ghAuthTokenProvider: (() -> String?)?
+        let ampSecretsURL: URL?
+    }
+
     static func resolveLocalConfigCredential(
         for descriptor: ProviderCredentialDescriptor,
-        localConfigURL: URL,
-        cursorStateDBURL: URL?,
-        kiroDatabaseURL: URL?,
-        ghAuthTokenProvider: (() -> String?)?
+        sources: LocalConfigSources
     ) -> String? {
-        if descriptor.supportsLocalZCodeConfig, let localKey = readLocalZCodeAPIKey(at: localConfigURL) {
+        if descriptor.supportsLocalZCodeConfig, let localKey = readLocalZCodeAPIKey(at: sources.localConfigURL) {
             return localKey
         }
         if descriptor.supportsLocalGHCLI,
-           let rawToken = ghAuthTokenProvider?()?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let rawToken = sources.ghAuthTokenProvider?()?.trimmingCharacters(in: .whitespacesAndNewlines),
            !rawToken.isEmpty
         {
             return rawToken
         }
         if descriptor.supportsLocalCursorState,
-           let dbURL = cursorStateDBURL,
+           let dbURL = sources.cursorStateDBURL,
            let localToken = CursorLocalTokenReader.readAccessToken(at: dbURL)
         {
             return localToken
         }
         if descriptor.supportsLocalKiroState,
-           let dbURL = kiroDatabaseURL,
+           let dbURL = sources.kiroDatabaseURL,
            let localToken = KiroLocalTokenReader.readAccessToken(at: dbURL)
         {
             return localToken
+        }
+        if descriptor.supportsLocalAmpSecrets,
+           let secretsURL = sources.ampSecretsURL,
+           let ampKey = AmpLocalSecretsReader.readAPIKey(at: secretsURL)
+        {
+            return ampKey
         }
         return nil
     }
