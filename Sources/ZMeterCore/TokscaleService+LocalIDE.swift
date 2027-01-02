@@ -88,45 +88,51 @@ extension TokscaleService {
         let currentTime = now()
         switch providerKey {
         case "windsurf":
-            WindsurfLocalQuotaReader.invalidateCache()
-            let dbURL = windsurfStateDBURL ?? WindsurfLocalQuotaReader.defaultStateDBURL
-            switch WindsurfLocalQuotaReader.readQuota(at: dbURL, now: currentTime) {
-            case let .quota(quota, _):
-                return .success(ProviderConnectionProbeResult(
-                    providerKey: "windsurf",
-                    source: .localConfig,
-                    status: .connectedWithQuota,
-                    quotas: [quota]
-                ))
-            case .missing:
-                return .failure(LocalIDEQuotaError.missing(providerKey: "windsurf"))
-            case .encrypted:
-                return .failure(LocalIDEQuotaError.encrypted(providerKey: "windsurf"))
-            case let .unreadable(meta):
-                let detail = if case let .unreadable(reason) = meta.state { reason } else { "" }
-                return .failure(LocalIDEQuotaError.unreadable(providerKey: "windsurf", detail: detail))
-            }
-
+            return runWindsurfLocalProbe(now: currentTime)
         case "jetbrains-ai":
-            let configRoots = jetBrainsConfigRoots ?? JetBrainsAIQuotaReader.defaultConfigRoots
-            let logRoots = jetBrainsLogRoots ?? JetBrainsAIQuotaReader.defaultLogRoots
-            switch JetBrainsAIQuotaReader.readQuota(configRoots: configRoots, logRoots: logRoots, now: currentTime) {
-            case let .quota(quota, _):
-                return .success(ProviderConnectionProbeResult(
-                    providerKey: "jetbrains-ai",
-                    source: .localConfig,
-                    status: .connectedWithQuota,
-                    quotas: [quota]
-                ))
-            case .missing:
-                return .failure(LocalIDEQuotaError.missing(providerKey: "jetbrains-ai"))
-            case let .unreadable(meta):
-                let detail = if case let .unreadable(reason) = meta.state { reason } else { "" }
-                return .failure(LocalIDEQuotaError.unreadable(providerKey: "jetbrains-ai", detail: detail))
-            }
-
+            return runJetBrainsLocalProbe(now: currentTime)
         default:
             return .failure(ProviderConnectionTestError.missingCredential)
+        }
+    }
+
+    private func runWindsurfLocalProbe(now currentTime: Date) -> Result<ProviderConnectionProbeResult, Error> {
+        WindsurfLocalQuotaReader.invalidateCache()
+        let dbURL = windsurfStateDBURL ?? WindsurfLocalQuotaReader.defaultStateDBURL
+        switch WindsurfLocalQuotaReader.readQuota(at: dbURL, now: currentTime) {
+        case let .quota(quota, _):
+            return .success(ProviderConnectionProbeResult(
+                providerKey: "windsurf",
+                source: .localConfig,
+                status: .connectedWithQuota,
+                quotas: [quota]
+            ))
+        case .missing:
+            return .failure(LocalIDEQuotaError.missing(providerKey: "windsurf"))
+        case .encrypted:
+            return .failure(LocalIDEQuotaError.encrypted(providerKey: "windsurf"))
+        case let .unreadable(meta):
+            let detail = if case let .unreadable(reason) = meta.state { reason } else { "" }
+            return .failure(LocalIDEQuotaError.unreadable(providerKey: "windsurf", detail: detail))
+        }
+    }
+
+    private func runJetBrainsLocalProbe(now currentTime: Date) -> Result<ProviderConnectionProbeResult, Error> {
+        let configRoots = jetBrainsConfigRoots ?? JetBrainsAIQuotaReader.defaultConfigRoots
+        let logRoots = jetBrainsLogRoots ?? JetBrainsAIQuotaReader.defaultLogRoots
+        switch JetBrainsAIQuotaReader.readQuota(configRoots: configRoots, logRoots: logRoots, now: currentTime) {
+        case let .quota(quota, _):
+            return .success(ProviderConnectionProbeResult(
+                providerKey: "jetbrains-ai",
+                source: .localConfig,
+                status: .connectedWithQuota,
+                quotas: [quota]
+            ))
+        case .missing:
+            return .failure(LocalIDEQuotaError.missing(providerKey: "jetbrains-ai"))
+        case let .unreadable(meta):
+            let detail = if case let .unreadable(reason) = meta.state { reason } else { "" }
+            return .failure(LocalIDEQuotaError.unreadable(providerKey: "jetbrains-ai", detail: detail))
         }
     }
 }

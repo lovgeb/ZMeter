@@ -268,41 +268,7 @@ public enum QuotaParser {
         if key == "factory" || key == "factory-droid" || key == "factory_droid" || key == "factory droid" {
             return "droid"
         }
-        if let localIDEKey = canonicalLocalIDEKey(for: key) {
-            return localIDEKey
-        }
-        return key
-    }
-
-    private static let localIDEKeyAliases: [String: String] = [
-        "windsurf": "windsurf",
-        "codeium": "windsurf",
-        "devin": "windsurf",
-        "devin-desktop": "windsurf",
-        "devin_desktop": "windsurf",
-        "devin desktop": "windsurf",
-        "jetbrains-ai": "jetbrains-ai",
-        "jetbrains_ai": "jetbrains-ai",
-        "jetbrains ai": "jetbrains-ai",
-        "jetbrains": "jetbrains-ai",
-        "intellij": "jetbrains-ai",
-        "intellij-idea": "jetbrains-ai",
-        "intellij idea": "jetbrains-ai",
-        "pycharm": "jetbrains-ai",
-        "webstorm": "jetbrains-ai",
-        "rider": "jetbrains-ai",
-        "goland": "jetbrains-ai",
-        "android-studio": "jetbrains-ai",
-        "android_studio": "jetbrains-ai",
-        "android studio": "jetbrains-ai",
-        "clion": "jetbrains-ai",
-        "phpstorm": "jetbrains-ai",
-        "rubymine": "jetbrains-ai",
-        "datagrip": "jetbrains-ai"
-    ]
-
-    private static func canonicalLocalIDEKey(for key: String) -> String? {
-        localIDEKeyAliases[key]
+        return canonicalLocalIDEKey(for: key) ?? key
     }
 
     /// Normalizes a provider or account key (`<canonicalKey>` or `<canonicalKey>:<profileId>`),

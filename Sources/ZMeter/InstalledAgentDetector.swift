@@ -66,18 +66,9 @@ struct InstalledAgentInventory: Equatable {
 final class InstalledAgentDetector {
     static let shared = InstalledAgentDetector()
 
-    static let knownSpecs: [String: AgentInstallSpec] = baseKnownSpecs.merging(
-        localIDEKnownSpecs
-    ) { _, new in new }
-
-    private static let baseKnownSpecs: [String: AgentInstallSpec] = [
-        "antigravity": AgentInstallSpec(
-            bundleIDs: ["com.google.antigravity"],
-            appNames: ["antigravity"]
-        ),
-        "antigravity-cli": AgentInstallSpec(
-            cliBinaries: ["agy", "antigravity-cli"]
-        ),
+    static let baseKnownSpecs: [String: AgentInstallSpec] = [
+        "antigravity": AgentInstallSpec(bundleIDs: ["com.google.antigravity"], appNames: ["antigravity"]),
+        "antigravity-cli": AgentInstallSpec(cliBinaries: ["agy", "antigravity-cli"]),
         "autoclaw": AgentInstallSpec(
             bundleIDs: ["com.zhipuai.autoclaw", "com.zhipuai.autoclaw2"],
             appNames: ["autoclaw"],
@@ -514,9 +505,10 @@ final class InstalledAgentDetector {
             }
         }
         installedKnownIDs.formUnion(resolveSpecsViaLaunchServices(unresolvedSpecs, context: context))
-        let configHome = customLocalIDEConfigHome
-            ?? (customAppDirs == nil ? FileManager.default.homeDirectoryForCurrentUser : nil)
-        installedKnownIDs.formUnion(Self.detectInstalledLocalIDEConfigIDs(homeDirectory: configHome))
+        installedKnownIDs.formUnion(Self.detectLocalIDEConfigIDs(
+            customHome: customLocalIDEConfigHome,
+            hasCustomAppDirs: customAppDirs != nil
+        ))
         return installedKnownIDs
     }
 

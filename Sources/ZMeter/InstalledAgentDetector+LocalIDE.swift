@@ -1,6 +1,10 @@
 import Foundation
 
 extension InstalledAgentDetector {
+    static let knownSpecs: [String: AgentInstallSpec] = baseKnownSpecs.merging(
+        localIDEKnownSpecs
+    ) { _, new in new }
+
     static let localIDEKnownSpecs: [String: AgentInstallSpec] = [
         "windsurf": AgentInstallSpec(
             bundleIDs: [
@@ -60,6 +64,11 @@ extension InstalledAgentDetector {
         )
     ]
 
+    static func detectLocalIDEConfigIDs(customHome: URL?, hasCustomAppDirs: Bool) -> Set<String> {
+        let configHome = customHome ?? (hasCustomAppDirs ? nil : FileManager.default.homeDirectoryForCurrentUser)
+        return detectInstalledLocalIDEConfigIDs(homeDirectory: configHome)
+    }
+
     /// Detects Windsurf and JetBrains / Android Studio installations from their local
     /// Application Support configuration directories without touching browser cookies or Keychain.
     static func detectInstalledLocalIDEConfigIDs(homeDirectory: URL?) -> Set<String> {
@@ -94,10 +103,8 @@ extension InstalledAgentDetector {
             includingPropertiesForKeys: [.isDirectoryKey],
             options: [.skipsHiddenFiles]
         ) {
-            for entry in entries {
-                if (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-                    return true
-                }
+            for entry in entries where (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                return true
             }
         }
 

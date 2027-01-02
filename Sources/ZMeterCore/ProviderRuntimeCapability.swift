@@ -66,12 +66,12 @@ public enum ProviderRuntimeCapability: Equatable, Hashable, Sendable {
     public func showsActiveDot(for source: APIKeySource) -> Bool {
         switch self {
         case .localIDE:
-            return true
+            true
         case .webSessionAndLiveQuota, .liveQuota:
-            return source != .none
+            source != .none
         case .directBalanceAPI, .customEndpointPolling, .connectionProbeAndTokscaleEnv,
              .tokscaleEnvMapped, .customTokscaleEnv, .referenceOnly:
-            return false
+            false
         }
     }
 
@@ -177,13 +177,7 @@ public extension ProviderCredentialRegistry {
         guard !key.isEmpty else { return .referenceOnly }
 
         if let builtIn = descriptor(for: key) {
-            if builtIn.supportsLocalIDEQuota {
-                return .localIDE
-            }
-            if WebSessionQuotaPoller.supportedProviderKeys.contains(builtIn.canonicalKey) {
-                return .webSessionAndLiveQuota(envVars: builtIn.environmentVariables)
-            }
-            return .liveQuota(envVars: builtIn.environmentVariables)
+            return builtInRuntimeCapability(for: builtIn)
         }
 
         if DirectAPIBalancePoller.supports(providerKey: key) {
@@ -191,21 +185,13 @@ public extension ProviderCredentialRegistry {
         }
 
         if let mappedEnvVars = extraProviderEnvironmentVariables[key], !mappedEnvVars.isEmpty {
-            if ProviderConnectionProbe.endpoint(for: key) != nil {
-                return .connectionProbeAndTokscaleEnv(envVars: mappedEnvVars)
-            }
-            return .tokscaleEnvMapped(envVars: mappedEnvVars)
+            return ProviderConnectionProbe.endpoint(for: key) != nil
+                ? .connectionProbeAndTokscaleEnv(envVars: mappedEnvVars)
+                : .tokscaleEnvMapped(envVars: mappedEnvVars)
         }
 
         if let customEntry = customProviders.first(where: { $0.key == key }) {
-            let envVar = ProviderEnvironmentVariableValidator.sanitize(customEntry.environmentVariable)
-            if customEntry.hasConfiguredEndpoint {
-                return .customEndpointPolling(envVar: envVar)
-            }
-            if let envVar {
-                return .customTokscaleEnv(envVar: envVar)
-            }
-            return .referenceOnly
+            return customEntryRuntimeCapability(for: customEntry)
         }
 
         if let rawEnvVar = customProviderEnvVars[key],
@@ -214,6 +200,31 @@ public extension ProviderCredentialRegistry {
             return .customTokscaleEnv(envVar: envVar)
         }
 
+        return .referenceOnly
+    }
+
+    private static func builtInRuntimeCapability(
+        for builtIn: ProviderCredentialDescriptor
+    ) -> ProviderRuntimeCapability {
+        if builtIn.supportsLocalIDEQuota {
+            return .localIDE
+        }
+        if WebSessionQuotaPoller.supportedProviderKeys.contains(builtIn.canonicalKey) {
+            return .webSessionAndLiveQuota(envVars: builtIn.environmentVariables)
+        }
+        return .liveQuota(envVars: builtIn.environmentVariables)
+    }
+
+    private static func customEntryRuntimeCapability(
+        for customEntry: CustomProviderEntry
+    ) -> ProviderRuntimeCapability {
+        let envVar = ProviderEnvironmentVariableValidator.sanitize(customEntry.environmentVariable)
+        if customEntry.hasConfiguredEndpoint {
+            return .customEndpointPolling(envVar: envVar)
+        }
+        if let envVar {
+            return .customTokscaleEnv(envVar: envVar)
+        }
         return .referenceOnly
     }
 }

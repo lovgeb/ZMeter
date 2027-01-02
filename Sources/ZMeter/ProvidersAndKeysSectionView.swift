@@ -171,20 +171,7 @@ struct ProvidersAndKeysSectionView: View {
                 size: 17,
                 ringColor: Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10)
             )
-            VStack(alignment: .leading, spacing: 1) {
-                Text(item.displayName)
-                    .font(isExpanded ? ZType.rowTitleBold : ZType.rowTitle)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                if store.isLocalIDEProvider(item.key),
-                   let detectedIDE = store.localIDEQuotaStatus(forProvider: item.key)?.detectedIDE
-                {
-                    Text(detectedIDE)
-                        .font(ZType.micro)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
+            providerCardTitleStack(for: item, isExpanded: isExpanded)
             if ProviderStatusEndpoint.supportsStatusPolling(for: item.key) {
                 ProviderRowStatusIndicatorView(
                     providerName: item.displayName,

@@ -80,3 +80,36 @@ public enum LocalIDEQuotaError: Error, Equatable, Sendable, LocalizedError {
         }
     }
 }
+
+extension QuotaParser {
+    private static let localIDEKeyAliases: [String: String] = [
+        "windsurf": "windsurf",
+        "codeium": "windsurf",
+        "devin": "windsurf",
+        "devin-desktop": "windsurf",
+        "devin_desktop": "windsurf",
+        "devin desktop": "windsurf",
+        "jetbrains-ai": "jetbrains-ai",
+        "jetbrains_ai": "jetbrains-ai",
+        "jetbrains ai": "jetbrains-ai",
+        "jetbrains": "jetbrains-ai",
+        "intellij": "jetbrains-ai",
+        "intellij-idea": "jetbrains-ai",
+        "intellij idea": "jetbrains-ai",
+        "pycharm": "jetbrains-ai",
+        "webstorm": "jetbrains-ai",
+        "rider": "jetbrains-ai",
+        "goland": "jetbrains-ai",
+        "android-studio": "jetbrains-ai",
+        "android_studio": "jetbrains-ai",
+        "android studio": "jetbrains-ai",
+        "clion": "jetbrains-ai",
+        "phpstorm": "jetbrains-ai",
+        "rubymine": "jetbrains-ai",
+        "datagrip": "jetbrains-ai"
+    ]
+
+    static func canonicalLocalIDEKey(for key: String) -> String? {
+        localIDEKeyAliases[key]
+    }
+}

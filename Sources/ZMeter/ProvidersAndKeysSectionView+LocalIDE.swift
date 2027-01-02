@@ -2,6 +2,23 @@ import SwiftUI
 import ZMeterCore
 
 extension ProvidersAndKeysSectionView {
+    func providerCardTitleStack(for item: ProviderListItem, isExpanded: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(item.displayName)
+                .font(isExpanded ? ZType.rowTitleBold : ZType.rowTitle)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            if store.isLocalIDEProvider(item.key),
+               let detectedIDE = store.localIDEQuotaStatus(forProvider: item.key)?.detectedIDE
+            {
+                Text(detectedIDE)
+                    .font(ZType.micro)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+
     func localIDEStatusPanel(
         for item: ProviderListItem,
         colorScheme: ColorScheme,
@@ -19,85 +36,96 @@ extension ProvidersAndKeysSectionView {
                 status: status,
                 colorScheme: colorScheme
             )
-
             if let sourcePath = status?.displaySourcePath {
-                VStack(alignment: .leading, spacing: 3) {
-                    if let detectedIDE = status?.detectedIDE {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(L("IDE"))
-                                .font(ZType.microMedium)
-                                .foregroundStyle(.secondary)
-                            Text(detectedIDE)
-                                .font(ZType.microSemibold)
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                    }
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(L("Source"))
-                            .font(ZType.microMedium)
-                            .foregroundStyle(.secondary)
-                        Text(sourcePath)
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .textSelection(.enabled)
-                        Spacer(minLength: 0)
-                    }
-                }
+                localIDESourceInfoBlock(sourcePath: sourcePath, detectedIDE: status?.detectedIDE)
             }
-
-            HStack(alignment: .center, spacing: 8) {
-                Text(localIDEMetadataLine(providerKey: item.key, status: status))
-                    .font(ZType.micro)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Spacer(minLength: 6)
-
-                if let onRemove {
-                    Button(L("Remove"), role: .destructive, action: onRemove)
-                        .font(ZType.microMedium)
-                        .buttonStyle(HoverPillButtonStyle(
-                            horizontalPadding: 7,
-                            verticalPadding: 3,
-                            cornerRadius: 6,
-                            baseOpacity: 0.06
-                        ))
-                }
-
-                Button {
-                    store.testLocalIDEQuotaRead(forProvider: item.key)
-                } label: {
-                    HStack(spacing: 4) {
-                        if isTesting {
-                            ProgressView()
-                                .controlSize(.mini)
-                                .scaleEffect(0.75)
-                        }
-                        Text(isTesting ? L("Reading…") : L("Test Read"))
-                            .font(ZType.microSemibold)
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(.primary)
-                }
-                .buttonStyle(HoverPillButtonStyle(
-                    horizontalPadding: 8,
-                    verticalPadding: 3.5,
-                    cornerRadius: 6,
-                    baseOpacity: 0.11
-                ))
-                .disabled(store.isTestingAPIKey)
-            }
+            localIDEFooterBar(for: item, status: status, isTesting: isTesting, onRemove: onRemove)
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 8)
         .background(fillColor, in: panelShape)
         .overlay {
             panelShape.strokeBorder(borderColor, lineWidth: 0.5)
+        }
+    }
+
+    private func localIDESourceInfoBlock(sourcePath: String, detectedIDE: String?) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if let detectedIDE {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(L("IDE"))
+                        .font(ZType.microMedium)
+                        .foregroundStyle(.secondary)
+                    Text(detectedIDE)
+                        .font(ZType.microSemibold)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(L("Source"))
+                    .font(ZType.microMedium)
+                    .foregroundStyle(.secondary)
+                Text(sourcePath)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func localIDEFooterBar(
+        for item: ProviderListItem,
+        status: LocalIDEQuotaMetadata?,
+        isTesting: Bool,
+        onRemove: (() -> Void)?
+    ) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(localIDEMetadataLine(providerKey: item.key, status: status))
+                .font(ZType.micro)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 6)
+
+            if let onRemove {
+                Button(L("Remove"), role: .destructive, action: onRemove)
+                    .font(ZType.microMedium)
+                    .buttonStyle(HoverPillButtonStyle(
+                        horizontalPadding: 7,
+                        verticalPadding: 3,
+                        cornerRadius: 6,
+                        baseOpacity: 0.06
+                    ))
+            }
+
+            Button {
+                store.testLocalIDEQuotaRead(forProvider: item.key)
+            } label: {
+                HStack(spacing: 4) {
+                    if isTesting {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .scaleEffect(0.75)
+                    }
+                    Text(isTesting ? L("Reading…") : L("Test Read"))
+                        .font(ZType.microSemibold)
+                        .lineLimit(1)
+                }
+                .foregroundStyle(.primary)
+            }
+            .buttonStyle(HoverPillButtonStyle(
+                horizontalPadding: 8,
+                verticalPadding: 3.5,
+                cornerRadius: 6,
+                baseOpacity: 0.11
+            ))
+            .disabled(store.isTestingAPIKey)
         }
     }
 
