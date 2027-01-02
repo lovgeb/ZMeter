@@ -15,7 +15,9 @@ final class LocalIDEQuotaReaderTests: XCTestCase {
     func testCatalogAliasesAndRuntimeCapabilityForLocalIDEProviders() {
         let windsurfQueries = ["Windsurf", "Codeium", "Devin Desktop"]
         for query in windsurfQueries {
-            let matches = ProviderCatalog.search(query)
+            let matches = ProviderCatalog.allEntries.filter {
+                ProviderCatalog.matches($0, query: query, chinese: false)
+            }
             XCTAssertTrue(
                 matches.contains { $0.key == "windsurf" },
                 "Expected query '\(query)' to match windsurf"
@@ -27,7 +29,9 @@ final class LocalIDEQuotaReaderTests: XCTestCase {
             "JetBrains", "IntelliJ", "PyCharm", "WebStorm", "Rider", "GoLand", "Android Studio"
         ]
         for query in jetBrainsQueries {
-            let matches = ProviderCatalog.search(query)
+            let matches = ProviderCatalog.allEntries.filter {
+                ProviderCatalog.matches($0, query: query, chinese: false)
+            }
             XCTAssertTrue(
                 matches.contains { $0.key == "jetbrains-ai" },
                 "Expected query '\(query)' to match jetbrains-ai"
