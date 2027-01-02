@@ -201,18 +201,18 @@ extension WebSessionAndBrowserOAuthTests {
 
 private final class ClaudeOrgCacheTestState: @unchecked Sendable {
     private let lock = NSLock()
-    private var _orgFetchCount = 0
-    private var _usageStatus = 200
+    private var storedOrgFetchCount = 0
+    private var storedUsageStatus = 200
 
     var orgFetchCount: Int {
         lock.lock()
         defer { lock.unlock() }
-        return _orgFetchCount
+        return storedOrgFetchCount
     }
 
     func setUsageStatus(_ code: Int) {
         lock.lock()
-        _usageStatus = code
+        storedUsageStatus = code
         lock.unlock()
     }
 
@@ -221,7 +221,7 @@ private final class ClaudeOrgCacheTestState: @unchecked Sendable {
         let url = request.url?.absoluteString ?? ""
         if url.hasSuffix("/api/organizations") {
             lock.lock()
-            _orgFetchCount += 1
+            storedOrgFetchCount += 1
             lock.unlock()
             return DirectAPIHTTPResponse(
                 statusCode: 200,
@@ -229,7 +229,7 @@ private final class ClaudeOrgCacheTestState: @unchecked Sendable {
             )
         }
         lock.lock()
-        let code = _usageStatus
+        let code = storedUsageStatus
         lock.unlock()
         if code == 200 {
             return DirectAPIHTTPResponse(statusCode: 200, body: Data(#"{"five_hour":{"utilization":10}}"#.utf8))
