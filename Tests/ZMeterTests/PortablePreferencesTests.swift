@@ -3,7 +3,7 @@ import XCTest
 @testable import ZMeterCore
 
 final class PortablePreferencesTests: XCTestCase {
-    private func makeIsolatedDefaults() throws -> (suiteName: String, defaults: UserDefaults) {
+    func makeIsolatedDefaults() throws -> (suiteName: String, defaults: UserDefaults) {
         let suiteName = "com.zmeter.tests.portable.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         addTeardownBlock {

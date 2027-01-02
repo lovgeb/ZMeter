@@ -136,5 +136,14 @@ let zhMapExtended: [String: String] = [
     "Daily budget exceeded": "每日预算已超出",
     "Daily budget near cap": "每日预算接近上限",
     "Monthly budget exceeded": "本月预算已超出",
-    "Monthly budget near cap": "本月预算接近上限"
+    "Monthly budget near cap": "本月预算接近上限",
+    "1 custom provider endpoint in this file will not be imported for security: %@. " +
+        "Re-enter endpoints manually in Providers & Keys if needed.":
+        "出于安全考虑，此文件中的 1 个自定义服务商接口不会被导入：%@。如需使用，请在“服务商与密钥”中手动重新填写。",
+    "%d custom provider endpoints in this file will not be imported for security: %@. " +
+        "Re-enter endpoints manually in Providers & Keys if needed.":
+        "出于安全考虑，此文件中的 %d 个自定义服务商接口不会被导入：%@。如需使用，请在“服务商与密钥”中手动重新填写。",
+    "This file specifies a different Keychain access setting. " +
+        "Your current Mac's Keychain access preference will be preserved.":
+        "此文件包含不同的钥匙串访问设置，导入时将保留当前 Mac 的钥匙串访问偏好。"
 ]

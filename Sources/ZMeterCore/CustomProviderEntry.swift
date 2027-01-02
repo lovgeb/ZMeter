@@ -311,7 +311,9 @@ public struct CustomProviderEntry: Codable, Equatable, Hashable, Identifiable, S
     public var sanitized: CustomProviderEntry? {
         let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedKey = ProviderCatalog.normalizeProviderKey(key)
-        guard !normalizedKey.isEmpty, !trimmedName.isEmpty else { return nil }
+        guard !normalizedKey.isEmpty,
+              !trimmedName.isEmpty,
+              !ProviderCatalog.isReservedProviderKey(normalizedKey) else { return nil }
         return CustomProviderEntry(
             key: normalizedKey,
             displayName: trimmedName,

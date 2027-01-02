@@ -220,18 +220,18 @@ extension DirectAPIBalancePoller {
 
         for rawEntry in customProviders {
             guard let entry = rawEntry.sanitized,
+                  !ProviderCatalog.isReservedProviderKey(entry.key),
                   entry.hasConfiguredEndpoint,
                   !normalizedPaused.contains(entry.key),
                   !seenProviders.contains(entry.key) else { continue }
-            let resolved = ProviderCredentialRegistry.resolveCredential(
-                for: entry.key,
-                keychain: backgroundKeychain,
-                environment: environment,
-                localConfigURL: localConfigURL
-            )
-            if let key = resolved.key, !key.isEmpty {
-                seenProviders.insert(entry.key)
-                targets.append(PollTarget(provider: entry.key, apiKey: key, customEntry: entry))
+            let account = KeychainStore.providerAccount(for: entry.key)
+            if let rawKey = backgroundKeychain.readKey(account: account) {
+                let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !key.isEmpty {
+                    ZMeterLogger.registerSensitiveValue(key, forKey: account)
+                    seenProviders.insert(entry.key)
+                    targets.append(PollTarget(provider: entry.key, apiKey: key, customEntry: entry))
+                }
             }
         }
         return targets

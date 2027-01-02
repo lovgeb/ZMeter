@@ -18,6 +18,7 @@ public extension QuotaDisplaySettings {
 
         for entry in customProviders {
             guard let cleanEntry = entry.sanitized,
+                  !ProviderCatalog.isReservedProviderKey(cleanEntry.key),
                   let envVar = ProviderEnvironmentVariableValidator.sanitize(cleanEntry.environmentVariable),
                   claimedEnvVars.insert(envVar).inserted else { continue }
             combined[cleanEntry.key] = envVar
