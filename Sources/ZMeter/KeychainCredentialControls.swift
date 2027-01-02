@@ -285,203 +285,6 @@ struct KeychainSecretFieldView: View {
     }
 }
 
-struct KeychainActionRowView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isConfirmingKeyRemoval = false
-
-    var saveTitle: String = L("Save & Test")
-    let isTesting: Bool
-    let canSave: Bool
-    var hasDraft: Bool = false
-    var canDiscard: Bool = false
-    var hasSavedKey: Bool = false
-    var canRemoveSavedKey: Bool = false
-    let onSave: () -> Void
-    var onDiscard: (() -> Void)?
-    var onRemoveSavedKey: (() -> Void)?
-    var secondaryActionTitle: String?
-    var canRunSecondaryAction: Bool = false
-    var isRunningSecondaryAction: Bool = false
-    var onSecondaryAction: (() -> Void)?
-    var testTitle: String = L("Test")
-    var canTest: Bool = false
-    var isTestingConnection: Bool = false
-    var onTest: (() -> Void)?
-    var onRemove: (() -> Void)?
-
-    var body: some View {
-        Group {
-            if isConfirmingKeyRemoval, hasSavedKey, let onRemoveSavedKey {
-                InlineDestructiveConfirmationRow(
-                    style: .promptedTinted(prompt: L("Remove saved key?")),
-                    confirmTitle: L("Remove"),
-                    isConfirmDisabled: !canRemoveSavedKey,
-                    onCancel: { setConfirmingKeyRemoval(false) },
-                    onConfirm: {
-                        setConfirmingKeyRemoval(false)
-                        onRemoveSavedKey()
-                    }
-                )
-            } else {
-                standardActionRow
-            }
-        }
-        .onChange(of: hasSavedKey) { saved in
-            if !saved { isConfirmingKeyRemoval = false }
-        }
-        .onChange(of: isTesting) { active in
-            if active { isConfirmingKeyRemoval = false }
-        }
-        .onChange(of: isTestingConnection) { active in
-            if active { isConfirmingKeyRemoval = false }
-        }
-    }
-
-    private var standardActionRow: some View {
-        HStack(alignment: .center, spacing: 5) {
-            saveButton
-
-            if let secondaryActionTitle, let onSecondaryAction {
-                secondaryActionButton(title: secondaryActionTitle, action: onSecondaryAction)
-            }
-
-            if let onTest {
-                testConnectionButton(action: onTest)
-            }
-
-            if hasDraft, let onDiscard {
-                discardButton(action: onDiscard)
-            }
-
-            Spacer(minLength: 4)
-
-            if hasSavedKey, onRemoveSavedKey != nil {
-                removeSavedKeyButton
-            }
-
-            if let onRemove {
-                InlineRemoveButton(iconOnly: hasSavedKey && onRemoveSavedKey != nil, action: onRemove)
-            }
-        }
-    }
-
-    private var saveButton: some View {
-        Button(action: onSave) {
-            HStack(spacing: 4) {
-                if isTesting {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .scaleEffect(0.75)
-                }
-                Text(isTesting ? L("Testing…") : saveTitle)
-                    .font(ZType.microSemibold)
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4.5)
-            .background(Color.accentColor.opacity(canSave ? 0.92 : 0.42), in: Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(!canSave)
-    }
-
-    private func discardButton(action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(L("Discard"))
-                .font(ZType.microMedium)
-                .foregroundStyle(canDiscard ? Color.primary : Color.secondary.opacity(0.6))
-                .lineLimit(1)
-        }
-        .buttonStyle(HoverPillButtonStyle(
-            horizontalPadding: 8,
-            verticalPadding: 4.5,
-            cornerRadius: 999,
-            baseOpacity: 0.10
-        ))
-        .disabled(!canDiscard)
-    }
-
-    private var removeSavedKeyButton: some View {
-        Button {
-            setConfirmingKeyRemoval(true)
-        } label: {
-            Text(L("Remove key"))
-                .font(ZType.microMedium)
-                .foregroundStyle(canRemoveSavedKey ? Color.secondary : Color.secondary.opacity(0.5))
-                .lineLimit(1)
-        }
-        .buttonStyle(HoverPillButtonStyle(
-            horizontalPadding: 6,
-            verticalPadding: 4,
-            cornerRadius: 6,
-            baseOpacity: 0.0
-        ))
-        .disabled(!canRemoveSavedKey)
-    }
-
-    private func secondaryActionButton(title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                if isRunningSecondaryAction {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .scaleEffect(0.65)
-                }
-                Text(title)
-                    .font(ZType.microMedium)
-                    .foregroundStyle(
-                        canRunSecondaryAction || isRunningSecondaryAction
-                            ? Color.primary
-                            : Color.secondary.opacity(0.6)
-                    )
-                    .lineLimit(1)
-            }
-        }
-        .buttonStyle(HoverPillButtonStyle(
-            horizontalPadding: 8,
-            verticalPadding: 4.5,
-            cornerRadius: 999,
-            baseOpacity: 0.10
-        ))
-        .disabled(!canRunSecondaryAction || isRunningSecondaryAction)
-    }
-
-    private func testConnectionButton(action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                if isTestingConnection {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .scaleEffect(0.65)
-                }
-                Text(isTestingConnection ? L("Testing…") : testTitle)
-                    .font(ZType.microMedium)
-                    .foregroundStyle(
-                        canTest || isTestingConnection ? Color.accentColor : Color.secondary.opacity(0.6)
-                    )
-                    .lineLimit(1)
-            }
-        }
-        .buttonStyle(HoverPillButtonStyle(
-            horizontalPadding: 8,
-            verticalPadding: 4.5,
-            cornerRadius: 999,
-            baseOpacity: 0.10
-        ))
-        .disabled(!canTest || isTestingConnection)
-    }
-
-    private func setConfirmingKeyRemoval(_ confirming: Bool) {
-        if let anim = ZMotion.micro(reduceMotion: reduceMotion) {
-            withAnimation(anim) { isConfirmingKeyRemoval = confirming }
-        } else {
-            isConfirmingKeyRemoval = confirming
-        }
-    }
-}
-
 struct CredentialStatusNoticeView: View {
     @Environment(\.colorScheme) private var colorScheme
     let notice: Store.QuotaStatusNotice
@@ -506,6 +309,36 @@ struct CredentialStatusNoticeView: View {
                     .foregroundStyle(noticeColor)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+}
+
+struct CustomProviderVerifiedNoticeView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let notice: Store.QuotaStatusNotice
+
+    var body: some View {
+        if notice.kind == .success {
+            let positive = ZColor.positive(for: colorScheme)
+            let bannerShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+            HStack(alignment: .center, spacing: 5) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(positive)
+                Text(notice.message)
+                    .font(ZType.microMedium)
+                    .foregroundStyle(positive)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(positive.opacity(colorScheme == .dark ? 0.14 : 0.10), in: bannerShape)
+            .overlay {
+                bannerShape.strokeBorder(positive.opacity(colorScheme == .dark ? 0.30 : 0.24), lineWidth: 0.5)
+            }
+        } else {
+            CredentialStatusNoticeView(notice: notice)
         }
     }
 }
