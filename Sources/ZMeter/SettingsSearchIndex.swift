@@ -242,7 +242,18 @@ private extension SettingsSearchIndex {
             SectionSpec(
                 anchor: .customPricing,
                 title: L("CUSTOM PRICING", chinese: chinese),
-                keywords: ["Custom Pricing", L("CUSTOM PRICING", chinese: true), "pricing", "cost", "rates"]
+                keywords: [
+                    "Custom Pricing",
+                    L("CUSTOM PRICING", chinese: true),
+                    "pricing",
+                    "cost",
+                    "rates",
+                    "models.dev",
+                    "live pricing",
+                    "auto-sync",
+                    "实时定价",
+                    "自动同步"
+                ]
             )
         ]
     }

@@ -28,6 +28,125 @@ extension CustomPricingSectionView {
         }
     }
 
+    func catalogSyncFailureNoticeBox(
+        failure: ModelPricingCatalogSyncFailure,
+        hasCachedCatalog: Bool,
+        isSyncing: Bool,
+        chinese: Bool
+    ) -> some View {
+        SettingsInlineNoticeStrip(
+            tone: .warning,
+            iconName: "exclamationmark.circle",
+            title: L("Pricing catalog sync failed", chinese: chinese),
+            detail: failure.localizedMessage(hasCachedCatalog: hasCachedCatalog, chinese: chinese),
+            layout: .stacked,
+            statusColors: store.quotaSettings.statusColors
+        ) {
+            SettingsNoticePillButton(
+                title: L("Retry", chinese: chinese),
+                isDisabled: isSyncing
+            ) {
+                store.syncPricingCatalogNow()
+            }
+            Spacer(minLength: 4)
+            SettingsNoticePillButton(
+                title: L("Dismiss", chinese: chinese),
+                foreground: .secondary,
+                baseOpacity: 0.06
+            ) {
+                store.dismissPricingCatalogSyncFailure()
+            }
+        }
+    }
+
+    static func catalogBadgeTitle(
+        for catalog: ModelPricingCatalog?,
+        isSyncing: Bool = false,
+        failure: ModelPricingCatalogSyncFailure? = nil,
+        now: Date = Date(),
+        chinese: Bool = prefersChinese
+    ) -> String {
+        if isSyncing {
+            return L("Syncing", chinese: chinese)
+        }
+        if let catalog {
+            if failure != nil || catalog.isStale(now: now) {
+                return L("Cached", chinese: chinese)
+            }
+            return L("Synced", chinese: chinese)
+        }
+        return L("Fallback", chinese: chinese)
+    }
+
+    static func catalogSubtitle(
+        for catalog: ModelPricingCatalog?,
+        isSyncing: Bool = false,
+        now: Date = Date(),
+        chinese: Bool = prefersChinese
+    ) -> String {
+        if let catalog {
+            let countText = chinese
+                ? "\(catalog.modelCount) 个模型"
+                : (catalog.modelCount == 1 ? "1 model" : "\(catalog.modelCount) models")
+            if isSyncing {
+                let syncingText = chinese ? "正在同步…" : "Syncing…"
+                return "models.dev · \(countText) · \(syncingText)"
+            }
+            let ageText = QuotaHealthState.staleAgeLabel(
+                since: catalog.fetchedAt,
+                now: now,
+                chinese: chinese
+            ) ?? (chinese ? "刚刚" : "just now")
+            let updatedText = chinese ? "更新于 \(ageText)" : "Updated \(ageText)"
+            return "models.dev · \(countText) · \(updatedText)"
+        }
+        if isSyncing {
+            return chinese ? "models.dev · 正在检查更新…" : "models.dev · Checking for updates…"
+        }
+        return chinese ? "models.dev · 使用内置备用费率" : "models.dev · Bundled fallback rates"
+    }
+
+    static func collapsedSummaryTitle(
+        for status: LocalPricingOverlayStatus,
+        catalog: ModelPricingCatalog?,
+        isSyncing: Bool = false,
+        failure: ModelPricingCatalogSyncFailure? = nil,
+        now: Date = Date(),
+        chinese: Bool = prefersChinese
+    ) -> String {
+        let overridePart: String? = switch status {
+        case let .loaded(count, _) where count > 0:
+            chinese ? "\(count) 条自定义" : (count == 1 ? "1 override" : "\(count) overrides")
+        case .invalid:
+            L("Fallback", chinese: chinese)
+        case .loaded, .missing:
+            nil
+        }
+
+        let catalogPart: String? = if isSyncing {
+            L("Syncing", chinese: chinese)
+        } else if let catalog {
+            if failure != nil || catalog.isStale(now: now) {
+                L("Cached", chinese: chinese)
+            } else {
+                L("Synced", chinese: chinese)
+            }
+        } else {
+            nil
+        }
+
+        switch (catalogPart, overridePart) {
+        case let (cat?, ov?):
+            return "\(cat) · \(ov)"
+        case let (cat?, nil):
+            return cat
+        case let (nil, ov?):
+            return ov
+        case (nil, nil):
+            return collapsedSummaryTitle(for: status, chinese: chinese)
+        }
+    }
+
     static func statusBadgeTitle(
         for status: LocalPricingOverlayStatus,
         chinese: Bool = prefersChinese

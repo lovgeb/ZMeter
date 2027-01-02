@@ -45,6 +45,10 @@ final class UsageStore: ObservableObject {
 
     @Published var localPricingResolver: LocalPricingResolver
     @Published var customPricingFileNotice: Store.CustomPricingFileNotice?
+    @Published var modelPricingCatalog: ModelPricingCatalog?
+    @Published var autoSyncPricingCatalog: Bool
+    @Published var isSyncingPricingCatalog = false
+    @Published var pricingCatalogSyncFailure: ModelPricingCatalogSyncFailure?
     @Published var exchangeRates: ExchangeRateTable
     @Published var isRefreshingExchangeRates = false
     @Published var exchangeRateRefreshError: ExchangeRateRefreshFailure?
@@ -57,9 +61,11 @@ final class UsageStore: ObservableObject {
 
     init(
         localPricingResolver: LocalPricingResolver,
+        autoSyncPricingCatalog: Bool = true,
         exchangeRates: ExchangeRateTable = .fallback
     ) {
         self.localPricingResolver = localPricingResolver
+        self.autoSyncPricingCatalog = autoSyncPricingCatalog
         self.exchangeRates = exchangeRates
     }
 }

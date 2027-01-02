@@ -39,14 +39,104 @@ extension Store {
                 customRates: localPricingResolver.customRates,
                 autoPriceLocalModels: enabled,
                 overlayStatus: localPricingResolver.overlayStatus,
-                useBundledFallback: localPricingResolver.useBundledFallback
+                useBundledFallback: localPricingResolver.useBundledFallback,
+                remoteCatalog: localPricingResolver.remoteCatalog
             )
         }
         reloadCustomPricing()
     }
 
-    /// Reloads `custom-pricing.json` from Application Support on a background utility queue
-    /// and recalculates the active snapshot on `@MainActor`.
+    /// Enables or disables automatic background syncing of `models.dev/api.json`.
+    /// Manual "Sync now" remains available even when automatic syncing is disabled.
+    func setAutoSyncPricingCatalog(_ enabled: Bool) {
+        LocalPricingPersistence.saveAutoSyncPricingCatalog(enabled, to: defaults)
+        autoSyncPricingCatalog = enabled
+        if enabled {
+            maybeRefreshModelPricingCatalog(reason: .automatic)
+        }
+        onUpdate?()
+    }
+
+    /// Forces an immediate conditional sync of `models.dev/api.json` regardless of
+    /// auto-sync setting, 24-hour cache TTL, or 15-minute unpriced-model cooldown.
+    func syncPricingCatalogNow() {
+        maybeRefreshModelPricingCatalog(reason: .manual)
+    }
+
+    func dismissPricingCatalogSyncFailure() {
+        pricingCatalogSyncFailure = nil
+    }
+
+    /// Refreshes `models.dev/api.json` asynchronously off `@MainActor`.
+    /// Automatic and unpriced-model triggers honor `autoSyncPricingCatalog`, the 24-hour TTL,
+    /// and the 15-minute unpriced-model cooldown. Unchanged HTTP 304 responses update freshness
+    /// metadata without triggering snapshot rebuilds or session-index rescans.
+    func maybeRefreshModelPricingCatalog(reason: ModelPricingCatalogRefreshReason = .automatic) {
+        guard !isSyncingPricingCatalog else { return }
+        let currentNow = now()
+        switch reason {
+        case .automatic:
+            guard autoSyncPricingCatalog else { return }
+            if let cached = modelPricingCatalog, !cached.isStale(now: currentNow) {
+                return
+            }
+        case .unpricedModel:
+            guard autoSyncPricingCatalog else { return }
+            if modelPricingCatalogStore.isUnpricedModelRefreshInCooldown(now: currentNow) {
+                return
+            }
+        case .manual:
+            pricingCatalogSyncFailure = nil
+        }
+
+        isSyncingPricingCatalog = true
+        let catalogStore = modelPricingCatalogStore
+        pricingCatalogSyncTask?.cancel()
+        pricingCatalogSyncTask = Task { [weak self] in
+            let result = await catalogStore.refreshIfNeeded(reason: reason, now: currentNow)
+            guard !Task.isCancelled else { return }
+            self?.applyModelPricingCatalogRefreshResult(
+                result,
+                surfaceFailure: reason == .manual || result.failure != nil
+            )
+        }
+    }
+
+    func applyModelPricingCatalogRefreshResult(
+        _ result: ModelPricingCatalogRefreshResult,
+        surfaceFailure: Bool = true
+    ) {
+        isSyncingPricingCatalog = false
+        if let failure = result.failure {
+            if surfaceFailure {
+                pricingCatalogSyncFailure = failure
+            }
+        } else if !result.wasSkipped {
+            pricingCatalogSyncFailure = nil
+        }
+
+        let previousFingerprint = localPricingResolver.pricingFingerprint
+        let previousCatalog = modelPricingCatalog
+        if let updatedCatalog = result.catalog {
+            modelPricingCatalog = updatedCatalog
+            localPricingResolver = localPricingResolver.withRemoteCatalog(updatedCatalog)
+        }
+        let nextFingerprint = localPricingResolver.pricingFingerprint
+
+        if nextFingerprint != previousFingerprint {
+            periodSubscriptionSummaryCache.invalidate()
+            rebuildSnapshotForPricingChange()
+            if sessionIndexLastRefreshedAt != nil {
+                refreshSessionIndex(forceFullScan: false)
+            }
+            onUpdate?()
+        } else if modelPricingCatalog != previousCatalog || result.failure != nil {
+            onUpdate?()
+        }
+    }
+
+    /// Reloads `custom-pricing.json` from Application Support (and hydrates the cached `models.dev`
+    /// catalog when not yet loaded) on a background utility queue, then recalculates on `@MainActor`.
     func reloadCustomPricing(notifyIfChangedOnly: Bool = false) {
         localPricingRevision &+= 1
         let revision = localPricingRevision
@@ -54,22 +144,32 @@ extension Store {
         let directoryURL = customPricingDirectoryURL
         let autoZero = LocalPricingPersistence.loadAutoPriceLocalModels(from: defaults)
         let loader = customPricingLoader
+        let existingCatalog = modelPricingCatalog
+        let catalogStore = modelPricingCatalogStore
         utilityQueue.async { [weak self] in
-            let loaded = loader(fileURL, directoryURL, autoZero)
+            let cachedCatalog = existingCatalog ?? catalogStore.loadCached()
+            let loaded = loader(fileURL, directoryURL, autoZero).withRemoteCatalog(cachedCatalog)
             DispatchQueue.main.async {
                 guard let self, revision == self.localPricingRevision else { return }
                 if !notifyIfChangedOnly {
                     self.customPricingFileNotice = nil
                 }
+                if self.modelPricingCatalog == nil, let cachedCatalog {
+                    self.modelPricingCatalog = cachedCatalog
+                }
+                let previousFingerprint = self.localPricingResolver.pricingFingerprint
                 let changed = self.localPricingResolver != loaded
                 if changed {
                     self.localPricingResolver = loaded
                 }
                 guard changed || !notifyIfChangedOnly else { return }
-                self.periodSubscriptionSummaryCache.invalidate()
-                self.rebuildSnapshotForPricingChange()
-                if !notifyIfChangedOnly || self.sessionIndexLastRefreshedAt != nil {
-                    self.refreshSessionIndex(forceFullScan: false)
+                let fingerprintChanged = self.localPricingResolver.pricingFingerprint != previousFingerprint
+                if fingerprintChanged || !notifyIfChangedOnly {
+                    self.periodSubscriptionSummaryCache.invalidate()
+                    self.rebuildSnapshotForPricingChange()
+                    if !notifyIfChangedOnly || self.sessionIndexLastRefreshedAt != nil {
+                        self.refreshSessionIndex(forceFullScan: false)
+                    }
                 }
                 self.onUpdate?()
             }
