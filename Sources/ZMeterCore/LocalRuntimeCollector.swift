@@ -150,21 +150,46 @@ public final class LocalRuntimeCollector: @unchecked Sendable {
             return backoffSnapshot
         }
 
-        let probeResult: Result<LocalRuntimeSnapshot, LocalRuntimeStatusReason> = switch target.kind {
+        switch target.kind {
         case .ollama:
-            await probeOllama(port: target.port, now: now)
-        case .lmstudio:
-            await probeLMStudio(port: target.port, now: now)
-        case .omlx:
-            await probeOMLX(port: target.port, now: now)
+            switch await probeOllama(port: target.port, now: now) {
+            case let .success(snapshot):
+                recordSuccess(snapshot)
+                return snapshot
+            case let .failure(reason):
+                return recordFailure(for: target, reason: reason, dailyTokens: 0, now: now)
+            }
+        case .lmstudio, .omlx:
+            return await pollLogBackedRuntime(target: target, now: now)
         }
+    }
 
+    private func pollLogBackedRuntime(
+        target: LocalRuntimeTarget,
+        now: Date
+    ) async -> LocalRuntimeSnapshot {
+        async let dailyTokensTask = readDailyTokens(for: target.kind, now: now)
+        async let probeResultTask = target.kind == .lmstudio
+            ? probeLMStudio(port: target.port, now: now, dailyTokens: 0)
+            : probeOMLX(port: target.port, now: now, dailyTokens: 0)
+
+        let probeResult = await probeResultTask
+        let dailyTokens = await dailyTokensTask
         switch probeResult {
         case let .success(snapshot):
-            recordSuccess(snapshot)
-            return snapshot
+            let resolved = LocalRuntimeSnapshot(
+                kind: snapshot.kind,
+                port: snapshot.port,
+                isRunning: snapshot.isRunning,
+                statusReason: snapshot.statusReason,
+                loadedModels: snapshot.loadedModels,
+                availableModelCount: snapshot.availableModelCount,
+                dailyTokens: dailyTokens,
+                lastPolledAt: snapshot.lastPolledAt
+            )
+            recordSuccess(resolved)
+            return resolved
         case let .failure(reason):
-            let dailyTokens = await readDailyTokens(for: target.kind, now: now)
             return recordFailure(for: target, reason: reason, dailyTokens: dailyTokens, now: now)
         }
     }

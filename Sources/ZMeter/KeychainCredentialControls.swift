@@ -62,7 +62,6 @@ struct ProviderAuthModePickerView: View {
 }
 
 struct BrowserOAuthSignInControlsView: View {
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var signOutGuard = BrowserOAuthSignOutGuardState()
 
@@ -86,7 +85,17 @@ struct BrowserOAuthSignInControlsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if signOutGuard.isConfirmingSignOut, isSignedIn, !isAwaitingCallback {
-                signOutConfirmationRow
+                InlineDestructiveConfirmationRow(
+                    style: .promptedTinted(prompt: String(format: L("Sign out of %@?"), providerName)),
+                    confirmTitle: L("Sign Out"),
+                    isConfirmDisabled: isBusy || isDisabled,
+                    onCancel: { resetSignOutConfirmation() },
+                    onConfirm: {
+                        if confirmSignOut() {
+                            onClear()
+                        }
+                    }
+                )
             } else {
                 actionRow
             }
@@ -179,69 +188,8 @@ struct BrowserOAuthSignInControlsView: View {
             Spacer(minLength: 0)
 
             if let onRemove {
-                Button(action: onRemove) {
-                    HStack(spacing: 3) {
-                        Image(systemName: "trash")
-                            .font(.system(size: 9.5, weight: .medium))
-                        Text(L("Remove"))
-                            .font(ZType.microMedium)
-                    }
-                    .foregroundStyle(.secondary)
-                }
-                .buttonStyle(HoverPillButtonStyle(
-                    horizontalPadding: 7,
-                    verticalPadding: 4,
-                    cornerRadius: 6,
-                    baseOpacity: 0.06
-                ))
+                InlineRemoveButton(action: onRemove)
             }
-        }
-    }
-
-    private var signOutConfirmationRow: some View {
-        let criticalColor = ZColor.critical(for: colorScheme)
-        let destructiveFill = criticalColor.opacity(colorScheme == .dark ? 0.22 : 0.14)
-
-        return HStack(alignment: .center, spacing: 6) {
-            Text(String(format: L("Sign out of %@?"), providerName))
-                .font(ZType.microMedium)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.9)
-
-            Spacer(minLength: 4)
-
-            Button {
-                resetSignOutConfirmation()
-            } label: {
-                Text(L("Cancel"))
-                    .font(ZType.microMedium)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-            }
-            .buttonStyle(HoverPillButtonStyle(
-                horizontalPadding: 8,
-                verticalPadding: 4,
-                cornerRadius: 999,
-                baseOpacity: 0.10
-            ))
-
-            Button {
-                if confirmSignOut() {
-                    onClear()
-                }
-            } label: {
-                Text(L("Sign Out"))
-                    .font(ZType.microSemibold)
-                    .foregroundStyle(criticalColor)
-                    .lineLimit(1)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(destructiveFill, in: Capsule())
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .disabled(isBusy || isDisabled)
         }
     }
 
@@ -338,7 +286,6 @@ struct KeychainSecretFieldView: View {
 }
 
 struct KeychainActionRowView: View {
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isConfirmingKeyRemoval = false
 
@@ -361,7 +308,16 @@ struct KeychainActionRowView: View {
     var body: some View {
         Group {
             if isConfirmingKeyRemoval, hasSavedKey, let onRemoveSavedKey {
-                removeKeyConfirmationRow(onConfirm: onRemoveSavedKey)
+                InlineDestructiveConfirmationRow(
+                    style: .promptedTinted(prompt: L("Remove saved key?")),
+                    confirmTitle: L("Remove"),
+                    isConfirmDisabled: !canRemoveSavedKey,
+                    onCancel: { setConfirmingKeyRemoval(false) },
+                    onConfirm: {
+                        setConfirmingKeyRemoval(false)
+                        onRemoveSavedKey()
+                    }
+                )
             } else {
                 standardActionRow
             }
@@ -396,7 +352,7 @@ struct KeychainActionRowView: View {
             }
 
             if let onRemove {
-                removeProviderButton(action: onRemove, iconOnly: hasSavedKey && onRemoveSavedKey != nil)
+                InlineRemoveButton(iconOnly: hasSavedKey && onRemoveSavedKey != nil, action: onRemove)
             }
         }
     }
@@ -455,75 +411,6 @@ struct KeychainActionRowView: View {
             baseOpacity: 0.0
         ))
         .disabled(!canRemoveSavedKey)
-    }
-
-    private func removeKeyConfirmationRow(onConfirm: @escaping () -> Void) -> some View {
-        let criticalColor = ZColor.critical(for: colorScheme)
-        let destructiveFill = criticalColor.opacity(colorScheme == .dark ? 0.22 : 0.14)
-
-        return HStack(alignment: .center, spacing: 6) {
-            Text(L("Remove saved key?"))
-                .font(ZType.microMedium)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.9)
-
-            Spacer(minLength: 4)
-
-            Button {
-                setConfirmingKeyRemoval(false)
-            } label: {
-                Text(L("Cancel"))
-                    .font(ZType.microMedium)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-            }
-            .buttonStyle(HoverPillButtonStyle(
-                horizontalPadding: 8,
-                verticalPadding: 4,
-                cornerRadius: 999,
-                baseOpacity: 0.10
-            ))
-
-            Button {
-                setConfirmingKeyRemoval(false)
-                onConfirm()
-            } label: {
-                Text(L("Remove"))
-                    .font(ZType.microSemibold)
-                    .foregroundStyle(criticalColor)
-                    .lineLimit(1)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(destructiveFill, in: Capsule())
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .disabled(!canRemoveSavedKey)
-        }
-    }
-
-    private func removeProviderButton(action: @escaping () -> Void, iconOnly: Bool) -> some View {
-        Button(action: action) {
-            HStack(spacing: 3) {
-                Image(systemName: "trash")
-                    .font(.system(size: 9.5, weight: .medium))
-                if !iconOnly {
-                    Text(L("Remove"))
-                        .font(ZType.microMedium)
-                        .lineLimit(1)
-                }
-            }
-            .foregroundStyle(.secondary)
-        }
-        .buttonStyle(HoverPillButtonStyle(
-            horizontalPadding: iconOnly ? 5.5 : 7,
-            verticalPadding: 4,
-            cornerRadius: 6,
-            baseOpacity: 0.06
-        ))
-        .help(L("Remove"))
-        .accessibilityLabel(L("Remove"))
     }
 
     private func testConnectionButton(action: @escaping () -> Void) -> some View {

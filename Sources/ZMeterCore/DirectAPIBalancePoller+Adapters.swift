@@ -87,6 +87,16 @@ public extension DirectAPIBalancePoller {
         let authKeyURL = URL(string: openRouterAuthKeyURLString)
         guard let creditsURL, let authKeyURL else { throw DirectAPIBalanceError.invalidURL }
 
+        if cachedOpenRouterRoute(for: apiKey) == .authKey {
+            let keyResponse = try await executeHTTPAsync(
+                url: authKeyURL,
+                apiKey: apiKey,
+                timeout: timeout,
+                runner: runner
+            )
+            return try handleOpenRouterAuthKeyResponse(keyResponse, apiKey: apiKey, cacheOnSuccess: false)
+        }
+
         let creditsResponse = try await executeHTTPAsync(
             url: creditsURL,
             apiKey: apiKey,
@@ -107,8 +117,7 @@ public extension DirectAPIBalancePoller {
                 timeout: timeout,
                 runner: runner
             )
-            try validateSuccessStatus(keyResponse.statusCode, retryAfter: keyResponse.retryAfter)
-            return try parseOpenRouterAuthKey(data: keyResponse.body)
+            return try handleOpenRouterAuthKeyResponse(keyResponse, apiKey: apiKey, cacheOnSuccess: true)
         default:
             throw DirectAPIBalanceError.httpStatus(creditsResponse.statusCode)
         }
@@ -123,6 +132,11 @@ public extension DirectAPIBalancePoller {
         let authKeyURL = URL(string: openRouterAuthKeyURLString)
         guard let creditsURL, let authKeyURL else { throw DirectAPIBalanceError.invalidURL }
 
+        if cachedOpenRouterRoute(for: apiKey) == .authKey {
+            let keyResponse = try executeHTTP(url: authKeyURL, apiKey: apiKey, timeout: timeout, runner: runner)
+            return try handleOpenRouterAuthKeyResponse(keyResponse, apiKey: apiKey, cacheOnSuccess: false)
+        }
+
         let creditsResponse = try executeHTTP(url: creditsURL, apiKey: apiKey, timeout: timeout, runner: runner)
         switch creditsResponse.statusCode {
         case 200 ... 299:
@@ -133,8 +147,7 @@ public extension DirectAPIBalancePoller {
             throw DirectAPIBalanceError.rateLimited(retryAfter: creditsResponse.retryAfter)
         case 400, 403, 404:
             let keyResponse = try executeHTTP(url: authKeyURL, apiKey: apiKey, timeout: timeout, runner: runner)
-            try validateSuccessStatus(keyResponse.statusCode, retryAfter: keyResponse.retryAfter)
-            return try parseOpenRouterAuthKey(data: keyResponse.body)
+            return try handleOpenRouterAuthKeyResponse(keyResponse, apiKey: apiKey, cacheOnSuccess: true)
         default:
             throw DirectAPIBalanceError.httpStatus(creditsResponse.statusCode)
         }
@@ -199,6 +212,22 @@ public extension DirectAPIBalancePoller {
 }
 
 private extension DirectAPIBalancePoller {
+    static func handleOpenRouterAuthKeyResponse(
+        _ response: DirectAPIHTTPResponse,
+        apiKey: String,
+        cacheOnSuccess: Bool
+    ) throws -> ProviderQuota {
+        if [400, 401, 403, 404].contains(response.statusCode) {
+            invalidateCachedOpenRouterRoute(for: apiKey)
+        }
+        try validateSuccessStatus(response.statusCode, retryAfter: response.retryAfter)
+        let quota = try parseOpenRouterAuthKey(data: response.body)
+        if cacheOnSuccess {
+            storeCachedOpenRouterRoute(.authKey, for: apiKey)
+        }
+        return quota
+    }
+
     static func buildSingleCurrencyDeepSeekMetrics(_ info: DeepSeekBalanceInfo) -> [QuotaMetricItem] {
         let code = info.normalizedCurrency
         let total = info.resolvedTotal

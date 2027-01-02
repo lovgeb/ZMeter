@@ -50,6 +50,11 @@ final class LockedList<Element>: @unchecked Sendable {
 }
 
 final class DirectAPIBalancePollerTests: XCTestCase {
+    override func tearDown() {
+        DirectAPIBalancePoller.clearOpenRouterRouteCache()
+        super.tearDown()
+    }
+
     func testDeepSeekSingleCurrencyPaidAndGrantedParsing() throws {
         let json = """
         {

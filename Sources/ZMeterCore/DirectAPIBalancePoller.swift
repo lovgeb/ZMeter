@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 #if canImport(FoundationNetworking)
     import FoundationNetworking
@@ -25,6 +26,14 @@ public enum DirectAPIBalancePoller {
     static let openRouterCreditsURLString = "https://openrouter.ai/api/v1/credits"
     static let openRouterAuthKeyURLString = "https://openrouter.ai/api/v1/auth/key"
     static let copilotUserURLString = "https://api.github.com/copilot_internal/user"
+
+    enum OpenRouterBalanceRoute: Equatable, Sendable {
+        case credits
+        case authKey
+    }
+
+    private static let openRouterRouteCacheLock = NSLock()
+    private static var openRouterRouteCache: [String: OpenRouterBalanceRoute] = [:]
 
     public static func supports(providerKey rawProviderKey: String) -> Bool {
         let key = ProviderCatalog.normalizeProviderKey(rawProviderKey)
@@ -248,6 +257,38 @@ extension DirectAPIBalancePoller {
         default:
             throw DirectAPIBalanceError.httpStatus(statusCode)
         }
+    }
+
+    static func cachedOpenRouterRoute(for apiKey: String) -> OpenRouterBalanceRoute? {
+        let cacheKey = openRouterRouteCacheKey(for: apiKey)
+        openRouterRouteCacheLock.lock()
+        defer { openRouterRouteCacheLock.unlock() }
+        return openRouterRouteCache[cacheKey]
+    }
+
+    static func storeCachedOpenRouterRoute(_ route: OpenRouterBalanceRoute, for apiKey: String) {
+        let cacheKey = openRouterRouteCacheKey(for: apiKey)
+        openRouterRouteCacheLock.lock()
+        openRouterRouteCache[cacheKey] = route
+        openRouterRouteCacheLock.unlock()
+    }
+
+    static func invalidateCachedOpenRouterRoute(for apiKey: String) {
+        let cacheKey = openRouterRouteCacheKey(for: apiKey)
+        openRouterRouteCacheLock.lock()
+        openRouterRouteCache.removeValue(forKey: cacheKey)
+        openRouterRouteCacheLock.unlock()
+    }
+
+    static func clearOpenRouterRouteCache() {
+        openRouterRouteCacheLock.lock()
+        openRouterRouteCache.removeAll()
+        openRouterRouteCacheLock.unlock()
+    }
+
+    private static func openRouterRouteCacheKey(for apiKey: String) -> String {
+        let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        return SHA256.hash(data: Data(trimmed.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 }
 
