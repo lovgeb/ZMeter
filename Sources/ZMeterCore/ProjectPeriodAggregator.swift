@@ -73,7 +73,7 @@ enum ProjectPeriodAggregator {
         }
     }
 
-    private struct CostRates {
+    struct CostRates {
         var byDayClientModel: [DayClientModelKey: CostRateAccumulator] = [:]
         var byClientModel: [ClientModelKey: CostRateAccumulator] = [:]
         var byModel: [String: CostRateAccumulator] = [:]
@@ -346,7 +346,7 @@ extension ProjectPeriodAggregator {
         }
     }
 
-    private static func resolveCanonicalModel(
+    static func resolveCanonicalModel(
         _ rawModel: String,
         cache: inout [String: String]
     ) -> String {
@@ -358,7 +358,7 @@ extension ProjectPeriodAggregator {
         return computed
     }
 
-    private static func resolveSharedCost(
+    static func resolveSharedCost(
         usage: ProjectDayUsage,
         date: String,
         pairKey: ClientModelKey,
@@ -379,7 +379,7 @@ extension ProjectPeriodAggregator {
         return nil
     }
 
-    private static func resolveFallbackCost(
+    static func resolveFallbackCost(
         usage: ProjectDayUsage,
         pairKey: ClientModelKey,
         rates: CostRates

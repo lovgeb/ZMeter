@@ -39,13 +39,21 @@ struct SessionExplorerWindowView: View {
                 )
                 CardHairline()
                 if state.mode == .compare {
-                    SessionExplorerCompareView(
-                        state: state,
-                        snapshot: viewModel.snapshot,
-                        currencyContext: viewModel.currencyDisplayContext,
-                        paneBackground: paneBackground,
-                        paneBorder: paneBorder
-                    )
+                    if let comparisonResult = viewModel.comparisonResult {
+                        SessionExplorerCompareView(
+                            result: comparisonResult,
+                            metric: state.compareMetric,
+                            currencyContext: viewModel.currencyDisplayContext,
+                            paneBackground: paneBackground,
+                            paneBorder: paneBorder,
+                            onSelectModel: { model in
+                                state.drillDownFromModelMover(model)
+                            },
+                            onSelectProject: { projectKey, projectName in
+                                state.drillDownFromProjectMover(projectKey: projectKey, projectName: projectName)
+                            }
+                        )
+                    }
                 } else {
                     splitBody(
                         totalIndexedCount: viewModel.totalIndexedCount,

@@ -21,22 +21,34 @@ public struct ComparisonDateRange: Equatable, Hashable, Sendable {
 
     /// Enumerates every inclusive `"yyyy-MM-dd"` key from `startKey` through `endKey`.
     public func dayKeys(calendar: Calendar = .current) -> [String] {
-        let parsers = ReaderDateParsers()
-        parsers.syncTimeZone(calendar.timeZone)
-        let parsedStart = parsers.parseISO8601OrDay(startKey)
-        let parsedEnd = parsers.parseISO8601OrDay(endKey)
-        guard let startDate = parsedStart, let endDate = parsedEnd else {
+        let gregorian = Self.gregorianCalendar(for: calendar)
+        guard let startDate = Self.parseDate(startKey, calendar: gregorian),
+              let endDate = Self.parseDate(endKey, calendar: gregorian) else {
             return startKey == endKey ? [startKey] : [startKey, endKey]
         }
-        let startDay = calendar.startOfDay(for: startDate)
-        let endDay = calendar.startOfDay(for: endDate)
-        let rawDays = calendar.dateComponents([.day], from: startDay, to: endDay).day ?? 0
+        let startDay = gregorian.startOfDay(for: startDate)
+        let endDay = gregorian.startOfDay(for: endDate)
+        let rawDays = gregorian.dateComponents([.day], from: startDay, to: endDay).day ?? 0
         let count = max(1, min(rawDays + 1, 3660))
+        let startComps = gregorian.dateComponents([.year, .month, .day], from: startDay)
+        guard var year = startComps.year,
+              var month = startComps.month,
+              var day = startComps.day else {
+            return [startKey]
+        }
+
         var keys: [String] = []
         keys.reserveCapacity(count)
-        for offset in 0 ..< count {
-            if let date = calendar.date(byAdding: .day, value: offset, to: startDay) {
-                keys.append(parsers.dayKey(for: date))
+        for _ in 0 ..< count {
+            keys.append(Self.formatDayKey(year: year, month: month, day: day))
+            day += 1
+            if day > Self.daysInMonth(year: year, month: month) {
+                day = 1
+                month += 1
+                if month > 12 {
+                    month = 1
+                    year += 1
+                }
             }
         }
         return keys.isEmpty ? [startKey] : keys
@@ -51,24 +63,19 @@ public struct ComparisonDateRange: Equatable, Hashable, Sendable {
         end: Date,
         calendar: Calendar = .current
     ) -> ComparisonDateRange {
-        let parsers = ReaderDateParsers()
-        parsers.syncTimeZone(calendar.timeZone)
+        let gregorian = gregorianCalendar(for: calendar)
         return ComparisonDateRange(
-            startKey: parsers.dayKey(for: start),
-            endKey: parsers.dayKey(for: end)
+            startKey: formatDayKey(for: start, calendar: gregorian),
+            endKey: formatDayKey(for: end, calendar: gregorian)
         )
     }
 
     public func startDate(calendar: Calendar = .current) -> Date? {
-        let parsers = ReaderDateParsers()
-        parsers.syncTimeZone(calendar.timeZone)
-        return parsers.parseISO8601OrDay(startKey)
+        Self.parseDate(startKey, calendar: calendar)
     }
 
     public func endDate(calendar: Calendar = .current) -> Date? {
-        let parsers = ReaderDateParsers()
-        parsers.syncTimeZone(calendar.timeZone)
-        return parsers.parseISO8601OrDay(endKey)
+        Self.parseDate(endKey, calendar: calendar)
     }
 }
 
@@ -99,56 +106,53 @@ public enum ComparisonPreset: String, CaseIterable, Identifiable, Equatable, Sen
         referenceDate: Date,
         calendar: Calendar = .current
     ) -> (rangeA: ComparisonDateRange, rangeB: ComparisonDateRange) {
-        let parsers = ReaderDateParsers()
-        parsers.syncTimeZone(calendar.timeZone)
-        let today = calendar.startOfDay(for: referenceDate)
+        let gregorian = ComparisonDateRange.gregorianCalendar(for: calendar)
+        let today = gregorian.startOfDay(for: referenceDate)
 
         switch self {
         case .last7VsPrior7, .custom:
-            return Self.trailingWindowPair(days: 7, endingOn: today, calendar: calendar, parsers: parsers)
+            return Self.trailingWindowPair(days: 7, endingOn: today, calendar: gregorian)
         case .last30VsPrior30:
-            return Self.trailingWindowPair(days: 30, endingOn: today, calendar: calendar, parsers: parsers)
+            return Self.trailingWindowPair(days: 30, endingOn: today, calendar: gregorian)
         case .thisMonthVsLastMonth:
-            return Self.monthToDateVsPriorMonth(today: today, calendar: calendar, parsers: parsers)
+            return Self.monthToDateVsPriorMonth(today: today, calendar: gregorian)
         }
     }
 
     private static func trailingWindowPair(
         days: Int,
         endingOn today: Date,
-        calendar: Calendar,
-        parsers: ReaderDateParsers
+        calendar: Calendar
     ) -> (ComparisonDateRange, ComparisonDateRange) {
         let startB = calendar.date(byAdding: .day, value: -(days - 1), to: today) ?? today
         let endA = calendar.date(byAdding: .day, value: -days, to: today) ?? today
         let startA = calendar.date(byAdding: .day, value: -(days * 2 - 1), to: today) ?? endA
         let rangeA = ComparisonDateRange(
-            startKey: parsers.dayKey(for: startA),
-            endKey: parsers.dayKey(for: endA)
+            startKey: ComparisonDateRange.formatDayKey(for: startA, calendar: calendar),
+            endKey: ComparisonDateRange.formatDayKey(for: endA, calendar: calendar)
         )
         let rangeB = ComparisonDateRange(
-            startKey: parsers.dayKey(for: startB),
-            endKey: parsers.dayKey(for: today)
+            startKey: ComparisonDateRange.formatDayKey(for: startB, calendar: calendar),
+            endKey: ComparisonDateRange.formatDayKey(for: today, calendar: calendar)
         )
         return (rangeA, rangeB)
     }
 
     private static func monthToDateVsPriorMonth(
         today: Date,
-        calendar: Calendar,
-        parsers: ReaderDateParsers
+        calendar: Calendar
     ) -> (ComparisonDateRange, ComparisonDateRange) {
         let comps = calendar.dateComponents([.year, .month], from: today)
         let startB = calendar.date(from: comps) ?? today
         let endA = calendar.date(byAdding: .day, value: -1, to: startB) ?? startB
         let startA = calendar.date(byAdding: .month, value: -1, to: startB) ?? endA
         let rangeA = ComparisonDateRange(
-            startKey: parsers.dayKey(for: startA),
-            endKey: parsers.dayKey(for: endA)
+            startKey: ComparisonDateRange.formatDayKey(for: startA, calendar: calendar),
+            endKey: ComparisonDateRange.formatDayKey(for: endA, calendar: calendar)
         )
         let rangeB = ComparisonDateRange(
-            startKey: parsers.dayKey(for: startB),
-            endKey: parsers.dayKey(for: today)
+            startKey: ComparisonDateRange.formatDayKey(for: startB, calendar: calendar),
+            endKey: ComparisonDateRange.formatDayKey(for: today, calendar: calendar)
         )
         return (rangeA, rangeB)
     }

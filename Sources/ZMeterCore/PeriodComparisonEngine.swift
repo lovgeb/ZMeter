@@ -126,10 +126,9 @@ private extension PeriodComparisonEngine {
         let keys = range.dayKeys(calendar: calendar)
         var dayByKey: [String: DayTotals] = [:]
         var models: [String: EntityTotals] = [:]
-        var periodBucket = Bucket()
 
         for day in days where range.contains(day.date) {
-            let (dayCost, rowTokens) = foldRows(day.rows, models: &models, bucket: &periodBucket)
+            let (dayCost, rowTokens) = foldRows(day.rows, models: &models)
             let resolvedDayCost = resolveDayCost(dayCost: dayCost, totalsCost: day.totals.cost)
             let resolvedDayTokens = day.totals.tokens > 0 ? day.totals.tokens : rowTokens
             let messages = SafeNumerics.clampNonNegative(day.totals.messages)
@@ -139,22 +138,12 @@ private extension PeriodComparisonEngine {
             entry.tokens = entry.tokens.addingSaturating(resolvedDayTokens)
             entry.messages = entry.messages.addingSaturating(messages)
             dayByKey[day.date] = entry
-
-            periodBucket.messages = periodBucket.messages.addingSaturating(messages)
-            if dayCost == 0, resolvedDayCost > 0 {
-                periodBucket.estimatedCostUSD += resolvedDayCost
-                periodBucket.pricedTokens = periodBucket.pricedTokens.addingSaturating(resolvedDayTokens)
-            }
-            if day.rows.isEmpty, resolvedDayTokens > 0 {
-                periodBucket.tokens = periodBucket.tokens.addingSaturating(resolvedDayTokens)
-            }
         }
 
         let metrics = finalizeMetrics(dayByKey: dayByKey, calendarDays: keys.count)
         let projects = foldProjects(
             projectUsage: projectUsage,
             days: days,
-            periodBucket: periodBucket,
             range: range
         )
         return RangeSlice(
@@ -168,8 +157,7 @@ private extension PeriodComparisonEngine {
 
     private static func foldRows(
         _ rows: [NormalizedClientRow],
-        models: inout [String: EntityTotals],
-        bucket: inout Bucket
+        models: inout [String: EntityTotals]
     ) -> (costUSD: Double, tokens: Int) {
         var dayCost: Double = 0
         var dayTokens = 0
@@ -178,17 +166,6 @@ private extension PeriodComparisonEngine {
             let cost = row.asClientRow.validCostUSD ?? 0
             dayCost += cost
             dayTokens = dayTokens.addingSaturating(tokens)
-
-            bucket.tokens = bucket.tokens.addingSaturating(tokens)
-            bucket.input = bucket.input.addingSaturating(row.tokens.input)
-            bucket.output = bucket.output.addingSaturating(row.tokens.output)
-            bucket.cacheRead = bucket.cacheRead.addingSaturating(row.tokens.cacheRead)
-            bucket.cacheWrite = bucket.cacheWrite.addingSaturating(row.tokens.cacheWrite)
-            bucket.reasoning = bucket.reasoning.addingSaturating(row.tokens.reasoning)
-            if cost > 0 {
-                bucket.estimatedCostUSD += cost
-                bucket.pricedTokens = bucket.pricedTokens.addingSaturating(tokens)
-            }
 
             guard tokens > 0 || cost > 0 else { continue }
             var modelEntry = models[row.canonicalModel] ?? EntityTotals(displayName: row.canonicalModel)
@@ -237,19 +214,17 @@ private extension PeriodComparisonEngine {
     private static func foldProjects(
         projectUsage: ProjectUsageSummary?,
         days: [NormalizedDay],
-        periodBucket: Bucket,
         range: ComparisonDateRange
     ) -> [String: EntityTotals] {
-        let aggregated = ProjectPeriodAggregator.aggregate(
+        let aggregated = ProjectPeriodAggregator.aggregateProjectTotals(
             projectUsage: projectUsage,
             days: days,
-            periodBucket: periodBucket,
             includesDate: { range.contains($0) }
         )
         var projects: [String: EntityTotals] = [:]
-        for item in aggregated where !item.isUnattributed {
-            guard item.tokens > 0 || item.estimatedCostUSD > 0 else { continue }
-            projects[item.id] = EntityTotals(
+        projects.reserveCapacity(aggregated.count)
+        for (id, item) in aggregated {
+            projects[id] = EntityTotals(
                 displayName: item.name,
                 costUSD: item.estimatedCostUSD,
                 tokens: item.tokens
