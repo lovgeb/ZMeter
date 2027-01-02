@@ -70,45 +70,16 @@ enum ComparePalette {
 struct SessionExplorerModeSwitcher: View {
     @Binding var mode: SessionExplorerMode
     let paneBorder: Color
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        HStack(spacing: 2) {
-            modePill(title: L("Sessions"), target: .sessions)
-            modePill(title: L("Compare"), target: .compare)
-        }
-        .padding(2)
-        .background(
-            colorScheme == .dark ? Color.black.opacity(0.32) : Color.black.opacity(0.05),
-            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        SessionExplorerSegmentedControl(
+            selection: $mode,
+            options: [
+                .init(title: L("Sessions"), value: .sessions),
+                .init(title: L("Compare"), value: .compare)
+            ],
+            paneBorder: paneBorder
         )
-        .overlay {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(paneBorder, lineWidth: 0.6)
-        }
-        .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private func modePill(title: String, target: SessionExplorerMode) -> some View {
-        let isSelected = mode == target
-        return Button {
-            mode = target
-        } label: {
-            Text(title)
-                .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
-                .foregroundStyle(isSelected ? .primary : .secondary)
-                .lineLimit(1)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(
-                    isSelected
-                        ? (colorScheme == .dark ? Color.white.opacity(0.14) : Color.white)
-                        : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 5, style: .continuous)
-                )
-        }
-        .buttonStyle(.plain)
-        .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -119,7 +90,6 @@ struct SessionExplorerCompareToolbarControls: View {
     let calendar: Calendar
     let paneBorder: Color
 
-    @Environment(\.colorScheme) private var colorScheme
     @State private var showingRangeAPopover = false
     @State private var showingRangeBPopover = false
 
@@ -134,7 +104,11 @@ struct SessionExplorerCompareToolbarControls: View {
     }
 
     private var presetMenu: some View {
-        Menu {
+        SessionExplorerToolbarMenu(
+            title: state.comparePreset.label,
+            leadingSystemImage: "calendar",
+            paneBorder: paneBorder
+        ) {
             ForEach(ComparisonPreset.allCases) { preset in
                 if preset == .custom {
                     Divider()
@@ -149,29 +123,7 @@ struct SessionExplorerCompareToolbarControls: View {
                     }
                 }
             }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "calendar")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Text(state.comparePreset.label)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(pillBackground, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(paneBorder, lineWidth: 0.6)
-            }
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
     }
 
     private var rangeControlGroup: some View {
@@ -192,11 +144,7 @@ struct SessionExplorerCompareToolbarControls: View {
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .frame(width: 26, height: 24)
-                    .background(pillBackground, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(paneBorder, lineWidth: 0.6)
-                    }
+                    .sessionExplorerToolbarPillChrome(paneBorder: paneBorder)
             }
             .buttonStyle(.plain)
             .help(L("Swap Range A and Range B"))
@@ -232,13 +180,9 @@ struct SessionExplorerCompareToolbarControls: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(pillBackground, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(paneBorder, lineWidth: 0.6)
-            }
+            .padding(.horizontal, SessionExplorerToolbarMetrics.pillHorizontalPadding)
+            .padding(.vertical, SessionExplorerToolbarMetrics.pillVerticalPadding)
+            .sessionExplorerToolbarPillChrome(paneBorder: paneBorder)
         }
         .buttonStyle(.plain)
         .popover(isPresented: isPresented, arrowEdge: .bottom) {
@@ -254,46 +198,14 @@ struct SessionExplorerCompareToolbarControls: View {
     }
 
     private var metricToggle: some View {
-        HStack(spacing: 2) {
-            metricPill(title: L("Cost"), target: .cost)
-            metricPill(title: L("Tokens"), target: .tokens)
-        }
-        .padding(2)
-        .background(
-            colorScheme == .dark ? Color.black.opacity(0.32) : Color.black.opacity(0.05),
-            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        SessionExplorerSegmentedControl(
+            selection: $state.compareMetric,
+            options: [
+                .init(title: L("Cost"), value: .cost),
+                .init(title: L("Tokens"), value: .tokens)
+            ],
+            paneBorder: paneBorder
         )
-        .overlay {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(paneBorder, lineWidth: 0.6)
-        }
-        .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private func metricPill(title: String, target: ComparisonMetric) -> some View {
-        let isSelected = state.compareMetric == target
-        return Button {
-            state.compareMetric = target
-        } label: {
-            Text(title)
-                .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
-                .foregroundStyle(isSelected ? .primary : .secondary)
-                .lineLimit(1)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(
-                    isSelected
-                        ? (colorScheme == .dark ? Color.white.opacity(0.14) : Color.white)
-                        : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 5, style: .continuous)
-                )
-        }
-        .buttonStyle(.plain)
-        .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private var pillBackground: Color {
-        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05)
     }
 }
 
@@ -351,35 +263,5 @@ private struct CompareRangePickerPopover: View {
         .onChange(of: endDate) { nextEnd in
             onChange(startDate, nextEnd)
         }
-    }
-}
-
-/// Dismissible orange pill showing a single spike day or custom date range in Sessions mode.
-struct SessionExplorerDismissibleDatePill: View {
-    let label: String
-    let onClear: () -> Void
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        HStack(spacing: 5) {
-            Text(label)
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
-                .foregroundStyle(Color.orange)
-                .lineLimit(1)
-            Button(action: onClear) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .help(L("Clear date filter"))
-            .accessibilityLabel(L("Clear date filter"))
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(Color.orange.opacity(colorScheme == .dark ? 0.14 : 0.10), in: shape)
-        .overlay { shape.strokeBorder(Color.orange.opacity(0.32), lineWidth: 0.6) }
-        .fixedSize(horizontal: true, vertical: false)
     }
 }
