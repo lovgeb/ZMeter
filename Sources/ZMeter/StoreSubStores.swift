@@ -92,6 +92,7 @@ final class QuotaStore: ObservableObject {
     @Published var dismissedProviderIncidents: [String: DismissedProviderIncident]
     @Published var dismissedSpendBudgetAlerts: Set<String>
     @Published var spendBudgetNotificationsEnabled: Bool
+    @Published var spendBudgetNotificationAuthStatus: SpendBudgetNotificationAuthStatus
     @Published var quotaHistory: QuotaHistorySnapshot {
         didSet { onQuotaHistoryDidSet?() }
     }
@@ -117,12 +118,14 @@ final class QuotaStore: ObservableObject {
         dismissedProviderIncidents: [String: DismissedProviderIncident] = [:],
         dismissedSpendBudgetAlerts: Set<String> = [],
         spendBudgetNotificationsEnabled: Bool = true,
+        spendBudgetNotificationAuthStatus: SpendBudgetNotificationAuthStatus = .notDetermined,
         quotaHistory: QuotaHistorySnapshot
     ) {
         self.quotaSettings = quotaSettings
         self.dismissedProviderIncidents = dismissedProviderIncidents
         self.dismissedSpendBudgetAlerts = dismissedSpendBudgetAlerts
         self.spendBudgetNotificationsEnabled = spendBudgetNotificationsEnabled
+        self.spendBudgetNotificationAuthStatus = spendBudgetNotificationAuthStatus
         self.quotaHistory = quotaHistory
     }
 }
@@ -250,6 +253,7 @@ final class SettingsStore: ObservableObject {
     }
 
     var automationSettingsOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    var spendBudgetNotificationSettingsOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     var pasteboardCopier: ((String) -> Void)?
 
     private var isSyncingSettingsAPIKeyDraft = false
