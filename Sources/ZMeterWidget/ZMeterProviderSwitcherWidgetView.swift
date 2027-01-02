@@ -83,6 +83,7 @@ import ZMeterShared
                     ZMeterEmptyWidgetView(isCompact: family == .systemSmall)
                 }
             }
+            .statusColorPreferences(entry.snapshot?.displaySettings.statusColors ?? .default)
             .widgetURL(WidgetDeepLink.dashboardURL)
             .zmeterWidgetBackground()
         }
@@ -96,6 +97,8 @@ import ZMeterShared
         var slot: WidgetProviderSwitcherSlot = .defaultSlot
 
         @Environment(\.colorScheme) private var colorScheme
+        @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+        @Environment(\.statusColorPreferences) private var statusColorPreferences
         @Environment(\.widgetRenderingMode) private var renderingMode
 
         var body: some View {
@@ -240,7 +243,9 @@ import ZMeterShared
                 pace: pace,
                 isWeekly: isWeekly,
                 isFullColor: renderingMode.isFullColor,
-                colorScheme: colorScheme
+                colorScheme: colorScheme,
+                highContrast: statusColorPreferences.effectiveHighContrast(for: colorSchemeContrast),
+                overrides: statusColorPreferences.overrides
             )
         }
 

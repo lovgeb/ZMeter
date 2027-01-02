@@ -129,6 +129,8 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
             resetTimeDisplayStyle: displaySettings.resetTimeDisplayStyle,
             appLanguage: displaySettings.appLanguage,
             paceSchedule: displaySettings.paceSchedule,
+            highContrastStatusColors: displaySettings.highContrastStatusColors,
+            statusColorOverrides: displaySettings.statusColorOverrides,
             isQuotaStale: isQuotaStale,
             tokenTotals: tokenTotals,
             dailyUsageHistory: dailyUsageHistory,
@@ -214,6 +216,8 @@ public extension WidgetSnapshot {
         public let resetTimeDisplayStyle: ResetTimeDisplayStyle
         public let appLanguage: AppLanguagePreference
         public let paceSchedule: QuotaPaceSchedule
+        public let highContrastStatusColors: Bool
+        public let statusColorOverrides: StatusColorOverrides
         public let isQuotaStale: Bool
         public let tokenTotals: WidgetTokenTotals?
         public let dailyUsageHistory: [WidgetDailyUsageBar]?
@@ -231,6 +235,8 @@ public extension WidgetSnapshot {
             resetTimeDisplayStyle: ResetTimeDisplayStyle = .countdown,
             appLanguage: AppLanguagePreference = .system,
             paceSchedule: QuotaPaceSchedule = .default,
+            highContrastStatusColors: Bool = false,
+            statusColorOverrides: StatusColorOverrides = .empty,
             isQuotaStale: Bool,
             tokenTotals: WidgetTokenTotals?,
             dailyUsageHistory: [WidgetDailyUsageBar]? = nil,
@@ -247,6 +253,8 @@ public extension WidgetSnapshot {
             self.resetTimeDisplayStyle = resetTimeDisplayStyle
             self.appLanguage = appLanguage
             self.paceSchedule = paceSchedule.sanitized
+            self.highContrastStatusColors = highContrastStatusColors
+            self.statusColorOverrides = statusColorOverrides.sanitized
             self.isQuotaStale = isQuotaStale
             self.tokenTotals = tokenTotals
             self.dailyUsageHistory = dailyUsageHistory

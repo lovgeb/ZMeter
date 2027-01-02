@@ -457,6 +457,12 @@ final class Store: ObservableObject {
         try Store.prepareCustomPricingFileThrowing(fileURL: fileURL, directoryURL: directoryURL)
     }
 
+    var networkProxyProbeTask: Task<Void, Never>?
+    var networkProxyProbeGeneration: UInt64 = 0
+    var networkProxyProbeRunner: @Sendable (NetworkProxyEndpoint) async -> NetworkProxyProbeResult = {
+        await NetworkProxyProbe.probe($0)
+    }
+
     let customPricingLoader: @Sendable (URL, URL, Bool) -> LocalPricingResolver
 
     var providerStatusNotices: [String: QuotaStatusNotice] {
@@ -907,8 +913,8 @@ final class Store: ObservableObject {
     private var dayObserver: NSObjectProtocol?
     private var powerStateObserver: NSObjectProtocol?
     private var thermalStateObserver: NSObjectProtocol?
-    private let isLowPowerModeEnabled: () -> Bool
-    private let thermalStateProvider: () -> ProcessInfo.ThermalState
+    let isLowPowerModeEnabled: () -> Bool
+    let thermalStateProvider: () -> ProcessInfo.ThermalState
     private let onBatteryProvider: () -> Bool
     private var frontmostAppObserver: NSObjectProtocol?
     var currentHourByClient: [String: HourlyJSON.Entry] = [:]
@@ -1003,6 +1009,7 @@ final class Store: ObservableObject {
         sessionExplorerStore = SessionExplorerStore()
         settingsStore = Self.makeSettingsStore(defaults: defaults)
         bindSubStoreSideEffects()
+        syncAutoRefreshConstraintReason()
         startInitialHydration()
     }
 
@@ -1132,6 +1139,9 @@ final class Store: ObservableObject {
             || oldValue.agentMonthlySpendCapsUSD != quotaSettings.agentMonthlySpendCapsUSD
         if capsChanged {
             evaluateSpendBudgetAlerts()
+        }
+        if oldValue.refreshInterval != quotaSettings.refreshInterval {
+            syncAutoRefreshConstraintReason()
         }
     }
 
@@ -1319,6 +1329,7 @@ final class Store: ObservableObject {
     }
 
     func handlePowerOrThermalStateChanged() {
+        syncAutoRefreshConstraintReason()
         guard allowsAutomaticRefresh else { return }
         scheduleNextRefresh()
     }
@@ -2402,13 +2413,31 @@ final class Store: ObservableObject {
         let health = quotaHealth
         let lastFetch = lastSuccessfulQuotaFetch
         let currentError = errorMessage
-        return Task { @MainActor in
-            await ZMeterLogger.shared.copyDiagnosticsToPasteboard(
+        return Task { @MainActor [weak self] in
+            let bundle = await ZMeterLogger.shared.copyDiagnosticsToPasteboard(
                 quotaHealth: health,
                 lastSuccessfulQuotaFetch: lastFetch,
                 errorMessage: currentError
             )
+            guard let self else { return bundle }
+            let notice = ExportNotice(copiedLabel: L("diagnostics"))
+            presentExportNotice(notice)
+            announceClipboardNotice(notice)
+            return bundle
         }
+    }
+
+    private func announceClipboardNotice(_ notice: ExportNotice) {
+        guard let app = NSApp else { return }
+        let message = ExportNoticeBanner.message(for: notice)
+        NSAccessibility.post(
+            element: app,
+            notification: .announcementRequested,
+            userInfo: [
+                .announcement: message,
+                .priority: NSAccessibilityPriorityLevel.high.rawValue
+            ]
+        )
     }
 
     func openTroubleshootingGuide() {
@@ -2618,6 +2647,7 @@ final class Store: ObservableObject {
         var next = quotaSettings
         next.setRefreshInterval(interval)
         applyQuotaSettings(next)
+        syncAutoRefreshConstraintReason()
         scheduleNextRefresh()
     }
 
