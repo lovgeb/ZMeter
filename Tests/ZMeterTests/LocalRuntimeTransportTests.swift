@@ -57,13 +57,13 @@ final class LocalRuntimeTransportTests: XCTestCase {
                 .redirect(statusCode: 302, location: redirectTarget)
             }
 
-            let result = await LocalRuntimeCollector.fetchLoopbackHTTP(
+            let result = await LocalRuntimeCollector.fetchLoopbackHTTPDetailed(
                 url: originURL,
                 timeout: 2.0,
                 session: makeStubSession(),
                 extraHeaders: [StubProviderStatusURLProtocol.stubIDHeader: stubID]
             )
-            XCTAssertNil(result)
+            XCTAssertEqual(result, .invalidResponse)
             XCTAssertEqual(StubProviderStatusURLProtocol.recordedURLs(for: stubID), [originURL])
         }
     }
@@ -79,14 +79,14 @@ final class LocalRuntimeTransportTests: XCTestCase {
                 chunks: [Data(repeating: 0x41, count: 128)]
             )
         }
-        let result = await LocalRuntimeCollector.fetchLoopbackHTTP(
+        let result = await LocalRuntimeCollector.fetchLoopbackHTTPDetailed(
             url: url,
             timeout: 2.0,
             session: makeStubSession(),
             maxResponseBytes: 64,
             extraHeaders: [StubProviderStatusURLProtocol.stubIDHeader: stubID]
         )
-        XCTAssertNil(result)
+        XCTAssertEqual(result, .invalidResponse)
     }
 
     func testFetchLoopbackHTTPAbortsOversizedStreamedResponseAndAcceptsValidPayload() async throws {
@@ -104,14 +104,14 @@ final class LocalRuntimeTransportTests: XCTestCase {
                 ]
             )
         }
-        let streamedResult = await LocalRuntimeCollector.fetchLoopbackHTTP(
+        let streamedResult = await LocalRuntimeCollector.fetchLoopbackHTTPDetailed(
             url: url,
             timeout: 2.0,
             session: makeStubSession(),
             maxResponseBytes: 64,
             extraHeaders: [StubProviderStatusURLProtocol.stubIDHeader: streamedStubID]
         )
-        XCTAssertNil(streamedResult)
+        XCTAssertEqual(streamedResult, .invalidResponse)
 
         let okStubID = UUID().uuidString
         defer { StubProviderStatusURLProtocol.unregister(id: okStubID) }
@@ -123,15 +123,14 @@ final class LocalRuntimeTransportTests: XCTestCase {
                 chunks: [payload]
             )
         }
-        let okResult = await LocalRuntimeCollector.fetchLoopbackHTTP(
+        let okResult = await LocalRuntimeCollector.fetchLoopbackHTTPDetailed(
             url: url,
             timeout: 2.0,
             session: makeStubSession(),
             maxResponseBytes: 64,
             extraHeaders: [StubProviderStatusURLProtocol.stubIDHeader: okStubID]
         )
-        XCTAssertEqual(okResult?.0, payload)
-        XCTAssertEqual(okResult?.1, 200)
+        XCTAssertEqual(okResult, .response(payload, 200))
     }
 
     func testInvalidPortSanitizationFallsBackToKindDefaultPort() {

@@ -262,15 +262,6 @@ public final class LocalRuntimeCollector: @unchecked Sendable {
         return await transport(url, timeout)
     }
 
-    func fetchLoopback(port: Int, path: String) async -> (Data, Int)? {
-        switch await fetchLoopbackDetailed(port: port, path: path) {
-        case let .response(data, statusCode):
-            (data, statusCode)
-        case .timedOut, .connectionFailed, .invalidResponse:
-            nil
-        }
-    }
-
     private static let defaultDetailedHTTPTransport: LocalRuntimeDetailedTransport = { url, timeout in
         await fetchLoopbackHTTPDetailed(url: url, timeout: timeout, session: sharedLoopbackSession)
     }
