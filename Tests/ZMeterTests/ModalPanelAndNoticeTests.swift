@@ -146,6 +146,40 @@ final class ModalPanelAndNoticeTests: XCTestCase {
     }
 
     @MainActor
+    func testCopyDiagnosticsSetsClipboardNoticeAndAutoDismissesWhenPopoverOpen() async throws {
+        let store = try makeTestStore()
+        store.exportNoticeDismissDelay = 0.08
+        store.isPopoverOpen = true
+
+        let bundle = await store.copyDiagnostics().value
+        XCTAssertFalse(bundle.isEmpty)
+        XCTAssertEqual(store.exportNotice?.destination, .clipboard(L("diagnostics")))
+
+        waitUntil(timeout: 1.0) { store.exportNotice == nil }
+        XCTAssertNil(store.exportNotice)
+    }
+
+    @MainActor
+    func testCopyDiagnosticsDefersAutoDismissUntilPopoverOpens() async throws {
+        let store = try makeTestStore()
+        store.exportNoticeDismissDelay = 0.08
+        store.isPopoverOpen = false
+
+        let bundle = await store.copyDiagnostics().value
+        XCTAssertFalse(bundle.isEmpty)
+        XCTAssertEqual(store.exportNotice?.destination, .clipboard(L("diagnostics")))
+
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.16))
+        XCTAssertEqual(store.exportNotice?.destination, .clipboard(L("diagnostics")))
+
+        store.isPopoverOpen = true
+        XCTAssertEqual(store.exportNotice?.destination, .clipboard(L("diagnostics")))
+
+        waitUntil(timeout: 1.0) { store.exportNotice == nil }
+        XCTAssertNil(store.exportNotice)
+    }
+
+    @MainActor
     func testInlineNoticesDismissExplicitly() throws {
         let store = try makeTestStore()
         store.portablePreferencesNotice = Store.PortablePreferencesNotice(

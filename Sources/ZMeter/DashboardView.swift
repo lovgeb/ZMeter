@@ -1189,7 +1189,7 @@ struct DashboardView: View {
                     }
                 }
 
-                HStack(spacing: 6) {
+                BannerPillFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
                     healthBannerRetryButton(
                         warningColor: warningColor,
                         isRetrying: store.isQuotaRefreshing,
@@ -1203,7 +1203,9 @@ struct DashboardView: View {
                     BannerSecondaryPillButton(title: L("Open Log")) {
                         store.openLogs()
                     }
-                    Spacer(minLength: 0)
+                    BannerSecondaryPillButton(title: L("Copy Diagnostics")) {
+                        store.copyDiagnostics()
+                    }
                 }
             }
         )
@@ -1309,7 +1311,7 @@ struct DashboardView: View {
             accentColor: warningColor,
             onDismiss: onDismiss
         ) {
-            HStack(spacing: 6) {
+            BannerPillFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
                 healthBannerRetryButton(
                     warningColor: warningColor,
                     isRetrying: isRetrying,
@@ -1320,11 +1322,13 @@ struct DashboardView: View {
                     store.openLogs()
                 }
 
+                BannerSecondaryPillButton(title: L("Copy Diagnostics")) {
+                    store.copyDiagnostics()
+                }
+
                 BannerSecondaryPillButton(title: L("Help")) {
                     store.openTroubleshootingGuide()
                 }
-
-                Spacer(minLength: 0)
             }
         }
     }
