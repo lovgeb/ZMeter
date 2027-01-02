@@ -30,12 +30,14 @@ struct SessionExplorerWindowView: View {
                     agentOptions: viewModel.agentOptions,
                     modelOptions: viewModel.modelOptions,
                     isRefreshing: viewModel.isRefreshingSessionIndex,
+                    isScanningOptimize: viewModel.isScanningOptimize,
                     currencyContext: viewModel.currencyDisplayContext,
                     paneBorder: paneBorder,
                     availableWidth: geo.size.width,
                     referenceDate: viewModel.referenceDate,
                     calendar: viewModel.activeCalendar,
-                    onRefreshIndex: { viewModel.refreshSessionIndex(forceFullScan: true) }
+                    onRefreshIndex: { viewModel.refreshSessionIndex(forceFullScan: true) },
+                    onRescanOptimize: { viewModel.rescanOptimizeDiagnostics() }
                 )
                 CardHairline()
                 if state.mode == .compare {
@@ -54,6 +56,18 @@ struct SessionExplorerWindowView: View {
                             }
                         )
                     }
+                } else if state.mode == .optimize {
+                    SessionExplorerOptimizeView(
+                        report: viewModel.optimizeReport,
+                        isScanning: viewModel.isScanningOptimize,
+                        categoryFilter: $state.optimizeCategoryFilter,
+                        currencyContext: viewModel.currencyDisplayContext,
+                        paneBackground: paneBackground,
+                        paneBorder: paneBorder,
+                        onDrillDownToSessions: { finding in
+                            state.drillDownFromDiagnosticFinding(finding)
+                        }
+                    )
                 } else {
                     splitBody(
                         totalIndexedCount: viewModel.totalIndexedCount,

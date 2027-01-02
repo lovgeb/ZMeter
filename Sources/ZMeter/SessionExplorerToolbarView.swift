@@ -10,12 +10,14 @@ struct SessionExplorerToolbarView: View {
     let agentOptions: [String]
     let modelOptions: [String]
     let isRefreshing: Bool
+    var isScanningOptimize = false
     let currencyContext: CurrencyDisplayContext
     let paneBorder: Color
     var availableWidth: CGFloat = 1200
     var referenceDate = Date()
     var calendar: Calendar = .current
     var onRefreshIndex: () -> Void = {}
+    var onRescanOptimize: () -> Void = {}
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -35,6 +37,16 @@ struct SessionExplorerToolbarView: View {
                         referenceDate: referenceDate,
                         calendar: calendar,
                         paneBorder: paneBorder
+                    )
+                }
+            } else if state.mode == .optimize {
+                HStack(spacing: 10) {
+                    SessionExplorerModeSwitcher(mode: $state.mode, paneBorder: paneBorder)
+                    SessionExplorerOptimizeToolbarControls(
+                        state: state,
+                        isScanning: isScanningOptimize,
+                        paneBorder: paneBorder,
+                        onRescan: onRescanOptimize
                     )
                 }
             } else if usesTwoRowLayout {
@@ -85,6 +97,12 @@ struct SessionExplorerToolbarView: View {
         }
         if let projectKey = state.selectedProjectKey, !projectKey.isEmpty {
             projectFilterPill(label: state.selectedProjectName ?? projectKey)
+        }
+        if let sessionIDs = state.selectedSessionIDsFilter, !sessionIDs.isEmpty {
+            sessionIDsFilterPill(
+                label: state.selectedSessionIDsFilterLabel ?? L("Optimize"),
+                count: sessionIDs.count
+            )
         }
         dateFilterControl
     }
@@ -173,6 +191,18 @@ private extension SessionExplorerToolbarView {
             dismissAccessibilityLabel: L("Clear project filter")
         ) {
             state.clearProjectFilter()
+        }
+    }
+
+    func sessionIDsFilterPill(label: String, count: Int) -> some View {
+        SessionExplorerDismissibleFilterPill(
+            label: "\(label) (\(count))",
+            leadingSystemImage: "wand.and.stars",
+            truncationMode: .tail,
+            maxLabelWidth: 190,
+            dismissAccessibilityLabel: L("Clear diagnostic session filter")
+        ) {
+            state.clearSessionIDsFilter()
         }
     }
 

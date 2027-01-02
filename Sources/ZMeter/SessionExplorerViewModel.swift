@@ -17,18 +17,22 @@ final class SessionExplorerViewModel: ObservableObject {
     @Published private(set) var currencyDisplayContext: CurrencyDisplayContext = .usdFallback
     @Published private(set) var snapshot: UsageSnapshot?
     @Published private(set) var comparisonResult: PeriodComparisonResult?
+    @Published var optimizeReport: TokenWasteDiagnosticsReport?
+    @Published var isScanningOptimize = false
 
     private(set) var queryExecutionCount = 0
     private(set) var facetRecomputationCount = 0
     private(set) var comparisonExecutionCount = 0
     private(set) var isBound = false
 
-    private let state: SessionExplorerWindowState
+    let state: SessionExplorerWindowState
+    let diagnosticsScanner: TokenWasteDiagnosticsScanner
     private let searchDebounceInterval: TimeInterval
-    private weak var store: Store?
+    weak var store: Store?
+    var optimizeScanGeneration = 0
 
     private var storeCancellables = Set<AnyCancellable>()
-    private var stateCancellables = Set<AnyCancellable>()
+    var stateCancellables = Set<AnyCancellable>()
     private var searchDebounceWorkItem: DispatchWorkItem?
 
     private var indexedSessions: [IndexedSession] = []
@@ -49,6 +53,7 @@ final class SessionExplorerViewModel: ObservableObject {
         var selectedAgentID: String?
         var selectedModelID: String?
         var selectedProjectKey: String?
+        var selectedSessionIDsFilter: Set<String>?
         var debouncedSearchText = ""
         var sortField: SessionSortField = .startTime
         var sortAscending = false
@@ -69,10 +74,12 @@ final class SessionExplorerViewModel: ObservableObject {
 
     init(
         state: SessionExplorerWindowState,
-        searchDebounceInterval: TimeInterval = SessionExplorerViewModel.defaultSearchDebounceInterval
+        searchDebounceInterval: TimeInterval = SessionExplorerViewModel.defaultSearchDebounceInterval,
+        diagnosticsScanner: TokenWasteDiagnosticsScanner = .shared
     ) {
         self.state = state
         self.searchDebounceInterval = searchDebounceInterval
+        self.diagnosticsScanner = diagnosticsScanner
         comparisonCriteria = ComparisonCriteria(
             mode: state.mode,
             rangeA: state.compareRangeA,
@@ -85,6 +92,7 @@ final class SessionExplorerViewModel: ObservableObject {
             syncCriteriaFromState()
             recomputeVisibleSessionsIfNeeded()
             recomputeComparisonIfNeeded()
+            scanOptimizeDiagnosticsIfNeeded()
             return
         }
 
@@ -98,6 +106,7 @@ final class SessionExplorerViewModel: ObservableObject {
         syncCriteriaFromState()
         applyIndexedSessions(store.indexedSessions, forceFacetUpdate: facetRecomputationCount == 0)
         recomputeComparisonIfNeeded()
+        scanOptimizeDiagnosticsIfNeeded()
 
         installStoreSubscriptions(for: store)
         installStateSubscriptions()
@@ -185,6 +194,10 @@ private extension SessionExplorerViewModel {
             .sink { [weak self] value in self?.updateCriteria { $0.selectedProjectKey = value } }
             .store(in: &stateCancellables)
 
+        state.$selectedSessionIDsFilter.dropFirst().removeDuplicates()
+            .sink { [weak self] value in self?.updateCriteria { $0.selectedSessionIDsFilter = value } }
+            .store(in: &stateCancellables)
+
         state.$sortField.dropFirst().removeDuplicates()
             .sink { [weak self] value in self?.updateCriteria { $0.sortField = value } }
             .store(in: &stateCancellables)
@@ -201,6 +214,8 @@ private extension SessionExplorerViewModel {
             .sink { [weak self] value in self?.updateComparisonCriteria { $0.mode = value } }
             .store(in: &stateCancellables)
 
+        installOptimizeStateSubscriptions()
+
         state.$compareRangeA.dropFirst().removeDuplicates()
             .sink { [weak self] value in self?.updateComparisonCriteria { $0.rangeA = value } }
             .store(in: &stateCancellables)
@@ -212,6 +227,7 @@ private extension SessionExplorerViewModel {
         state.onBatchUpdateComplete = { [weak self] in
             self?.recomputeVisibleSessionsIfNeeded()
             self?.recomputeComparisonIfNeeded()
+            self?.scanOptimizeDiagnosticsIfNeeded()
         }
     }
 
@@ -230,6 +246,7 @@ private extension SessionExplorerViewModel {
             selectedAgentID: state.selectedAgentID,
             selectedModelID: state.selectedModelID,
             selectedProjectKey: state.selectedProjectKey,
+            selectedSessionIDsFilter: state.selectedSessionIDsFilter,
             debouncedSearchText: state.searchText,
             sortField: state.sortField,
             sortAscending: state.sortAscending
@@ -328,6 +345,7 @@ private extension SessionExplorerViewModel {
             agentFilter: criteria.selectedAgentID,
             modelFilter: criteria.selectedModelID,
             projectFilter: criteria.selectedProjectKey,
+            sessionIDsFilter: criteria.selectedSessionIDsFilter,
             searchText: criteria.debouncedSearchText,
             sortField: criteria.sortField,
             sortAscending: criteria.sortAscending
