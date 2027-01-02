@@ -1,6 +1,99 @@
 import Foundation
 
 extension ProjectPeriodAggregator {
+    struct ProjectTotalSummary: Equatable, Sendable {
+        let id: String
+        let name: String
+        let estimatedCostUSD: Double
+        let tokens: Int
+    }
+
+    static func aggregateProjectTotals(
+        projectUsage: ProjectUsageSummary?,
+        days: [NormalizedDay],
+        includesDate: (String) -> Bool
+    ) -> [String: ProjectTotalSummary] {
+        guard let projectUsage, !projectUsage.isEmpty else { return [:] }
+
+        let rates = buildProjectTotalRates(from: days, includesDate: includesDate)
+        let totals = foldProjectDailyTotals(
+            daily: projectUsage.daily,
+            rates: rates,
+            includesDate: includesDate
+        )
+        guard !totals.isEmpty else { return [:] }
+
+        let displayNames = resolvedDisplayNames(for: Array(totals.keys), identities: projectUsage.identities)
+        var result: [String: ProjectTotalSummary] = [:]
+        result.reserveCapacity(totals.count)
+        for (projectKey, total) in totals where total.tokens > 0 || total.costUSD > 0 {
+            result[projectKey] = ProjectTotalSummary(
+                id: projectKey,
+                name: displayNames[projectKey] ?? projectKey,
+                estimatedCostUSD: total.costUSD,
+                tokens: total.tokens
+            )
+        }
+        return result
+    }
+
+    private static func buildProjectTotalRates(
+        from days: [NormalizedDay],
+        includesDate: (String) -> Bool
+    ) -> CostRates {
+        var rates = CostRates()
+        for day in days where includesDate(day.date) {
+            for row in day.rows {
+                let totalTokens = row.tokens.total
+                guard totalTokens > 0 else { continue }
+                guard let cost = row.asClientRow.validCostUSD, cost.isFinite, cost > 0 else { continue }
+                let dayKey = DayClientModelKey(date: day.date, client: row.client, model: row.canonicalModel)
+                let pairKey = ClientModelKey(client: row.client, model: row.canonicalModel)
+                rates.recordSharedDay(dayKey: dayKey, tokens: totalTokens, cost: cost)
+                rates.recordWindowFallback(pairKey: pairKey, tokens: totalTokens, cost: cost)
+            }
+        }
+        return rates
+    }
+
+    private static func foldProjectDailyTotals(
+        daily: ProjectDailyUsageTable,
+        rates: CostRates,
+        includesDate: (String) -> Bool
+    ) -> [String: (tokens: Int, costUSD: Double)] {
+        var totals: [String: (tokens: Int, costUSD: Double)] = [:]
+        var canonicalCache: [String: String] = [:]
+        for (date, byProject) in daily where includesDate(date) {
+            for (projectKey, byClient) in byProject {
+                var entry = totals[projectKey] ?? (tokens: 0, costUSD: 0)
+                for (client, byModel) in byClient {
+                    for (rawModel, usage) in byModel where usage.tokens > 0 {
+                        let canonical = resolveCanonicalModel(rawModel, cache: &canonicalCache)
+                        let pairKey = ClientModelKey(client: client, model: canonical)
+                        let (costUSD, _) = resolveSharedCost(
+                            usage: usage,
+                            date: date,
+                            pairKey: pairKey,
+                            sharedDayRates: rates
+                        ) ?? resolveFallbackCost(
+                            usage: usage,
+                            pairKey: pairKey,
+                            rates: rates
+                        )
+                        entry.tokens = entry.tokens.addingSaturating(usage.tokens)
+                        if costUSD.isFinite, costUSD > 0 {
+                            entry.costUSD += costUSD
+                        }
+                    }
+                }
+                if entry.tokens > 0 || entry.costUSD > 0 {
+                    totals[projectKey] = entry
+                }
+            }
+        }
+        return totals
+    }
+
     static func finalizeProjects(
         folded: FoldedProjects,
         periodPairs: [ClientModelKey: UsageAccumulator],
@@ -41,7 +134,7 @@ extension ProjectPeriodAggregator {
         return rows
     }
 
-    private static func resolvedDisplayNames(
+    static func resolvedDisplayNames(
         for keys: [String],
         identities: [String: ProjectIdentity]
     ) -> [String: String] {

@@ -3,27 +3,17 @@ import ZMeterCore
 
 /// Full Compare workspace rendered inside the detached Session Explorer window.
 struct SessionExplorerCompareView: View {
-    @ObservedObject var state: SessionExplorerWindowState
-    let snapshot: UsageSnapshot?
+    let result: PeriodComparisonResult
+    let metric: ComparisonMetric
     let currencyContext: CurrencyDisplayContext
     let paneBackground: Color
     let paneBorder: Color
+    let onSelectModel: (String) -> Void
+    let onSelectProject: (String, String) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
 
-    private var comparison: PeriodComparisonResult {
-        let calendar = snapshot?.calendar ?? .current
-        return PeriodComparisonEngine.compare(
-            dailyContributions: snapshot?.dailyContributions ?? [],
-            projectUsage: snapshot?.projectUsage,
-            rangeA: state.compareRangeA,
-            rangeB: state.compareRangeB,
-            calendar: calendar
-        )
-    }
-
     var body: some View {
-        let result = comparison
         VStack(spacing: 0) {
             summaryStrip(result: result)
             CardHairline()
@@ -34,7 +24,7 @@ struct SessionExplorerCompareView: View {
                     }
                     SessionExplorerCompareChartView(
                         result: result,
-                        metric: state.compareMetric,
+                        metric: metric,
                         currencyContext: currencyContext,
                         paneBackground: paneBackground,
                         paneBorder: paneBorder
@@ -42,16 +32,12 @@ struct SessionExplorerCompareView: View {
                     SessionExplorerCompareMoversView(
                         modelMovers: result.topModelMovers,
                         projectMovers: result.topProjectMovers,
-                        metric: state.compareMetric,
+                        metric: metric,
                         currencyContext: currencyContext,
                         paneBackground: paneBackground,
                         paneBorder: paneBorder,
-                        onSelectModel: { model in
-                            state.drillDownFromModelMover(model)
-                        },
-                        onSelectProject: { projectKey, projectName in
-                            state.drillDownFromProjectMover(projectKey: projectKey, projectName: projectName)
-                        }
+                        onSelectModel: onSelectModel,
+                        onSelectProject: onSelectProject
                     )
                 }
                 .padding(14)
@@ -61,8 +47,8 @@ struct SessionExplorerCompareView: View {
     }
 
     private func summaryStrip(result: PeriodComparisonResult) -> some View {
-        let perDayDelta = state.compareMetric == .cost ? result.costPerDayDelta : result.tokensPerDayDelta
-        let per100Delta = state.compareMetric == .cost
+        let perDayDelta = metric == .cost ? result.costPerDayDelta : result.tokensPerDayDelta
+        let per100Delta = metric == .cost
             ? result.costPer100MessagesDelta
             : result.tokensPer100MessagesDelta
 
@@ -201,7 +187,7 @@ struct SessionExplorerCompareView: View {
 
     private func formattedRatePerDay(_ value: Double) -> String {
         let suffix = L("/day")
-        switch state.compareMetric {
+        switch metric {
         case .cost:
             return "\(ComparePalette.formatCost(value, context: currencyContext))\(suffix)"
         case .tokens:
@@ -211,7 +197,7 @@ struct SessionExplorerCompareView: View {
 
     private func formattedRatePer100(_ value: Double?, hasMessages: Bool) -> String {
         guard hasMessages, let value else { return L("N/A") }
-        switch state.compareMetric {
+        switch metric {
         case .cost:
             return ComparePalette.formatCost(value, context: currencyContext)
         case .tokens:

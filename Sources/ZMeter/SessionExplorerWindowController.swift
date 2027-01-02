@@ -123,7 +123,7 @@ final class SessionExplorerWindowState: ObservableObject {
         }
     }
 
-    private func performBatchUpdate(_ updates: () -> Void) {
+    func performBatchUpdate(_ updates: () -> Void) {
         let wasBatchUpdating = isBatchUpdating
         isBatchUpdating = true
         updates()

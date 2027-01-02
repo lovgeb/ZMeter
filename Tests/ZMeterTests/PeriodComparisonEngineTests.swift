@@ -209,7 +209,76 @@ final class PeriodComparisonEngineTests: XCTestCase {
     }
 }
 
-private extension PeriodComparisonEngineTests {
+extension PeriodComparisonEngineTests {
+    func testAggregateProjectTotalsMatchesFullAggregateAcrossEdgeCases() throws {
+        let (days, projectUsage) = try makeParityFixture()
+        let range = ComparisonDateRange(startKey: "2026-12-17", endKey: "2026-12-18")
+        var bucket = Bucket()
+        bucket.tokens = 9000
+        bucket.estimatedCostUSD = 42.0
+        bucket.pricedTokens = 7000
+
+        let fullRows = ProjectPeriodAggregator.aggregate(
+            projectUsage: projectUsage,
+            days: days,
+            periodBucket: bucket,
+            includesDate: { range.contains($0) }
+        ).filter { !$0.isUnattributed }
+        let lightweight = ProjectPeriodAggregator.aggregateProjectTotals(
+            projectUsage: projectUsage,
+            days: days,
+            includesDate: { range.contains($0) }
+        )
+
+        XCTAssertEqual(lightweight.count, fullRows.count)
+        for row in fullRows {
+            let light = try XCTUnwrap(lightweight[row.id])
+            XCTAssertEqual(light.name, row.name)
+            XCTAssertEqual(light.tokens, row.tokens)
+            XCTAssertEqual(light.estimatedCostUSD.bitPattern, row.estimatedCostUSD.bitPattern)
+        }
+    }
+
+    func testComparisonDateRangeFastPathMatchesReaderDateParsersAcrossZonesAndFallbacks() throws {
+        let timeZones = try [
+            XCTUnwrap(TimeZone(identifier: "UTC")),
+            XCTUnwrap(TimeZone(identifier: "America/Los_Angeles")),
+            XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+        ]
+        let ranges = [
+            ComparisonDateRange(startKey: "2024-02-27", endKey: "2024-03-02"),
+            ComparisonDateRange(startKey: "2026-03-07", endKey: "2026-03-10"),
+            ComparisonDateRange(startKey: "2026-10-31", endKey: "2026-11-02"),
+            ComparisonDateRange(startKey: "2026-12-24T12:30:00Z", endKey: "2026-12-26T12:30:00Z")
+        ]
+
+        for timeZone in timeZones {
+            var cal = Calendar(identifier: .gregorian)
+            cal.timeZone = timeZone
+            let parsers = ReaderDateParsers()
+            parsers.syncTimeZone(timeZone)
+            for range in ranges {
+                XCTAssertEqual(range.startDate(calendar: cal), parsers.parseISO8601OrDay(range.startKey))
+                XCTAssertEqual(range.endDate(calendar: cal), parsers.parseISO8601OrDay(range.endKey))
+                XCTAssertEqual(range.dayKeys(calendar: cal), legacyDayKeys(range, calendar: cal, parsers: parsers))
+            }
+            let sampleStart = try XCTUnwrap(parsers.parseISO8601("2024-02-29T05:00:00Z"))
+            let sampleEnd = try XCTUnwrap(parsers.parseISO8601("2024-03-01T23:30:00Z"))
+            XCTAssertEqual(
+                ComparisonDateRange.fromDates(start: sampleStart, end: sampleEnd, calendar: cal),
+                ComparisonDateRange(startKey: parsers.dayKey(for: sampleStart), endKey: parsers.dayKey(for: sampleEnd))
+            )
+        }
+
+        let invalidRange = ComparisonDateRange(startKey: "2026-02-30", endKey: "2026-02-30")
+        XCTAssertNil(invalidRange.startDate(calendar: utcCalendar))
+        XCTAssertEqual(invalidRange.dayKeys(calendar: utcCalendar), ["2026-02-30"])
+        let capped = ComparisonDateRange(startKey: "2010-01-01", endKey: "2030-01-01")
+        XCTAssertEqual(capped.dayKeys(calendar: utcCalendar).count, 3660)
+    }
+}
+
+extension PeriodComparisonEngineTests {
     func makeBasicComparisonDays() -> [NormalizedDay] {
         [
             makeDay(
@@ -301,9 +370,9 @@ private extension PeriodComparisonEngineTests {
         )
     }
 
-    func makeRow(model: String, tokens: Int, cost: Double?) -> NormalizedClientRow {
+    func makeRow(client: String = "claude", model: String, tokens: Int, cost: Double?) -> NormalizedClientRow {
         NormalizedClientRow(
-            client: "claude",
+            client: client,
             canonicalModel: model,
             rawModelId: model,
             providerId: "anthropic",

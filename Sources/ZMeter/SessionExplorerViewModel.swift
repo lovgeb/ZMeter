@@ -2,32 +2,6 @@ import Combine
 import Foundation
 import ZMeterCore
 
-/// Main-actor-confined reusable `"yyyy-MM-dd"` formatter whose `timeZone` updates
-/// only when the active calendar time zone changes.
-@MainActor
-final class SessionExplorerDayKeyFormatter {
-    private let formatter: DateFormatter
-    private var cachedTimeZone: TimeZone?
-    private(set) var timeZoneUpdateCount = 0
-
-    init() {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.dateFormat = "yyyy-MM-dd"
-        self.formatter = formatter
-    }
-
-    func dayKey(for date: Date, timeZone: TimeZone) -> String {
-        if cachedTimeZone != timeZone {
-            formatter.timeZone = timeZone
-            cachedTimeZone = timeZone
-            timeZoneUpdateCount += 1
-        }
-        return formatter.string(from: date)
-    }
-}
-
 /// Narrow Combine-backed projection and memoized query/facet cache for Session Explorer.
 /// Subscribes only to session-explorer-relevant `Store` publishers and tears down all
 /// subscriptions when the detached window closes.
@@ -42,9 +16,11 @@ final class SessionExplorerViewModel: ObservableObject {
     @Published private(set) var isRefreshingSessionIndex = false
     @Published private(set) var currencyDisplayContext: CurrencyDisplayContext = .usdFallback
     @Published private(set) var snapshot: UsageSnapshot?
+    @Published private(set) var comparisonResult: PeriodComparisonResult?
 
     private(set) var queryExecutionCount = 0
     private(set) var facetRecomputationCount = 0
+    private(set) var comparisonExecutionCount = 0
     private(set) var isBound = false
 
     private let state: SessionExplorerWindowState
@@ -57,13 +33,16 @@ final class SessionExplorerViewModel: ObservableObject {
 
     private var indexedSessions: [IndexedSession] = []
     private var indexedSessionsRevision = 0
+    private var snapshotRevision = 0
     private var visibleSessionsByID: [String: IndexedSession] = [:]
 
     private(set) var activeCalendar: Calendar = .current
     private(set) var referenceDate: Date = .init()
     private var criteria = QueryCriteria()
+    private var comparisonCriteria: ComparisonCriteria
     private var lastAppliedRevision: Int?
     private var lastAppliedQuery: SessionQuery?
+    private var lastAppliedComparisonKey: ComparisonCacheKey?
 
     private struct QueryCriteria: Equatable {
         var datePreset: SessionExplorerDatePreset = .all
@@ -75,18 +54,37 @@ final class SessionExplorerViewModel: ObservableObject {
         var sortAscending = false
     }
 
+    private struct ComparisonCriteria: Equatable {
+        var mode: SessionExplorerMode
+        var rangeA: ComparisonDateRange
+        var rangeB: ComparisonDateRange
+    }
+
+    private struct ComparisonCacheKey: Equatable {
+        let snapshotRevision: Int
+        let calendar: Calendar
+        let rangeA: ComparisonDateRange
+        let rangeB: ComparisonDateRange
+    }
+
     init(
         state: SessionExplorerWindowState,
         searchDebounceInterval: TimeInterval = SessionExplorerViewModel.defaultSearchDebounceInterval
     ) {
         self.state = state
         self.searchDebounceInterval = searchDebounceInterval
+        comparisonCriteria = ComparisonCriteria(
+            mode: state.mode,
+            rangeA: state.compareRangeA,
+            rangeB: state.compareRangeB
+        )
     }
 
     func bind(to store: Store) {
         if isBound, self.store === store {
             syncCriteriaFromState()
             recomputeVisibleSessionsIfNeeded()
+            recomputeComparisonIfNeeded()
             return
         }
 
@@ -99,6 +97,7 @@ final class SessionExplorerViewModel: ObservableObject {
         currencyDisplayContext = store.currencyDisplayContext
         syncCriteriaFromState()
         applyIndexedSessions(store.indexedSessions, forceFacetUpdate: facetRecomputationCount == 0)
+        recomputeComparisonIfNeeded()
 
         installStoreSubscriptions(for: store)
         installStateSubscriptions()
@@ -127,8 +126,10 @@ final class SessionExplorerViewModel: ObservableObject {
     func refreshSessionIndex(forceFullScan: Bool) {
         store?.refreshSessionIndex(forceFullScan: forceFullScan)
     }
+}
 
-    private func installStoreSubscriptions(for store: Store) {
+private extension SessionExplorerViewModel {
+    func installStoreSubscriptions(for store: Store) {
         store.sessionExplorerStore.$indexedSessions
             .dropFirst()
             .sink { [weak self] sessions in
@@ -150,6 +151,7 @@ final class SessionExplorerViewModel: ObservableObject {
                 guard let self else { return }
                 syncStoreSnapshot(snapshot, fallbackDate: store?.now() ?? Date())
                 recomputeVisibleSessionsIfNeeded()
+                recomputeComparisonIfNeeded()
             }
             .store(in: &storeCancellables)
 
@@ -166,7 +168,7 @@ final class SessionExplorerViewModel: ObservableObject {
             .store(in: &storeCancellables)
     }
 
-    private func installStateSubscriptions() {
+    func installStateSubscriptions() {
         state.$datePreset.dropFirst().removeDuplicates()
             .sink { [weak self] value in self?.updateCriteria { $0.datePreset = value } }
             .store(in: &stateCancellables)
@@ -195,18 +197,32 @@ final class SessionExplorerViewModel: ObservableObject {
             .sink { [weak self] value in self?.handleSearchTextChange(value) }
             .store(in: &stateCancellables)
 
+        state.$mode.dropFirst().removeDuplicates()
+            .sink { [weak self] value in self?.updateComparisonCriteria { $0.mode = value } }
+            .store(in: &stateCancellables)
+
+        state.$compareRangeA.dropFirst().removeDuplicates()
+            .sink { [weak self] value in self?.updateComparisonCriteria { $0.rangeA = value } }
+            .store(in: &stateCancellables)
+
+        state.$compareRangeB.dropFirst().removeDuplicates()
+            .sink { [weak self] value in self?.updateComparisonCriteria { $0.rangeB = value } }
+            .store(in: &stateCancellables)
+
         state.onBatchUpdateComplete = { [weak self] in
             self?.recomputeVisibleSessionsIfNeeded()
+            self?.recomputeComparisonIfNeeded()
         }
     }
 
-    private func syncStoreSnapshot(_ snapshot: UsageSnapshot?, fallbackDate: Date) {
+    func syncStoreSnapshot(_ snapshot: UsageSnapshot?, fallbackDate: Date) {
         self.snapshot = snapshot
+        snapshotRevision &+= 1
         activeCalendar = snapshot?.calendar ?? .current
         referenceDate = snapshot?.generatedAt ?? fallbackDate
     }
 
-    private func syncCriteriaFromState() {
+    func syncCriteriaFromState() {
         searchDebounceWorkItem?.cancel()
         searchDebounceWorkItem = nil
         criteria = QueryCriteria(
@@ -218,15 +234,48 @@ final class SessionExplorerViewModel: ObservableObject {
             sortField: state.sortField,
             sortAscending: state.sortAscending
         )
+        comparisonCriteria = ComparisonCriteria(
+            mode: state.mode,
+            rangeA: state.compareRangeA,
+            rangeB: state.compareRangeB
+        )
     }
 
-    private func updateCriteria(_ mutate: (inout QueryCriteria) -> Void) {
+    func updateCriteria(_ mutate: (inout QueryCriteria) -> Void) {
         mutate(&criteria)
         guard !state.isBatchUpdating else { return }
         recomputeVisibleSessionsIfNeeded()
     }
 
-    private func handleSearchTextChange(_ newValue: String) {
+    func updateComparisonCriteria(_ mutate: (inout ComparisonCriteria) -> Void) {
+        mutate(&comparisonCriteria)
+        guard !state.isBatchUpdating else { return }
+        recomputeComparisonIfNeeded()
+    }
+
+    func recomputeComparisonIfNeeded() {
+        guard comparisonCriteria.mode == .compare else { return }
+        let key = ComparisonCacheKey(
+            snapshotRevision: snapshotRevision,
+            calendar: activeCalendar,
+            rangeA: comparisonCriteria.rangeA,
+            rangeB: comparisonCriteria.rangeB
+        )
+        if lastAppliedComparisonKey == key, comparisonResult != nil {
+            return
+        }
+        lastAppliedComparisonKey = key
+        comparisonExecutionCount += 1
+        comparisonResult = PeriodComparisonEngine.compare(
+            dailyContributions: snapshot?.dailyContributions ?? [],
+            projectUsage: snapshot?.projectUsage,
+            rangeA: key.rangeA,
+            rangeB: key.rangeB,
+            calendar: key.calendar
+        )
+    }
+
+    func handleSearchTextChange(_ newValue: String) {
         searchDebounceWorkItem?.cancel()
         searchDebounceWorkItem = nil
 
@@ -250,7 +299,7 @@ final class SessionExplorerViewModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + searchDebounceInterval, execute: workItem)
     }
 
-    private func applyIndexedSessions(_ sessions: [IndexedSession], forceFacetUpdate: Bool) {
+    func applyIndexedSessions(_ sessions: [IndexedSession], forceFacetUpdate: Bool) {
         let didChange = forceFacetUpdate || sessions != indexedSessions
         guard didChange else {
             recomputeVisibleSessionsIfNeeded()
@@ -263,13 +312,13 @@ final class SessionExplorerViewModel: ObservableObject {
         recomputeVisibleSessionsIfNeeded()
     }
 
-    private func recomputeFacets(from sessions: [IndexedSession]) {
+    func recomputeFacets(from sessions: [IndexedSession]) {
         facetRecomputationCount += 1
         agentOptions = Self.computeAvailableAgents(in: sessions)
         modelOptions = Self.computeAvailableModels(in: sessions)
     }
 
-    private func recomputeVisibleSessionsIfNeeded() {
+    func recomputeVisibleSessionsIfNeeded() {
         let query = SessionQuery(
             dateFilter: SessionExplorerWindowState.resolvedDateFilter(
                 for: criteria.datePreset,
@@ -302,7 +351,7 @@ final class SessionExplorerViewModel: ObservableObject {
         visibleSessions = results
     }
 
-    private static func computeAvailableAgents(in sessions: [IndexedSession]) -> [String] {
+    static func computeAvailableAgents(in sessions: [IndexedSession]) -> [String] {
         var totals: [String: Double] = [:]
         for session in sessions {
             totals[session.agentID, default: 0] += session.estimatedCostUSD + Double(session.totalTokens) * 1e-9
@@ -313,7 +362,7 @@ final class SessionExplorerViewModel: ObservableObject {
             .map(\.key)
     }
 
-    private static func computeAvailableModels(in sessions: [IndexedSession]) -> [String] {
+    static func computeAvailableModels(in sessions: [IndexedSession]) -> [String] {
         var totals: [String: Int] = [:]
         for session in sessions {
             totals[session.primaryModel, default: 0] = totals[session.primaryModel, default: 0]
