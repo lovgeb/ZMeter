@@ -121,24 +121,27 @@ extension TokscaleService {
             )
         }
 
+        if DirectAPIBalancePoller.supports(providerKey: providerKey),
+           let endpoint = ProviderConnectionProbe.endpoint(for: providerKey)
+        {
+            return await runHTTPProviderProbeAsync(endpoint: endpoint, apiKey: overrideKey, source: .none)
+        }
+
+        if providerKey == "cursor" {
+            return await runCursorTokenProbeAsync(token: overrideKey, source: .none)
+        }
+
         if let builtInDescriptor = ProviderCredentialRegistry.descriptor(for: providerKey) {
-            var extraEnv: [String: String] = [:]
-            for envVar in builtInDescriptor.environmentVariables {
-                extraEnv[envVar] = overrideKey
-            }
-            return runIsolatedBuiltInProbe(
-                providerKey: providerKey,
-                source: .none,
-                extraEnv: extraEnv
+            let extraEnv = Dictionary(
+                uniqueKeysWithValues: builtInDescriptor.environmentVariables.map { ($0, overrideKey) }
             )
+            return await runOnDispatchQueue(quotaWorkerQueue) { [self] in
+                runIsolatedBuiltInProbe(providerKey: providerKey, source: .none, extraEnv: extraEnv)
+            }
         }
 
         if let endpoint = ProviderConnectionProbe.endpoint(for: providerKey) {
-            return await runHTTPProviderProbeAsync(
-                endpoint: endpoint,
-                apiKey: overrideKey,
-                source: .none
-            )
+            return await runHTTPProviderProbeAsync(endpoint: endpoint, apiKey: overrideKey, source: .none)
         }
 
         return .success(ProviderConnectionProbeResult(
@@ -146,6 +149,27 @@ extension TokscaleService {
             source: .none,
             status: .credentialVerifiedNoEndpoint
         ))
+    }
+
+    func runCursorTokenProbeAsync(
+        token: String,
+        source: APIKeySource
+    ) async -> Result<ProviderConnectionProbeResult, Error> {
+        let credential: WebSessionCredential = source == .localConfig
+            ? .localToken(token)
+            : .sessionKey(token)
+        return await ProviderConnectionProbe.probeWebSessionAsync(
+            providerKey: "cursor",
+            credential: credential,
+            runner: resolvedAsyncDirectAPIRunner
+        ).map { result in
+            ProviderConnectionProbeResult(
+                providerKey: result.providerKey,
+                source: source,
+                status: result.status,
+                quotas: result.quotas
+            )
+        }
     }
 
     func runCursorTokenProbe(
