@@ -132,6 +132,11 @@ let zhMapExtended: [String: String] = [
     "Selected": "已选中",
     "Review caps": "查看预算上限",
     "Budget notifications": "预算通知",
+    "Notifications are blocked by macOS. Spend alerts will only appear in the popover until allowed.":
+        "macOS 已阻止通知。在允许通知前，预算提醒仅会在弹窗中显示。",
+    "Open Notification Settings": "打开通知设置",
+    "Opens macOS Notification Settings to allow alerts for ZMeter.":
+        "打开 macOS 通知设置以允许 ZMeter 发送提醒。",
     "Stored in USD": "以美元存储",
     "Daily budget exceeded": "每日预算已超出",
     "Daily budget near cap": "每日预算接近上限",
