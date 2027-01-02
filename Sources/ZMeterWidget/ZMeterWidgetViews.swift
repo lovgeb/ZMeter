@@ -45,6 +45,7 @@ struct ZMeterWidgetEntryView: View {
                 ZMeterEmptyWidgetView(isCompact: family == .systemSmall)
             }
         }
+        .statusColorPreferences(entry.snapshot?.displaySettings.statusColors ?? .default)
         .widgetURL(WidgetDeepLink.dashboardURL)
         .zmeterWidgetBackground()
     }

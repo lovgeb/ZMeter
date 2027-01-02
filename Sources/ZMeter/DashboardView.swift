@@ -9,6 +9,8 @@ struct DashboardView: View {
     @ObservedObject var state: DashboardViewState
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.colorScheme) var colorScheme
+    @Environment(\.colorSchemeContrast) var colorSchemeContrast
+    @Environment(\.statusColorPreferences) var statusColorPreferences
     @State private var scrollToAgentTrigger: Int = 0
     @State private var scrollToSubscriptionsTrigger: Int = 0
     @State private var highlightedSettingsAnchor: SettingsSectionAnchor?
@@ -1183,7 +1185,11 @@ struct DashboardView: View {
     }
 
     private func authExpiredBanner(sources: [SourceHealth], title: String) -> some View {
-        let warningColor = ZColor.warning(for: colorScheme)
+        let warningColor = ZColor.warning(
+            for: colorScheme,
+            contrast: colorSchemeContrast,
+            preferences: statusColorPreferences
+        )
         let commands = Self.quotaAuthExpiredCommands(sources: sources)
         let providerRecoveries = Self.quotaAuthExpiredProviderRecoveries(sources: sources)
         return PopoverAlertBannerCard(
@@ -1324,7 +1330,11 @@ struct DashboardView: View {
         onRetry: @escaping () -> Void,
         onDismiss: @escaping () -> Void
     ) -> some View {
-        let warningColor = ZColor.warning(for: colorScheme)
+        let warningColor = ZColor.warning(
+            for: colorScheme,
+            contrast: colorSchemeContrast,
+            preferences: statusColorPreferences
+        )
         return PopoverAlertBannerCard(
             iconName: "exclamationmark.triangle",
             title: title,
@@ -1399,6 +1409,8 @@ struct DashboardView: View {
 
         @State private var detailsExpanded: Bool
         @Environment(\.colorScheme) private var colorScheme
+        @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+        @Environment(\.statusColorPreferences) private var statusColorPreferences
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         init(
@@ -1416,7 +1428,11 @@ struct DashboardView: View {
         }
 
         var body: some View {
-            let warningColor = ZColor.warning(for: colorScheme)
+            let warningColor = ZColor.warning(
+                for: colorScheme,
+                contrast: colorSchemeContrast,
+                preferences: statusColorPreferences
+            )
             let badgeShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
             let buttonShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
 
@@ -1530,6 +1546,8 @@ struct DashboardView: View {
 
         @State private var detailsExpanded = false
         @Environment(\.colorScheme) private var colorScheme
+        @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+        @Environment(\.statusColorPreferences) private var statusColorPreferences
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         private var hasExpandableContent: Bool {
@@ -1539,7 +1557,11 @@ struct DashboardView: View {
         }
 
         var body: some View {
-            let warningColor = ZColor.warning(for: colorScheme)
+            let warningColor = ZColor.warning(
+                for: colorScheme,
+                contrast: colorSchemeContrast,
+                preferences: statusColorPreferences
+            )
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .center, spacing: 6) {
@@ -2164,11 +2186,23 @@ struct DashboardView: View {
     private func paceTierColor(_ tier: QuotaPaceTier) -> Color {
         switch tier {
         case .runningHot:
-            ZColor.critical(for: colorScheme)
+            ZColor.critical(
+                for: colorScheme,
+                contrast: colorSchemeContrast,
+                preferences: statusColorPreferences
+            )
         case .onTrack:
-            ZColor.positiveSubtle(for: colorScheme)
+            ZColor.positiveSubtle(
+                for: colorScheme,
+                contrast: colorSchemeContrast,
+                preferences: statusColorPreferences
+            )
         case .roomToSpare:
-            ZColor.positive(for: colorScheme)
+            ZColor.positive(
+                for: colorScheme,
+                contrast: colorSchemeContrast,
+                preferences: statusColorPreferences
+            )
         }
     }
 
@@ -2179,7 +2213,9 @@ struct DashboardView: View {
             pace: pace,
             isWeekly: false,
             isFullColor: true,
-            colorScheme: colorScheme
+            colorScheme: colorScheme,
+            highContrast: statusColorPreferences.effectiveHighContrast(for: colorSchemeContrast),
+            overrides: statusColorPreferences.overrides
         )
     }
 
@@ -3347,6 +3383,8 @@ private struct DockPeriodCostButton: View {
 
     @State private var hovering = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.statusColorPreferences) private var statusColorPreferences
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -3412,7 +3450,15 @@ private struct DockPeriodCostButton: View {
     private var amountColor: Color {
         summary.isZero
             ? .secondary
-            : (summary.isNetIncome ? ZColor.positive(for: colorScheme) : .primary.opacity(0.9))
+            : (
+                summary.isNetIncome
+                    ? ZColor.positive(
+                        for: colorScheme,
+                        contrast: colorSchemeContrast,
+                        preferences: statusColorPreferences
+                    )
+                    : .primary.opacity(0.9)
+            )
     }
 
     private func tagText(_ text: String, monospacedDigit: Bool = false) -> some View {
@@ -3646,9 +3692,17 @@ extension DashboardView {
 
     private func spendOverageColor(remainingPercent: Double) -> Color {
         if remainingPercent < 15 {
-            return ZColor.critical(for: colorScheme)
+            return ZColor.critical(
+                for: colorScheme,
+                contrast: colorSchemeContrast,
+                preferences: statusColorPreferences
+            )
         }
-        return ZColor.warning(for: colorScheme)
+        return ZColor.warning(
+            for: colorScheme,
+            contrast: colorSchemeContrast,
+            preferences: statusColorPreferences
+        )
     }
 
     private func extraQuotaProgressBar(fillFraction: Double, fillColor: Color) -> some View {

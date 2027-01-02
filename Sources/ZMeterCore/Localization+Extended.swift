@@ -45,6 +45,7 @@ let zhMapExtended: [String: String] = [
     "Healthy": "充裕",
     "Warning": "偏低",
     "Critical": "告急",
+    "Menu Bar · Popover · Widgets": "菜单栏 · 弹窗 · 小组件",
     "Reset to defaults": "恢复默认",
     "Restore default order": "恢复默认顺序",
     "Provider order updated": "提供方顺序已更新",
