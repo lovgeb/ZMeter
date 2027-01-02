@@ -152,5 +152,19 @@ let zhMapExtended: [String: String] = [
     "API only": "仅 API",
     "Auto-detect": "自动检测",
     "Loading organizations…": "正在加载组织…",
-    "Saved workspace unavailable — switched to %@": "已保存的工作区不可用 — 已切换至 %@"
+    "Saved workspace unavailable — switched to %@": "已保存的工作区不可用 — 已切换至 %@",
+    "All Providers": "全部服务商",
+    "ALL-PROVIDERS OVERVIEW": "全部服务商总览",
+    "All-Providers overview": "全部服务商总览",
+    "All-Providers overview (0)": "全部服务商总览（0）",
+    "Overview style": "总览样式",
+    "Bars": "进度条",
+    "Rings": "环形图",
+    "Sort providers": "服务商排序",
+    "Next reset": "下次重置",
+    "Sort providers by next reset": "按最早重置时间排序",
+    "Rest when empty": "耗尽时休眠",
+    "Dim depleted providers at 0% until quota recovers": "当服务商额度降至 0% 时淡化显示，直至刷新恢复",
+    "RESTING": "休眠中",
+    "Show anyway": "仍要显示"
 ]

@@ -127,4 +127,55 @@ extension Store {
         next.restoreVisibleMetrics(forProvider: canonicalKey)
         applyQuotaSettings(next)
     }
+
+    /// All non-hidden quota providers with visible metrics, including menu bar providers,
+    /// ordered according to `quotaSettings.providerSortMode`.
+    var allOverviewQuotas: [ProviderQuota] {
+        quotaSettings.resolvedAllOverviewQuotas(from: quotas, context: quotaDefaultContext)
+    }
+
+    func setPopoverOverviewEnabled(_ enabled: Bool) {
+        guard quotaSettings.popoverOverviewEnabled != enabled else { return }
+        var next = quotaSettings
+        next.setPopoverOverviewEnabled(enabled)
+        applyQuotaSettings(next)
+    }
+
+    func togglePopoverOverview() {
+        setPopoverOverviewEnabled(!quotaSettings.popoverOverviewEnabled)
+    }
+
+    func setPopoverOverviewStyle(_ style: PopoverQuotaOverviewStyle) {
+        guard quotaSettings.popoverOverviewStyle != style else { return }
+        var next = quotaSettings
+        next.setPopoverOverviewStyle(style)
+        applyQuotaSettings(next)
+    }
+
+    func setProviderSortMode(_ mode: QuotaProviderSortMode) {
+        guard quotaSettings.providerSortMode != mode else { return }
+        var next = quotaSettings
+        next.setProviderSortMode(mode)
+        applyQuotaSettings(next)
+    }
+
+    func toggleProviderSortMode() {
+        let nextMode: QuotaProviderSortMode = quotaSettings.providerSortMode == .nextReset
+            ? .defaultOrder
+            : .nextReset
+        setProviderSortMode(nextMode)
+    }
+
+    func setRestWhenEmpty(_ enabled: Bool, forProvider accountKey: String) {
+        var next = quotaSettings
+        next.setRestWhenEmpty(enabled, forProvider: accountKey)
+        guard next.restWhenEmptyProviderKeys != quotaSettings.restWhenEmptyProviderKeys else { return }
+        applyQuotaSettings(next)
+    }
+
+    func toggleRestWhenEmpty(forProvider accountKey: String) {
+        var next = quotaSettings
+        next.toggleRestWhenEmpty(forProvider: accountKey)
+        applyQuotaSettings(next)
+    }
 }
