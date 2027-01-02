@@ -16,12 +16,12 @@ extension AccessibilityDescriptors {
         chinese: Bool = prefersChinese
     ) -> AccessibilityDescriptor {
         let label = String(format: L("Day %d", chinese: chinese), input.dayIndex)
-        let rangeAText: String = if let date = input.rangeADateText, let val = input.rangeAValueText {
+        let rangeAText = if let date = input.rangeADateText, let val = input.rangeAValueText {
             "\(L("Range A", chinese: chinese)) \(date) \(val)"
         } else {
             "\(L("Range A", chinese: chinese)) \(L("No day", chinese: chinese))"
         }
-        let rangeBText: String = if let date = input.rangeBDateText, let val = input.rangeBValueText {
+        let rangeBText = if let date = input.rangeBDateText, let val = input.rangeBValueText {
             "\(L("Range B", chinese: chinese)) \(date) \(val)"
         } else {
             "\(L("Range B", chinese: chinese)) \(L("No day", chinese: chinese))"

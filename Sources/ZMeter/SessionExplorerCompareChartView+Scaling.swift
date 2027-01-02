@@ -2,6 +2,25 @@ import Foundation
 import ZMeterCore
 
 extension SessionExplorerCompareChartView {
+    static func computeScale(
+        pairedDays: [ComparisonPairedDay],
+        metric: ComparisonMetric
+    ) -> ChartScale {
+        var peak: Double = 0
+        for pair in pairedDays {
+            peak = max(
+                peak,
+                slotValue(pair.slotA, metric: metric),
+                slotValue(pair.slotB, metric: metric)
+            )
+        }
+        let top = niceUpperBound(for: peak, metric: metric)
+        return ChartScale(
+            maxValue: top,
+            yAxisTicks: [top, top * 0.75, top * 0.5, top * 0.25, 0]
+        )
+    }
+
     static func slotValue(_ slot: ComparisonDaySlot?, metric: ComparisonMetric) -> Double {
         guard let slot else { return 0 }
         return switch metric {

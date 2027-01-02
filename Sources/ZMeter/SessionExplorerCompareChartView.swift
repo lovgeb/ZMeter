@@ -20,25 +20,6 @@ struct SessionExplorerCompareChartView: View {
         let yAxisTicks: [Double]
     }
 
-    static func computeScale(
-        pairedDays: [ComparisonPairedDay],
-        metric: ComparisonMetric
-    ) -> ChartScale {
-        var peak: Double = 0
-        for pair in pairedDays {
-            peak = max(
-                peak,
-                slotValue(pair.slotA, metric: metric),
-                slotValue(pair.slotB, metric: metric)
-            )
-        }
-        let top = niceUpperBound(for: peak, metric: metric)
-        return ChartScale(
-            maxValue: top,
-            yAxisTicks: [top, top * 0.75, top * 0.5, top * 0.25, 0]
-        )
-    }
-
     static func hoveredPair(
         forDayIndex dayIndex: Int?,
         in pairedDays: [ComparisonPairedDay]
@@ -276,16 +257,6 @@ private extension SessionExplorerCompareChartView {
         let isSelected = selectedDayIndex == pair.dayIndex
         let isEmphasized = isHovered || isSelected
         let selectionShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        let descriptor = AccessibilityDescriptors.comparePairedDay(
-            AccessibilityDescriptors.ComparePairedDayInput(
-                dayIndex: pair.dayIndex,
-                rangeADateText: pair.slotA.map { Fmt.shortDay($0.dateKey) },
-                rangeAValueText: pair.slotA.map { formattedValue(value(for: $0)) },
-                rangeBDateText: pair.slotB.map { Fmt.shortDay($0.dateKey) },
-                rangeBValueText: pair.slotB.map { formattedValue(value(for: $0)) },
-                isSelected: isSelected
-            )
-        )
         return Button {
             selectedDayIndex = isSelected ? nil : pair.dayIndex
         } label: {
@@ -324,9 +295,22 @@ private extension SessionExplorerCompareChartView {
             hoveredDayIndex = inside ? pair.dayIndex : (hoveredDayIndex == pair.dayIndex ? nil : hoveredDayIndex)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityDescriptor(descriptor)
+        .accessibilityDescriptor(dayColumnDescriptor(for: pair, isSelected: isSelected))
         .accessibilityAddTraits(.isButton)
         .accessibleSelectablePill(isSelected: isSelected)
+    }
+
+    func dayColumnDescriptor(for pair: ComparisonPairedDay, isSelected: Bool) -> AccessibilityDescriptor {
+        AccessibilityDescriptors.comparePairedDay(
+            AccessibilityDescriptors.ComparePairedDayInput(
+                dayIndex: pair.dayIndex,
+                rangeADateText: pair.slotA.map { Fmt.shortDay($0.dateKey) },
+                rangeAValueText: pair.slotA.map { formattedValue(value(for: $0)) },
+                rangeBDateText: pair.slotB.map { Fmt.shortDay($0.dateKey) },
+                rangeBValueText: pair.slotB.map { formattedValue(value(for: $0)) },
+                isSelected: isSelected
+            )
+        )
     }
 
     func columnBackground(isSelected: Bool, isHovered: Bool) -> Color {
