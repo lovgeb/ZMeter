@@ -121,6 +121,9 @@ extension Store {
         guard !targetKey.isEmpty else { return }
         clearSessionKeyDraft(forProvider: targetKey)
         providerStatusNotices.removeValue(forKey: targetKey)
+        if targetKey == "claude" {
+            clearClaudeOrganizationState(clearSavedPreference: true)
+        }
         clearKeychainCredential(
             delete: { completion in
                 service.deleteSessionKeyFromKeychain(forProvider: targetKey) { _, state in
@@ -238,6 +241,9 @@ extension Store {
         guard !targetKey.isEmpty else { return }
         cancelBrowserOAuthSignIn(forProvider: targetKey, clearNotice: true)
         oauthCallbackURLDrafts.removeValue(forKey: targetKey)
+        if targetKey == "claude" {
+            claudeOAuthOrganizationID = nil
+        }
         clearKeychainCredential(
             delete: { completion in
                 service.deleteOAuthTokenFromKeychain(forProvider: targetKey) { _, state in
@@ -319,11 +325,14 @@ extension Store {
                 self.oauthCallbackURLDrafts.removeValue(forKey: targetKey)
 
                 switch result {
-                case .success:
+                case let .success(payload):
                     let hasAPIKey = self.hasKeychainKey(forProvider: targetKey)
                     self.providerKeySources[targetKey] = hasAPIKey ? .keychain : .oauthToken
                     self.updateWebCredentialPresence(for: targetKey, hasAPIKey: hasAPIKey, hasOAuthToken: true)
                     self.providerAuthModes[targetKey] = .browserOAuth
+                    if targetKey == "claude" {
+                        self.claudeOAuthOrganizationID = payload.organizationID
+                    }
                     self.runProviderConnectionProbe(context: context, fromSave: true)
                 case let .failure(error):
                     self.isTestingAPIKey = false
