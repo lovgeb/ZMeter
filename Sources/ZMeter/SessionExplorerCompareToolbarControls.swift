@@ -185,6 +185,14 @@ struct SessionExplorerCompareToolbarControls: View {
             .sessionExplorerToolbarPillChrome(paneBorder: paneBorder)
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityDescriptor(
+            AccessibilityDescriptors.compareRangePicker(
+                rangeLabel: title,
+                formattedRange: ComparePalette.formatRange(range)
+            )
+        )
+        .accessibilityAddTraits(.isButton)
         .popover(isPresented: isPresented, arrowEdge: .bottom) {
             CompareRangePickerPopover(
                 title: title,

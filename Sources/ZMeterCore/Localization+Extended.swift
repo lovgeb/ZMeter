@@ -145,5 +145,12 @@ let zhMapExtended: [String: String] = [
         "出于安全考虑，此文件中的 %d 个自定义服务商接口不会被导入：%@。如需使用，请在“服务商与密钥”中手动重新填写。",
     "This file specifies a different Keychain access setting. " +
         "Your current Mac's Keychain access preference will be preserved.":
-        "此文件包含不同的钥匙串访问设置，导入时将保留当前 Mac 的钥匙串访问偏好。"
+        "此文件包含不同的钥匙串访问设置，导入时将保留当前 Mac 的钥匙串访问偏好。",
+    "Select to inspect day details": "选择以查看当日明细",
+    "Select to clear day selection": "选择以取消选中该日",
+    "Select to inspect sessions": "选择以查看对应会话",
+    "Select to choose date range": "选择以调整日期范围",
+    "Inspect day": "查看单日",
+    "Move focus": "切换焦点",
+    "Clear selection or return to Sessions": "清除选中或返回会话"
 ]

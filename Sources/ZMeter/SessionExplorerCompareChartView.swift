@@ -6,11 +6,13 @@ import ZMeterCore
 struct SessionExplorerCompareChartView: View {
     let result: PeriodComparisonResult
     let metric: ComparisonMetric
+    @Binding var selectedDayIndex: Int?
     let currencyContext: CurrencyDisplayContext
     let paneBackground: Color
     let paneBorder: Color
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hoveredDayIndex: Int?
 
     struct ChartScale: Equatable {
@@ -48,6 +50,17 @@ struct SessionExplorerCompareChartView: View {
         return candidate.dayIndex == dayIndex ? candidate : nil
     }
 
+    static func activePair(
+        hoveredDayIndex: Int?,
+        selectedDayIndex: Int?,
+        in pairedDays: [ComparisonPairedDay]
+    ) -> ComparisonPairedDay? {
+        if let hovered = hoveredPair(forDayIndex: hoveredDayIndex, in: pairedDays) {
+            return hovered
+        }
+        return hoveredPair(forDayIndex: selectedDayIndex, in: pairedDays)
+    }
+
     var body: some View {
         let scale = Self.computeScale(pairedDays: result.pairedDays, metric: metric)
         VStack(alignment: .leading, spacing: 12) {
@@ -73,8 +86,12 @@ struct SessionExplorerCompareChartView: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
             Spacer(minLength: 8)
-            if let hoveredDay = Self.hoveredPair(forDayIndex: hoveredDayIndex, in: result.pairedDays) {
-                hoverSummary(for: hoveredDay)
+            if let activeDay = Self.activePair(
+                hoveredDayIndex: hoveredDayIndex,
+                selectedDayIndex: selectedDayIndex,
+                in: result.pairedDays
+            ) {
+                daySummary(for: activeDay)
             } else {
                 legendView
             }
@@ -106,15 +123,19 @@ struct SessionExplorerCompareChartView: View {
         }
     }
 
-    private func hoverSummary(for pair: ComparisonPairedDay) -> some View {
+    private func daySummary(for pair: ComparisonPairedDay) -> some View {
         let textA = pair.slotA.map { "\(Fmt.shortDay($0.dateKey)): \(formattedValue(value(for: $0)))" }
             ?? L("No day")
         let textB = pair.slotB.map { "\(Fmt.shortDay($0.dateKey)): \(formattedValue(value(for: $0)))" }
             ?? L("No day")
+        let pillShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         return HStack(spacing: 8) {
             Text(String(format: L("Day %d"), pair.dayIndex))
                 .font(ZType.captionSemibold.monospacedDigit())
                 .foregroundStyle(.primary)
+            Rectangle()
+                .fill(paneBorder)
+                .frame(width: 1, height: 11)
             Text("A · \(textA)")
                 .font(ZType.captionMedium.monospacedDigit())
                 .foregroundStyle(ComparePalette.rangeA)
@@ -123,6 +144,15 @@ struct SessionExplorerCompareChartView: View {
                 .foregroundStyle(ComparePalette.rangeB)
         }
         .lineLimit(1)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(
+            colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.035),
+            in: pillShape
+        )
+        .overlay {
+            pillShape.strokeBorder(paneBorder, lineWidth: 0.6)
+        }
     }
 
     private func chartPlot(scale: ChartScale) -> some View {
@@ -144,8 +174,20 @@ struct SessionExplorerCompareChartView: View {
             .frame(width: 48, height: plotHeight, alignment: .trailing)
 
             if usesHorizontalScroll {
-                ScrollView(.horizontal, showsIndicators: true) {
-                    scrollableBarsArea(plotHeight: plotHeight, maxChartValue: scale.maxValue)
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: true) {
+                        scrollableBarsArea(plotHeight: plotHeight, maxChartValue: scale.maxValue)
+                    }
+                    .onChange(of: selectedDayIndex) { targetDay in
+                        guard let targetDay else { return }
+                        if ZMotion.shouldReduce(reduceMotion) {
+                            proxy.scrollTo(targetDay, anchor: .center)
+                        } else {
+                            withAnimation(.easeInOut(duration: 0.14)) {
+                                proxy.scrollTo(targetDay, anchor: .center)
+                            }
+                        }
+                    }
                 }
             } else {
                 barsArea(plotHeight: plotHeight, maxChartValue: scale.maxValue)
@@ -157,72 +199,51 @@ struct SessionExplorerCompareChartView: View {
 
 private extension SessionExplorerCompareChartView {
     func scrollableBarsArea(plotHeight: CGFloat, maxChartValue: Double) -> some View {
-        let minSlotWidth: CGFloat = 44
+        let minSlotWidth: CGFloat = 48
         return LazyHStack(alignment: .top, spacing: 8) {
             ForEach(result.pairedDays) { pair in
-                VStack(spacing: 6) {
-                    pairedBarColumn(
-                        pair: pair,
-                        plotHeight: plotHeight,
-                        maxChartValue: maxChartValue,
-                        barWidth: 12
-                    )
-                    Text(String(format: L("Day %d"), pair.dayIndex))
-                        .font(ZType.microMedium.monospacedDigit())
-                        .foregroundStyle(hoveredDayIndex == pair.dayIndex ? .primary : .secondary)
-                        .lineLimit(1)
-                }
+                dayColumnButton(
+                    pair: pair,
+                    plotHeight: plotHeight,
+                    maxChartValue: maxChartValue,
+                    barWidth: 12
+                )
                 .frame(minWidth: minSlotWidth)
+                .id(pair.dayIndex)
             }
         }
         .padding(.horizontal, 8)
         .background(alignment: .top) {
-            gridLines(height: plotHeight)
-                .overlay(alignment: .leading) {
-                    Rectangle().fill(paneBorder).frame(width: 1)
-                }
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(paneBorder).frame(height: 1)
-                }
+            axisBackdrop(plotHeight: plotHeight)
         }
     }
 
     func barsArea(plotHeight: CGFloat, maxChartValue: Double) -> some View {
-        VStack(spacing: 6) {
-            ZStack(alignment: .bottom) {
-                gridLines(height: plotHeight)
-                HStack(alignment: .bottom, spacing: 8) {
-                    ForEach(result.pairedDays) { pair in
-                        pairedBarColumn(
-                            pair: pair,
-                            plotHeight: plotHeight,
-                            maxChartValue: maxChartValue,
-                            barWidth: 18
-                        )
-                        .frame(maxWidth: .infinity)
-                    }
-                }
-                .padding(.horizontal, 8)
-                .frame(height: plotHeight, alignment: .bottom)
+        HStack(alignment: .top, spacing: 8) {
+            ForEach(result.pairedDays) { pair in
+                dayColumnButton(
+                    pair: pair,
+                    plotHeight: plotHeight,
+                    maxChartValue: maxChartValue,
+                    barWidth: 18
+                )
+                .frame(maxWidth: .infinity)
             }
+        }
+        .padding(.horizontal, 8)
+        .background(alignment: .top) {
+            axisBackdrop(plotHeight: plotHeight)
+        }
+    }
+
+    func axisBackdrop(plotHeight: CGFloat) -> some View {
+        gridLines(height: plotHeight)
             .overlay(alignment: .leading) {
                 Rectangle().fill(paneBorder).frame(width: 1)
             }
             .overlay(alignment: .bottom) {
                 Rectangle().fill(paneBorder).frame(height: 1)
             }
-
-            HStack(spacing: 8) {
-                ForEach(result.pairedDays) { pair in
-                    Text(String(format: L("Day %d"), pair.dayIndex))
-                        .font(ZType.microMedium.monospacedDigit())
-                        .foregroundStyle(hoveredDayIndex == pair.dayIndex ? .primary : .secondary)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity)
-                }
-            }
-            .padding(.horizontal, 8)
-        }
     }
 
     func gridLines(height: CGFloat) -> some View {
@@ -245,33 +266,102 @@ private extension SessionExplorerCompareChartView {
         let maxChartValue: Double
     }
 
-    func pairedBarColumn(
+    func dayColumnButton(
         pair: ComparisonPairedDay,
         plotHeight: CGFloat,
         maxChartValue: Double,
         barWidth: CGFloat
     ) -> some View {
         let isHovered = hoveredDayIndex == pair.dayIndex
+        let isSelected = selectedDayIndex == pair.dayIndex
+        let isEmphasized = isHovered || isSelected
+        let selectionShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let descriptor = AccessibilityDescriptors.comparePairedDay(
+            AccessibilityDescriptors.ComparePairedDayInput(
+                dayIndex: pair.dayIndex,
+                rangeADateText: pair.slotA.map { Fmt.shortDay($0.dateKey) },
+                rangeAValueText: pair.slotA.map { formattedValue(value(for: $0)) },
+                rangeBDateText: pair.slotB.map { Fmt.shortDay($0.dateKey) },
+                rangeBValueText: pair.slotB.map { formattedValue(value(for: $0)) },
+                isSelected: isSelected
+            )
+        )
+        return Button {
+            selectedDayIndex = isSelected ? nil : pair.dayIndex
+        } label: {
+            VStack(spacing: 6) {
+                pairedBarColumn(
+                    pair: pair,
+                    plotHeight: plotHeight,
+                    maxChartValue: maxChartValue,
+                    barWidth: barWidth,
+                    isEmphasized: isEmphasized
+                )
+                Text(String(format: L("Day %d"), pair.dayIndex))
+                    .font(isSelected ? ZType.microSemibold.monospacedDigit() : ZType.microMedium.monospacedDigit())
+                    .foregroundStyle(
+                        isSelected ? ComparePalette.rangeA : (isHovered ? Color.primary : Color.secondary)
+                    )
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 4)
+            .padding(.bottom, 4)
+            .frame(maxWidth: .infinity)
+            .background(
+                columnBackground(isSelected: isSelected, isHovered: isHovered),
+                in: selectionShape
+            )
+            .overlay {
+                selectionShape.strokeBorder(
+                    isSelected ? ComparePalette.rangeA : Color.clear,
+                    lineWidth: 1.5
+                )
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            hoveredDayIndex = inside ? pair.dayIndex : (hoveredDayIndex == pair.dayIndex ? nil : hoveredDayIndex)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityDescriptor(descriptor)
+        .accessibilityAddTraits(.isButton)
+        .accessibleSelectablePill(isSelected: isSelected)
+    }
+
+    func columnBackground(isSelected: Bool, isHovered: Bool) -> Color {
+        if isSelected {
+            return ComparePalette.rangeA.opacity(colorScheme == .dark ? 0.16 : 0.10)
+        }
+        if isHovered {
+            return colorScheme == .dark ? Color.white.opacity(0.04) : Color.black.opacity(0.03)
+        }
+        return .clear
+    }
+
+    func pairedBarColumn(
+        pair: ComparisonPairedDay,
+        plotHeight: CGFloat,
+        maxChartValue: Double,
+        barWidth: CGFloat,
+        isEmphasized: Bool
+    ) -> some View {
         let layout = BarLayout(width: barWidth, plotHeight: plotHeight, maxChartValue: maxChartValue)
         return HStack(alignment: .bottom, spacing: 4) {
             barSlot(
                 slot: pair.slotA,
                 color: ComparePalette.rangeA,
                 layout: layout,
-                isHovered: isHovered
+                isEmphasized: isEmphasized
             )
             barSlot(
                 slot: pair.slotB,
                 color: ComparePalette.rangeB,
                 layout: layout,
-                isHovered: isHovered
+                isEmphasized: isEmphasized
             )
         }
         .frame(height: plotHeight, alignment: .bottom)
-        .contentShape(Rectangle())
-        .onHover { inside in
-            hoveredDayIndex = inside ? pair.dayIndex : (hoveredDayIndex == pair.dayIndex ? nil : hoveredDayIndex)
-        }
     }
 
     @ViewBuilder
@@ -279,14 +369,14 @@ private extension SessionExplorerCompareChartView {
         slot: ComparisonDaySlot?,
         color: Color,
         layout: BarLayout,
-        isHovered: Bool
+        isEmphasized: Bool
     ) -> some View {
         if let slot {
             let numeric = value(for: slot)
             let ratio = layout.maxChartValue > 0 ? min(1, max(0, numeric / layout.maxChartValue)) : 0
             let barHeight = numeric > 0 ? max(3, CGFloat(ratio) * (layout.plotHeight - 6)) : 2
             RoundedRectangle(cornerRadius: 3, style: .continuous)
-                .fill(numeric > 0 ? color.opacity(isHovered ? 1.0 : 0.88) : paneBorder.opacity(0.45))
+                .fill(numeric > 0 ? color.opacity(isEmphasized ? 1.0 : 0.88) : paneBorder.opacity(0.45))
                 .frame(width: layout.width, height: barHeight)
         } else {
             RoundedRectangle(cornerRadius: 3, style: .continuous)
@@ -297,62 +387,5 @@ private extension SessionExplorerCompareChartView {
                 .frame(width: layout.width, height: 10)
                 .help(L("No day in shorter range"))
         }
-    }
-
-    static func slotValue(_ slot: ComparisonDaySlot?, metric: ComparisonMetric) -> Double {
-        guard let slot else { return 0 }
-        return switch metric {
-        case .cost:
-            slot.costUSD
-        case .tokens:
-            Double(slot.tokens)
-        }
-    }
-
-    func value(for slot: ComparisonDaySlot?) -> Double {
-        Self.slotValue(slot, metric: metric)
-    }
-
-    func formattedValue(_ numeric: Double) -> String {
-        switch metric {
-        case .cost:
-            ComparePalette.formatCost(numeric, context: currencyContext)
-        case .tokens:
-            Fmt.tokens(SafeNumerics.safeSaturatingRoundedInt(numeric) ?? 0)
-        }
-    }
-
-    func formattedTick(_ numeric: Double) -> String {
-        switch metric {
-        case .cost:
-            Fmt.currencyCompact(
-                numeric,
-                currency: currencyContext.currency,
-                exchangeRates: currencyContext.exchangeRates
-            )
-        case .tokens:
-            Fmt.tokens(SafeNumerics.safeSaturatingRoundedInt(numeric) ?? 0)
-        }
-    }
-
-    static func niceUpperBound(for rawMax: Double, metric: ComparisonMetric) -> Double {
-        guard rawMax.isFinite, rawMax > 0 else {
-            return metric == .cost ? 4.0 : 4000.0
-        }
-        let exponent = floor(log10(rawMax))
-        let base = pow(10.0, exponent)
-        let fraction = rawMax / base
-        let niceFraction = if fraction <= 1.0 {
-            1.0
-        } else if fraction <= 2.0 {
-            2.0
-        } else if fraction <= 4.0 {
-            4.0
-        } else if fraction <= 5.0 {
-            5.0
-        } else {
-            10.0
-        }
-        return niceFraction * base
     }
 }

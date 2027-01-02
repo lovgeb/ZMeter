@@ -43,6 +43,7 @@ struct SessionExplorerWindowView: View {
                         SessionExplorerCompareView(
                             result: comparisonResult,
                             metric: state.compareMetric,
+                            selectedDayIndex: $state.selectedCompareDayIndex,
                             currencyContext: viewModel.currencyDisplayContext,
                             paneBackground: paneBackground,
                             paneBorder: paneBorder,

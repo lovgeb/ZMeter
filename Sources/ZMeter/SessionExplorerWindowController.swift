@@ -27,6 +27,7 @@ final class SessionExplorerWindowState: ObservableObject {
     @Published var compareRangeA: ComparisonDateRange
     @Published var compareRangeB: ComparisonDateRange
     @Published var compareMetric: ComparisonMetric = .cost
+    @Published var selectedCompareDayIndex: Int?
     @Published var searchText: String = ""
     @Published var selectedAgentID: String?
     @Published var selectedModelID: String?
