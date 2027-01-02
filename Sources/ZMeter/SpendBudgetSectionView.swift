@@ -5,6 +5,8 @@ import ZMeterCore
 /// whenever a daily or monthly USD spend cap is configured for the active period.
 struct CardSpendBudgetProgressView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.statusColorPreferences) private var statusColorPreferences
     let evaluation: SpendBudgetEvaluation
     var currencyContext: CurrencyDisplayContext = .usdFallback
 
@@ -17,9 +19,20 @@ struct CardSpendBudgetProgressView: View {
 
     private var statusColor: Color {
         switch evaluation.severity {
-        case .normal: .secondary
-        case .warning: ZColor.warning(for: colorScheme)
-        case .overage: ZColor.critical(for: colorScheme)
+        case .normal:
+            .secondary
+        case .warning:
+            ZColor.warning(
+                for: colorScheme,
+                contrast: colorSchemeContrast,
+                preferences: statusColorPreferences
+            )
+        case .overage:
+            ZColor.critical(
+                for: colorScheme,
+                contrast: colorSchemeContrast,
+                preferences: statusColorPreferences
+            )
         }
     }
 
@@ -93,15 +106,34 @@ struct CardSpendBudgetProgressView: View {
             Capsule()
                 .fill(
                     LinearGradient(
-                        colors: [Color.accentColor, ZColor.positive(for: colorScheme)],
+                        colors: [
+                            Color.accentColor,
+                            ZColor.positive(
+                                for: colorScheme,
+                                contrast: colorSchemeContrast,
+                                preferences: statusColorPreferences
+                            )
+                        ],
                         startPoint: .leading,
                         endPoint: .trailing
                     )
                 )
         case .warning:
-            Capsule().fill(ZColor.warning(for: colorScheme))
+            Capsule().fill(
+                ZColor.warning(
+                    for: colorScheme,
+                    contrast: colorSchemeContrast,
+                    preferences: statusColorPreferences
+                )
+            )
         case .overage:
-            Capsule().fill(ZColor.critical(for: colorScheme))
+            Capsule().fill(
+                ZColor.critical(
+                    for: colorScheme,
+                    contrast: colorSchemeContrast,
+                    preferences: statusColorPreferences
+                )
+            )
         }
     }
 }
@@ -109,14 +141,31 @@ struct CardSpendBudgetProgressView: View {
 /// Slim inline per-agent monthly spend budget progress sub-bar for agent rows in `SubscriptionSectionView`.
 struct AgentSpendBudgetSubbarView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.statusColorPreferences) private var statusColorPreferences
     let evaluation: SpendBudgetEvaluation
     var currencyContext: CurrencyDisplayContext = .usdFallback
 
     private var accentColor: Color {
         switch evaluation.severity {
-        case .normal: ZColor.positive(for: colorScheme)
-        case .warning: ZColor.warning(for: colorScheme)
-        case .overage: ZColor.critical(for: colorScheme)
+        case .normal:
+            ZColor.positive(
+                for: colorScheme,
+                contrast: colorSchemeContrast,
+                preferences: statusColorPreferences
+            )
+        case .warning:
+            ZColor.warning(
+                for: colorScheme,
+                contrast: colorSchemeContrast,
+                preferences: statusColorPreferences
+            )
+        case .overage:
+            ZColor.critical(
+                for: colorScheme,
+                contrast: colorSchemeContrast,
+                preferences: statusColorPreferences
+            )
         }
     }
 

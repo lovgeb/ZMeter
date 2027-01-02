@@ -20,6 +20,7 @@ struct ZMeterSpendBudgetWidgetEntryView: View {
                 ZMeterEmptyWidgetView(isCompact: family == .systemSmall)
             }
         }
+        .statusColorPreferences(entry.snapshot?.displaySettings.statusColors ?? .default)
         .widgetURL(WidgetDeepLink.dashboardURL)
         .zmeterWidgetBackground()
     }
@@ -31,6 +32,8 @@ struct ZMeterSpendBudgetWidgetView: View {
     let isMedium: Bool
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.statusColorPreferences) private var statusColorPreferences
     @Environment(\.widgetRenderingMode) private var renderingMode
 
     var body: some View {
@@ -316,13 +319,27 @@ extension ZMeterSpendBudgetWidgetView {
 
     private func severityColor(_ severity: SpendBudgetSeverity) -> Color {
         guard renderingMode.isFullColor else { return .primary }
+        let highContrast = statusColorPreferences.effectiveHighContrast(for: colorSchemeContrast)
+        let overrides = statusColorPreferences.overrides
         switch severity {
         case .normal:
-            return SharedQuotaColors.positive(for: colorScheme)
+            return SharedQuotaColors.positive(
+                for: colorScheme,
+                highContrast: highContrast,
+                overrides: overrides
+            )
         case .warning:
-            return SharedQuotaColors.warning(for: colorScheme)
+            return SharedQuotaColors.warning(
+                for: colorScheme,
+                highContrast: highContrast,
+                overrides: overrides
+            )
         case .overage:
-            return SharedQuotaColors.critical(for: colorScheme)
+            return SharedQuotaColors.critical(
+                for: colorScheme,
+                highContrast: highContrast,
+                overrides: overrides
+            )
         }
     }
 
@@ -339,13 +356,27 @@ extension ZMeterSpendBudgetWidgetView {
 
     private func paceColor(_ pace: SpendBudgetPace) -> Color {
         guard renderingMode.isFullColor else { return .primary }
+        let highContrast = statusColorPreferences.effectiveHighContrast(for: colorSchemeContrast)
+        let overrides = statusColorPreferences.overrides
         switch pace {
         case .onPace:
-            return SharedQuotaColors.positive(for: colorScheme)
+            return SharedQuotaColors.positive(
+                for: colorScheme,
+                highContrast: highContrast,
+                overrides: overrides
+            )
         case .aheadOfPace:
-            return SharedQuotaColors.warning(for: colorScheme)
+            return SharedQuotaColors.warning(
+                for: colorScheme,
+                highContrast: highContrast,
+                overrides: overrides
+            )
         case .overBudget:
-            return SharedQuotaColors.critical(for: colorScheme)
+            return SharedQuotaColors.critical(
+                for: colorScheme,
+                highContrast: highContrast,
+                overrides: overrides
+            )
         }
     }
 }

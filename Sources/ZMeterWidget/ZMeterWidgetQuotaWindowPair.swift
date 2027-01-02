@@ -255,6 +255,8 @@ private struct ZMeterWidgetExtendedSummaryStrip: View {
     let summary: WidgetExtendedQuotaSummary
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.statusColorPreferences) private var statusColorPreferences
     @Environment(\.widgetRenderingMode) private var renderingMode
 
     var body: some View {
@@ -307,13 +309,23 @@ private struct ZMeterWidgetExtendedSummaryStrip: View {
 
     private func leadingValueColor(isFullColor: Bool) -> Color {
         guard isFullColor else { return .primary }
+        let highContrast = statusColorPreferences.effectiveHighContrast(for: colorSchemeContrast)
+        let overrides = statusColorPreferences.overrides
         switch summary.leadingTone {
         case .neutral:
             return .primary
         case .warning:
-            return SharedQuotaColors.warning(for: colorScheme)
+            return SharedQuotaColors.warning(
+                for: colorScheme,
+                highContrast: highContrast,
+                overrides: overrides
+            )
         case .critical:
-            return SharedQuotaColors.critical(for: colorScheme)
+            return SharedQuotaColors.critical(
+                for: colorScheme,
+                highContrast: highContrast,
+                overrides: overrides
+            )
         }
     }
 }

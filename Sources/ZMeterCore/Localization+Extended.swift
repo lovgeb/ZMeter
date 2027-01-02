@@ -45,6 +45,7 @@ let zhMapExtended: [String: String] = [
     "Healthy": "充裕",
     "Warning": "偏低",
     "Critical": "告急",
+    "Menu Bar · Popover · Widgets": "菜单栏 · 弹窗 · 小组件",
     "Reset to defaults": "恢复默认",
     "Restore default order": "恢复默认顺序",
     "Provider order updated": "提供方顺序已更新",
@@ -196,6 +197,21 @@ let zhMapExtended: [String: String] = [
     "Failed to save imported Zed credential to Keychain.": "无法将导入的 Zed 凭据保存至钥匙串。",
     "Could not read Zed credential from Keychain (status %d).": "无法从钥匙串读取 Zed 凭据（状态码 %d）。",
     "Imported Zed credential from Keychain": "已从钥匙串导入 Zed 凭据",
+    "Network proxy · Currency & FX · Refresh": "网络代理 · 货币与汇率 · 刷新",
+    "Quota pace · Active hours · Schedule": "配额节奏 · 活跃时段 · 日程",
+    "Daily & monthly caps · Budget alerts": "每日与每月上限 · 预算提醒",
+    "Prevent sleep · Display sleep": "防止休眠 · 显示器休眠",
+    "Quota readout · Layout · Status colors": "配额读数 · 布局 · 状态颜色",
+    "Today card · Supplementary quotas": "今日卡片 · 补充配额",
+    "Unhide hidden quota cards": "恢复已隐藏的配额卡片",
+    "Credential storage · Disable Keychain": "凭据存储 · 禁用钥匙串",
+    "API keys · Runtime env vars · Custom JSON endpoints": "API 密钥 · 运行时环境变量 · 自定义 JSON 端点",
+    "Multi-account profiles · Active workspace": "多账号配置 · 当前工作区",
+    "Local LLM endpoints · Proxy bypass": "本地模型端点 · 代理直连",
+    "Local HTTP server · MCP port": "本地 HTTP 服务 · MCP 端口",
+    "Export & import JSON settings": "导出与导入 JSON 设置",
+    "Local plugins · Extension secrets": "本地插件 · 扩展密钥",
+    "Model rates · Live pricing auto-sync": "模型费率 · 实时定价自动同步",
     "All Providers": "全部服务商",
     "ALL-PROVIDERS OVERVIEW": "全部服务商总览",
     "All-Providers overview": "全部服务商总览",
@@ -209,5 +225,32 @@ let zhMapExtended: [String: String] = [
     "Rest when empty": "耗尽时休眠",
     "Dim depleted providers at 0% until quota recovers": "当服务商额度降至 0% 时淡化显示，直至刷新恢复",
     "RESTING": "休眠中",
-    "Show anyway": "仍要显示"
+    "Show anyway": "仍要显示",
+    "Applies to app requests only; local addresses and CLI subprocesses bypass the proxy.":
+        "仅适用于应用内请求；本地地址与 CLI 子进程会自动绕过代理。",
+    "Reachable · %d ms": "可连通 · %d ms",
+    "Proxy unreachable: connection refused.": "代理不可达：连接被拒绝。",
+    "Proxy timed out after %d s.": "代理连接超时（%d 秒）。",
+    "Proxy unreachable: host could not be reached.": "代理不可达：无法连接到主机。",
+    "Could not resolve proxy host.": "无法解析代理主机名。",
+    "Proxy test cancelled.": "代理测试已取消。",
+    "Proxy unreachable.": "代理不可达。",
+    "Proxy unreachable: %@": "代理不可达：%@",
+    "Test proxy": "测试代理",
+    "Auto: 1 min on power, 3 min on battery (3× slower when idle, 30 min in Low Power Mode or thermal pressure)":
+        "自动：插电 1 分钟、电池 3 分钟（空闲时降至 3 倍间隔，低电量模式或温控压力下为 30 分钟）",
+    "Low Power Mode active · Auto refresh slowed to 30 min, agent scans paused":
+        "已开启低电量模式 · 自动刷新降至 30 分钟，已暂停 Agent 扫描",
+    "Thermal pressure active · Auto refresh slowed to 30 min, agent scans paused":
+        "系统处于温控压力 · 自动刷新降至 30 分钟，已暂停 Agent 扫描",
+    "Low Power Mode & thermal pressure · Auto refresh slowed to 30 min, agent scans paused":
+        "低电量模式与温控压力 · 自动刷新降至 30 分钟，已暂停 Agent 扫描",
+    "Auto refresh slowed to 30 min": "自动刷新已降至 30 分钟",
+    "Low Power Mode is active. Background agent scans are paused.":
+        "当前处于低电量模式，后台 Agent 扫描已暂停。",
+    "High thermal pressure detected. Background agent scans are paused.":
+        "检测到较高系统温控压力，后台 Agent 扫描已暂停。",
+    "Low Power Mode and thermal pressure are active. Background agent scans are paused.":
+        "当前处于低电量模式且存在温控压力，后台 Agent 扫描已暂停。",
+    "Refresh now": "立即刷新"
 ]

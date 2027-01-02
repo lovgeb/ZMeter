@@ -9,6 +9,8 @@ struct ZMeterExtraLargeWidgetView: View {
     let selectedProviderKey: String?
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.statusColorPreferences) private var statusColorPreferences
     @Environment(\.widgetRenderingMode) private var renderingMode
 
     private let columns = [
@@ -64,7 +66,14 @@ struct ZMeterExtraLargeWidgetView: View {
 
     private func extraLargeHeader(isStale: Bool) -> some View {
         let isFullColor = renderingMode.isFullColor
-        let positiveColor = isFullColor ? SharedQuotaColors.positive(for: colorScheme) : .primary
+        let highContrast = statusColorPreferences.effectiveHighContrast(for: colorSchemeContrast)
+        let positiveColor = isFullColor
+            ? SharedQuotaColors.positive(
+                for: colorScheme,
+                highContrast: highContrast,
+                overrides: statusColorPreferences.overrides
+            )
+            : .primary
         return HStack(alignment: .center, spacing: 8) {
             Text("ZMeter")
                 .font(.system(size: 15, weight: .bold, design: .rounded))
@@ -170,7 +179,9 @@ struct ZMeterExtraLargeWidgetView: View {
             pace: pace,
             isWeekly: isWeekly,
             isFullColor: renderingMode.isFullColor,
-            colorScheme: colorScheme
+            colorScheme: colorScheme,
+            highContrast: statusColorPreferences.effectiveHighContrast(for: colorSchemeContrast),
+            overrides: statusColorPreferences.overrides
         )
     }
 

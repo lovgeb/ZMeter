@@ -278,6 +278,18 @@ extension BannerComponentsTests {
             ExportNoticeBanner.message(for: clipboardNotice, chinese: false),
             "Copied 2026-12 to clipboard · PNG"
         )
+
+        let diagnosticsNoticeEN = Store.ExportNotice(copiedLabel: L("diagnostics", chinese: false))
+        XCTAssertEqual(
+            ExportNoticeBanner.message(for: diagnosticsNoticeEN, chinese: false),
+            "Copied diagnostics to clipboard"
+        )
+
+        let diagnosticsNoticeZH = Store.ExportNotice(copiedLabel: L("diagnostics", chinese: true))
+        XCTAssertEqual(
+            ExportNoticeBanner.message(for: diagnosticsNoticeZH, chinese: true),
+            "已复制 诊断信息 到剪贴板"
+        )
     }
 
     func testExportNoticeBannerWithDetailRendersInDarkAndLightModes() {
@@ -309,6 +321,57 @@ extension BannerComponentsTests {
             hosting.cacheDisplay(in: hosting.bounds, to: rep)
             XCTAssertGreaterThan(rep.pixelsWide, 200)
             XCTAssertGreaterThan(rep.pixelsHigh, 30)
+        }
+    }
+
+    func testDiagnosticsClipboardNoticeAndFlowBannerRenderInDarkAndLightModes() {
+        let store = Store()
+        store.exportNotice = Store.ExportNotice(copiedLabel: L("diagnostics", chinese: false))
+        for (scheme, appearanceName) in [
+            (ColorScheme.dark, NSAppearance.Name.darkAqua),
+            (ColorScheme.light, NSAppearance.Name.aqua)
+        ] {
+            let root = VStack(spacing: 8) {
+                PopoverAlertBannerCard(
+                    iconName: "exclamationmark.triangle",
+                    title: "Quota check failed",
+                    detail: "Quota request timed out",
+                    accentColor: ZColor.warning(for: scheme),
+                    onDismiss: {},
+                    content: {
+                        BannerPillFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                            BannerSecondaryPillButton(title: L("Refreshing…")) {}
+                            BannerSecondaryPillButton(title: L("Providers & Keys")) {}
+                            BannerSecondaryPillButton(title: L("Open Log")) {}
+                            BannerSecondaryPillButton(title: L("Copy Diagnostics")) {}
+                            BannerSecondaryPillButton(title: L("Help")) {}
+                        }
+                    }
+                )
+                DashboardBottomNoticeOverlay(isShowingSettings: true)
+                    .environmentObjects(from: store)
+            }
+            .environment(\.colorScheme, scheme)
+            .padding(8)
+            .background(scheme == .dark ? Color(white: 0.14) : Color(white: 0.94))
+
+            let hosting = NSHostingView(rootView: root)
+            hosting.appearance = NSAppearance(named: appearanceName)
+            hosting.frame = NSRect(x: 0, y: 0, width: ZMetrics.popoverWidth, height: 220)
+            hosting.layoutSubtreeIfNeeded()
+            let fit = hosting.fittingSize
+            XCTAssertLessThanOrEqual(fit.width, ZMetrics.popoverWidth + 1)
+            let size = NSSize(width: ZMetrics.popoverWidth, height: max(fit.height, 100))
+            hosting.frame = NSRect(origin: .zero, size: size)
+            hosting.layoutSubtreeIfNeeded()
+
+            guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
+                XCTFail("Failed to allocate bitmap rep for diagnostics banner/notice (\(scheme))")
+                continue
+            }
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            XCTAssertGreaterThan(rep.pixelsWide, 200)
+            XCTAssertGreaterThan(rep.pixelsHigh, 80)
         }
     }
 }
