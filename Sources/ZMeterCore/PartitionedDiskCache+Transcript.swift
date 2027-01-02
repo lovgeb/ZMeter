@@ -1,6 +1,18 @@
 import Foundation
 
 extension PartitionedDictionaryCache {
+    func forEachColdEntry(_ body: (String, Entry) -> Void) {
+        for (key, entry) in cold { body(key, entry) }
+    }
+
+    func forEachHotEntry(_ body: (String, Entry) -> Void) {
+        for (key, entry) in hot { body(key, entry) }
+    }
+
+    mutating func persistIfNeeded(name: String, in directory: URL, now: Date = Date()) {
+        persistIfNeeded(name: name, in: directory, now: now, coldPayload: { $0 }, hotPayload: { $0 })
+    }
+
     mutating func removeValue(forKey key: String) -> Bool {
         var removed = false
         if hot.removeValue(forKey: key) != nil {
@@ -10,6 +22,7 @@ extension PartitionedDictionaryCache {
         if cold.removeValue(forKey: key) != nil {
             coldDirty = true
             forceColdWrite = true
+            advanceColdGeneration()
             removed = true
         }
         return removed

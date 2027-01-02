@@ -71,7 +71,7 @@ extension TokscaleService {
         }
     }
 
-    private func runOnDispatchQueue<T>(
+    func runOnDispatchQueue<T>(
         _ queue: DispatchQueue,
         _ work: @escaping () -> T
     ) async -> T {

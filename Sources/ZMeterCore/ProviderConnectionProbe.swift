@@ -90,6 +90,7 @@ public enum ProviderConnectionProbe {
     public static func probeWebSessionAsync(
         providerKey rawProviderKey: String,
         credential: WebSessionCredential,
+        preferredClaudeOrganizationID: String? = nil,
         timeout: TimeInterval = defaultTimeout,
         runner: DirectAPIHTTPTransport.AsyncResponseRunner? = nil
     ) async -> Result<ProviderConnectionProbeResult, Error> {
@@ -98,6 +99,7 @@ public enum ProviderConnectionProbe {
             let quota = try await WebSessionQuotaPoller.fetchQuotaAsync(
                 for: providerKey,
                 credential: credential,
+                preferredClaudeOrganizationID: preferredClaudeOrganizationID,
                 timeout: timeout,
                 runner: runner
             )
@@ -121,6 +123,7 @@ public enum ProviderConnectionProbe {
     public static func probeWebSession(
         providerKey rawProviderKey: String,
         credential: WebSessionCredential,
+        preferredClaudeOrganizationID: String? = nil,
         timeout: TimeInterval = defaultTimeout,
         runner: DirectAPIHTTPTransport.ResponseRunner? = nil
     ) -> Result<ProviderConnectionProbeResult, Error> {
@@ -129,6 +132,7 @@ public enum ProviderConnectionProbe {
             let quota = try WebSessionQuotaPoller.fetchQuota(
                 for: providerKey,
                 credential: credential,
+                preferredClaudeOrganizationID: preferredClaudeOrganizationID,
                 timeout: timeout,
                 runner: runner
             )

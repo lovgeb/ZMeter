@@ -241,6 +241,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
     public var networkProxyURL: String?
     public var highContrastStatusColors: Bool = false
     public var statusColorOverrides: StatusColorOverrides = .empty
+    public var claudeOrganizationID: String?
 
     public static let `default` = QuotaDisplaySettings()
 
@@ -281,7 +282,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         disableKeychainAccess: Bool = false,
         networkProxyURL: String? = nil,
         highContrastStatusColors: Bool = false,
-        statusColorOverrides: StatusColorOverrides = .empty
+        statusColorOverrides: StatusColorOverrides = .empty,
+        claudeOrganizationID: String? = nil
     ) {
         self.statusBarSourceMode = statusBarSourceMode
         self.statusBarLayoutMode = statusBarLayoutMode
@@ -332,6 +334,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         self.networkProxyURL = NetworkProxyConfiguration.sanitize(networkProxyURL)
         self.highContrastStatusColors = highContrastStatusColors
         self.statusColorOverrides = statusColorOverrides.sanitized
+        self.claudeOrganizationID = Self.sanitizeClaudeOrganizationID(claudeOrganizationID)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -372,6 +375,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         case networkProxyURL
         case highContrastStatusColors
         case statusColorOverrides
+        case claudeOrganizationID
     }
 
     public init(from decoder: Decoder) throws {
@@ -474,6 +478,7 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
         networkProxyURL = auxiliary.networkProxyURL
         highContrastStatusColors = auxiliary.highContrastStatusColors
         statusColorOverrides = auxiliary.statusColorOverrides
+        claudeOrganizationID = auxiliary.claudeOrganizationID
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -950,7 +955,8 @@ public struct QuotaDisplaySettings: Codable, Equatable, Sendable {
             disableKeychainAccess: disableKeychainAccess,
             networkProxyURL: networkProxyURL,
             highContrastStatusColors: highContrastStatusColors,
-            statusColorOverrides: statusColorOverrides.sanitized
+            statusColorOverrides: statusColorOverrides.sanitized,
+            claudeOrganizationID: claudeOrganizationID
         )
     }
 }

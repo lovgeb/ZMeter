@@ -207,8 +207,28 @@ struct IncrementalJSONLSessionStore<Entry: IncrementalSessionCacheEntry & Codabl
         cache.hot.count + cache.cold.count
     }
 
+    var coldCount: Int {
+        cache.cold.count
+    }
+
+    var hotCount: Int {
+        cache.hot.count
+    }
+
+    var coldGeneration: UInt64 {
+        cache.coldGeneration
+    }
+
     func forEachEntry(_ body: (String, Entry) -> Void) {
         cache.forEachEntry(body)
+    }
+
+    func forEachColdEntry(_ body: (String, Entry) -> Void) {
+        cache.forEachColdEntry(body)
+    }
+
+    func forEachHotEntry(_ body: (String, Entry) -> Void) {
+        cache.forEachHotEntry(body)
     }
 
     mutating func sync<SourceKind>(

@@ -1357,7 +1357,7 @@
         "file": "Sources/ZMeter/Store.swift",
         "line": 73
       },
-      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 3624 lines",
+      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 3633 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -1385,7 +1385,7 @@
       "location": {
         "character": 17,
         "file": "Sources/ZMeter/Store.swift",
-        "line": 880
+        "line": 882
       },
       "reason": "Variable name 't3' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -1400,7 +1400,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/Store.swift",
-        "line": 2962
+        "line": 2968
       },
       "reason": "Variable name 't3' should be between 3 and 40 characters long",
       "ruleDescription": "Identifier names should only contain alphanumeric characters and start with a lowercase character or should only contain capital letters. In an exception to the above, variable names may start with a capital letter when they are declared as static. Variable names should not be too long or too short.",
@@ -1415,7 +1415,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/Store.swift",
-        "line": 3325
+        "line": 3334
       },
       "reason": "Function should have complexity 10 or less; currently complexity is 14",
       "ruleDescription": "Complexity of function bodies should be limited.",
@@ -1430,7 +1430,7 @@
       "location": {
         "character": 13,
         "file": "Sources/ZMeter/Store.swift",
-        "line": 3325
+        "line": 3334
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 90 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -1445,9 +1445,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeter/Store.swift",
-        "line": 4110
+        "line": 4119
       },
-      "reason": "File should contain 1000 lines or less: currently contains 4110",
+      "reason": "File should contain 1000 lines or less: currently contains 4119",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
@@ -2782,7 +2782,7 @@
         "file": "Sources/ZMeterCore/QuotaSettings.swift",
         "line": 197
       },
-      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 691 lines",
+      "reason": "Struct body should span 350 lines or less excluding comments and whitespace: currently spans 697 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -2795,9 +2795,9 @@
       "location": {
         "character": 12,
         "file": "Sources/ZMeterCore/QuotaSettings.swift",
-        "line": 377
+        "line": 381
       },
-      "reason": "Initializer body should span 50 lines or less excluding comments and whitespace: currently spans 99 lines",
+      "reason": "Initializer body should span 50 lines or less excluding comments and whitespace: currently spans 100 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
@@ -2810,9 +2810,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeterCore/QuotaSettings.swift",
-        "line": 956
+        "line": 962
       },
-      "reason": "File should contain 400 lines or less: currently contains 956",
+      "reason": "File should contain 400 lines or less: currently contains 962",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",
@@ -3472,7 +3472,7 @@
         "file": "Sources/ZMeterCore/TokscaleService.swift",
         "line": 560
       },
-      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 1363 lines",
+      "reason": "Class body should span 350 lines or less excluding comments and whitespace: currently spans 1367 lines",
       "ruleDescription": "Type bodies should not span too many lines",
       "ruleIdentifier": "type_body_length",
       "ruleName": "Type Body Length",
@@ -3485,7 +3485,7 @@
       "location": {
         "character": 21,
         "file": "Sources/ZMeterCore/TokscaleService.swift",
-        "line": 2046
+        "line": 2050
       },
       "reason": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
       "ruleDescription": "Prefer failable `String(bytes:encoding:)` initializer when converting `Data` to `String`",
@@ -3500,9 +3500,9 @@
       "location": {
         "character": 1,
         "file": "Sources/ZMeterCore/TokscaleService.swift",
-        "line": 2091
+        "line": 2095
       },
-      "reason": "File should contain 1000 lines or less: currently contains 2091",
+      "reason": "File should contain 1000 lines or less: currently contains 2095",
       "ruleDescription": "Files should not span too many lines.",
       "ruleIdentifier": "file_length",
       "ruleName": "File Length",

@@ -146,6 +146,13 @@ let zhMapExtended: [String: String] = [
     "This file specifies a different Keychain access setting. " +
         "Your current Mac's Keychain access preference will be preserved.":
         "此文件包含不同的钥匙串访问设置，导入时将保留当前 Mac 的钥匙串访问偏好。",
+    "Organization": "组织",
+    "Refresh organizations": "刷新组织列表",
+    "Tracked workspace for 5h and 7d quota polling.": "用于 5 小时与 7 天配额轮询的工作区。",
+    "API only": "仅 API",
+    "Auto-detect": "自动检测",
+    "Loading organizations…": "正在加载组织…",
+    "Saved workspace unavailable — switched to %@": "已保存的工作区不可用 — 已切换至 %@",
     "Select to inspect day details": "选择以查看当日明细",
     "Select to clear day selection": "选择以取消选中该日",
     "Select to inspect sessions": "选择以查看对应会话",

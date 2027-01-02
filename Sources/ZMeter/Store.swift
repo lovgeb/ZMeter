@@ -856,8 +856,10 @@ final class Store: ObservableObject {
     var pendingProviderStatusKeys: Set<String> = []
     var pendingProviderStatusForceAll = false
     let exchangeRateStore: ExchangeRateStore
+    let modelPricingCatalogStore: ModelPricingCatalogStore
     let spendBudgetAlertCoordinator: SpendBudgetAlertCoordinator
     var exchangeRateTask: Task<Void, Never>?
+    var pricingCatalogSyncTask: Task<Void, Never>?
     var localAPIServerStatusGeneration: UInt64 = 0
     private(set) var hourlyInflight = false
     private var pendingHourlyBreakdown = false
@@ -865,7 +867,7 @@ final class Store: ObservableObject {
     private var snapshotRebuildInflight = false
     private var snapshotRevision: UInt64 = 0
     private var appliedSnapshotRevision: UInt64 = 0
-    private var lastQuotaFetch: Date?
+    var lastQuotaFetch: Date?
     private var lastHourlyFetch: Date?
     private var lastHourlyBreakdownFetch: Date?
     private var lastInstalledScan: Date?
@@ -945,6 +947,7 @@ final class Store: ObservableObject {
         launchAtLoginManager: LaunchAtLoginManaging = SystemLaunchAtLoginManager(),
         powerAssertionManager: PowerAssertionManaging? = nil,
         exchangeRateStore: ExchangeRateStore? = nil,
+        modelPricingCatalogStore: ModelPricingCatalogStore? = nil,
         spendBudgetAlertCoordinator: SpendBudgetAlertCoordinator? = nil,
         customPricingFileURL: URL? = nil,
         customPricingDirectoryURL: URL? = nil,
@@ -967,6 +970,7 @@ final class Store: ObservableObject {
         self.customPricingFileURL = resolvedPricingFile
         self.customPricingLoader = customPricingLoader ?? Store.defaultLoadCustomPricing
         self.exchangeRateStore = exchangeRateStore ?? ExchangeRateStore(defaults: defaults)
+        self.modelPricingCatalogStore = modelPricingCatalogStore ?? ModelPricingCatalogStore()
         self.spendBudgetAlertCoordinator = spendBudgetAlertCoordinator
             ?? SpendBudgetAlertCoordinator(defaults: defaults)
         let loadedSettings = QuotaDisplayPersistence.load(from: defaults)
@@ -1026,6 +1030,7 @@ final class Store: ObservableObject {
                 autoPriceLocalModels: LocalPricingPersistence.loadAutoPriceLocalModels(from: defaults),
                 overlayStatus: .missing
             ),
+            autoSyncPricingCatalog: LocalPricingPersistence.loadAutoSyncPricingCatalog(from: defaults),
             exchangeRates: exchangeRateStore.loadCached()
         )
     }
@@ -1154,6 +1159,7 @@ final class Store: ObservableObject {
         readoutCountdownTimer?.invalidate()
         providerStatusTask?.cancel()
         exchangeRateTask?.cancel()
+        pricingCatalogSyncTask?.cancel()
         flushWorkItem?.cancel()
         exportNoticeWorkItem?.cancel()
         portablePreferencesNoticeWorkItem?.cancel()
@@ -1553,7 +1559,7 @@ final class Store: ObservableObject {
             ignoreBackoff: ignoreBackoff
         )
         maybeFetchProviderStatuses(force: forceQuota)
-        maybeRefreshExchangeRates(force: false)
+        refreshBackgroundPricingMetadata()
         let constrainedAuto = isAutoRefreshConstrained
         if forceGraph || !constrainedAuto {
             fetchWorkingAgents(forceFullScan: forceGraph)
@@ -3008,6 +3014,9 @@ final class Store: ObservableObject {
             pendingImmediateWidgetReloadOnRebuild = false
             persistSnapshotCache()
             syncWidgetSnapshot(immediateReload: immediateReload)
+            if localPricingResolver.hasUnpricedCloudRow(in: built.dailyContributions) {
+                maybeRefreshModelPricingCatalog(reason: .unpricedModel)
+            }
         }
         if applied || inventoryChanged {
             onUpdate?()

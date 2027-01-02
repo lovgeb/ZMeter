@@ -43,6 +43,25 @@ let diagnosticsZhMap: [String: String] = [
     "Path outside allowed directory": "文件路径超出允许目录",
     "Unreadable or disallowed file": "文件不可读或不被允许",
 
+    // Live models.dev pricing catalog sync
+    "Live pricing catalog": "实时定价目录",
+    "Auto-sync pricing catalog": "自动同步定价目录",
+    "Refreshes daily with conditional checks and offline cache": "每日条件检查更新并保留离线缓存",
+    "Sync now": "立即同步",
+    "Synced": "已同步",
+    "Syncing": "同步中",
+    "Cached": "已缓存",
+    "Fetch latest model rates from models.dev": "从 models.dev 获取最新模型费率",
+    "Pricing catalog sync failed": "定价目录同步失败",
+    "Couldn't reach models.dev.": "无法连接 models.dev。",
+    "Pricing catalog request timed out.": "定价目录请求超时。",
+    "models.dev returned HTTP %d.": "models.dev 返回 HTTP %d。",
+    "Blocked unexpected redirect from models.dev.": "已拦截来自 models.dev 的异常重定向。",
+    "Pricing catalog response exceeded the 2 MiB limit.": "定价目录响应超出 2 MiB 限制。",
+    "Received an invalid pricing catalog response.": "收到的定价目录数据无效。",
+    "Using cached catalog.": "当前仍使用本地缓存目录。",
+    "Using bundled fallback rates.": "当前仍使用内置备用费率。",
+
     // Terminal launch & Automation permission recovery
     "Automation permission denied. Command copied to clipboard.": "自动化权限被拒绝，命令已复制到剪贴板。",
     "Could not open Terminal. Command copied to clipboard.": "无法打开终端，命令已复制到剪贴板。",
