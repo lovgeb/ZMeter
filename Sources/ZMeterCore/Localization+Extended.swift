@@ -49,6 +49,8 @@ let zhMapExtended: [String: String] = [
     "Restore default order": "恢复默认顺序",
     "Provider order updated": "提供方顺序已更新",
     "Provider order restored": "已恢复默认顺序",
+    "Switched from Auto: Limiting to Pinned": "已从“自动：最紧配额”切换为已固定",
+    "Switched from Frontmost App to Pinned": "已从“当前应用”切换为已固定",
     "Visible rows": "可见配额行",
     "Visible rows for %@": "%@ 的可见配额行",
     "Restore defaults": "恢复默认",

@@ -222,32 +222,7 @@ struct DashboardView: View {
                 }
             }
             .overlay(alignment: .bottom) {
-                ZStack {
-                    if !isShowingSettings, let notice = usageStore.exportNotice {
-                        ExportNoticeBanner(notice: notice) {
-                            withAnimation(ZMotion.state(reduceMotion: reduceMotion)) {
-                                store.dismissExportNotice()
-                            }
-                        }
-                        .background(
-                            .regularMaterial,
-                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        )
-                        .shadow(
-                            color: .black.opacity(colorScheme == .dark ? 0.36 : 0.14),
-                            radius: 8,
-                            y: 3
-                        )
-                        .padding(.horizontal, ZMetrics.contentPadding)
-                        .padding(.bottom, 8)
-                        .transition(
-                            ZMotion.shouldReduce(reduceMotion)
-                                ? .identity
-                                : .move(edge: .bottom).combined(with: .opacity)
-                        )
-                    }
-                }
-                .animation(ZMotion.state(reduceMotion: reduceMotion), value: usageStore.exportNotice?.id)
+                DashboardBottomNoticeOverlay(isShowingSettings: isShowingSettings)
             }
 
             if !isShowingSettings {
