@@ -98,6 +98,99 @@ enum CustomEndpointCurrencyOption: String, CaseIterable, Identifiable, Equatable
     }
 }
 
+enum CustomProviderEndpointIssue: Equatable, Hashable, Sendable {
+    case missingURL
+    case invalidURL(requiresLoopbackOptIn: Bool)
+    case missingValuePath
+    case missingAPIKey
+}
+
+struct CustomProviderEndpointReadiness: Equatable, Sendable {
+    let issues: [CustomProviderEndpointIssue]
+    let hasAnyEndpointInput: Bool
+
+    var hasURLIssue: Bool {
+        issues.contains {
+            switch $0 {
+            case .missingURL, .invalidURL:
+                true
+            case .missingValuePath, .missingAPIKey:
+                false
+            }
+        }
+    }
+
+    var isMissingValuePath: Bool {
+        issues.contains(.missingValuePath)
+    }
+
+    var isMissingAPIKey: Bool {
+        issues.contains(.missingAPIKey)
+    }
+
+    var isReadyForPolling: Bool {
+        !hasURLIssue && !isMissingValuePath
+    }
+
+    var isReadyForLiveProbe: Bool {
+        isReadyForPolling && !isMissingAPIKey
+    }
+
+    func inlineMessage(chinese: Bool = prefersChinese) -> String? {
+        if isReadyForLiveProbe {
+            return nil
+        }
+
+        if let urlIssue = firstURLIssue, let message = urlIssueMessage(urlIssue, chinese: chinese) {
+            return message
+        }
+
+        if isMissingValuePath {
+            return L("Add at least one JSON value path to enable polling and testing.", chinese: chinese)
+        }
+
+        if isMissingAPIKey {
+            return L("Add an API key to test this endpoint.", chinese: chinese)
+        }
+
+        return nil
+    }
+
+    private var firstURLIssue: CustomProviderEndpointIssue? {
+        issues.first {
+            switch $0 {
+            case .missingURL, .invalidURL:
+                true
+            case .missingValuePath, .missingAPIKey:
+                false
+            }
+        }
+    }
+
+    private func urlIssueMessage(_ issue: CustomProviderEndpointIssue, chinese: Bool) -> String? {
+        switch issue {
+        case .missingURL:
+            let key = isMissingValuePath
+                ? "Add an Endpoint URL and at least one JSON value path to enable polling and testing."
+                : "Add an Endpoint URL to enable polling and testing."
+            return L(key, chinese: chinese)
+        case let .invalidURL(requiresLoopbackOptIn):
+            let key: String = if requiresLoopbackOptIn {
+                isMissingValuePath
+                    ? "Enable Allow local HTTP and add at least one JSON value path to enable polling and testing."
+                    : "Enable Allow local HTTP to use localhost or 127.0.0.1."
+            } else {
+                isMissingValuePath
+                    ? "Enter a valid HTTPS Endpoint URL and at least one JSON value path to enable polling and testing."
+                    : "Enter a valid HTTPS Endpoint URL to enable polling and testing."
+            }
+            return L(key, chinese: chinese)
+        case .missingValuePath, .missingAPIKey:
+            return nil
+        }
+    }
+}
+
 struct CustomProviderEndpointDraft: Equatable, Sendable {
     var preset: CustomProviderEndpointPreset
     var urlString: String
@@ -113,7 +206,7 @@ struct CustomProviderEndpointDraft: Equatable, Sendable {
 
     init(from config: CustomProviderEndpointConfig?) {
         guard let config else {
-            preset = .openRouterCredits
+            preset = .custom
             urlString = ""
             authHeaderPreset = .authorizationBearer
             customAuthHeaderName = CustomProviderEndpointConfig.defaultAuthHeaderName
@@ -173,6 +266,45 @@ struct CustomProviderEndpointDraft: Equatable, Sendable {
         !urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    var hasAnyValuePath: Bool {
+        !remainingPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !limitPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !usedPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var hasAnyEndpointInput: Bool {
+        hasURLInput || hasAnyValuePath
+    }
+
+    func readiness(hasAPIKey: Bool) -> CustomProviderEndpointReadiness {
+        var issues: [CustomProviderEndpointIssue] = []
+        let trimmedURL = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if trimmedURL.isEmpty {
+            issues.append(.missingURL)
+        } else {
+            let parsedURL = URL(string: trimmedURL)
+            if !DirectAPIHTTPTransport.isAllowedRequestURL(parsedURL, allowLoopbackHTTP: allowLoopbackHTTP) {
+                let requiresLoopbackOptIn = !allowLoopbackHTTP
+                    && DirectAPIHTTPTransport.isAllowedRequestURL(parsedURL, allowLoopbackHTTP: true)
+                issues.append(.invalidURL(requiresLoopbackOptIn: requiresLoopbackOptIn))
+            }
+        }
+
+        if !hasAnyValuePath {
+            issues.append(.missingValuePath)
+        }
+
+        if !hasAPIKey {
+            issues.append(.missingAPIKey)
+        }
+
+        return CustomProviderEndpointReadiness(
+            issues: issues,
+            hasAnyEndpointInput: hasAnyEndpointInput
+        )
+    }
+
     func toEndpointConfig() -> CustomProviderEndpointConfig? {
         let trimmedURL = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedURL.isEmpty else { return nil }
@@ -190,6 +322,6 @@ struct CustomProviderEndpointDraft: Equatable, Sendable {
     }
 
     var isConfiguredForPolling: Bool {
-        toEndpointConfig()?.isConfigured == true
+        readiness(hasAPIKey: true).isReadyForPolling
     }
 }

@@ -201,7 +201,7 @@ struct QuotaSettingsView: View {
             var seen = Set<String>()
             var result: [ProviderQuota] = []
             for quota in detected where quota.hasWindowQuota {
-                if seen.insert(quota.canonicalKey).inserted {
+                if seen.insert(quota.accountKey).inserted {
                     result.append(quota)
                 }
             }
