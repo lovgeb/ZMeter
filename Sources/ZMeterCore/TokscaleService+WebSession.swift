@@ -204,23 +204,6 @@ extension TokscaleService {
         )
     }
 
-    func pollWebSessionQuotas(
-        profiles: [AccountProfile],
-        ignoreBackoff: Bool = false,
-        queue: DispatchQueue
-    ) -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
-        let group = DispatchGroup()
-        let lock = NSLock()
-        var results: [(provider: String, result: Result<[ProviderQuota], Error>)] = []
-        enqueueWebSessionQuotas(profiles: profiles, ignoreBackoff: ignoreBackoff, into: group, on: queue) { snapshot in
-            lock.lock()
-            results = snapshot
-            lock.unlock()
-        }
-        group.wait()
-        return results
-    }
-
     func runWebSessionProbeAsync(
         providerKey: String,
         source: APIKeySource
@@ -255,46 +238,6 @@ extension TokscaleService {
                 providerKey: providerKey,
                 credential: activeCredential,
                 runner: resolvedAsyncDirectAPIRunner
-            )
-        } catch {
-            return .failure(ProviderConnectionProbe.mapToConnectionError(error))
-        }
-    }
-
-    func runWebSessionProbe(
-        providerKey: String,
-        source: APIKeySource
-    ) -> Result<ProviderConnectionProbeResult, Error> {
-        let credential: WebSessionCredential? = switch source {
-        case .oauthToken:
-            keychain.readOAuthToken(forProvider: providerKey).map { .oauthToken($0) }
-        case .sessionKey:
-            keychain.readSessionKey(forProvider: providerKey).map { .sessionKey($0) }
-                ?? ProviderCredentialRegistry.resolveLocalWebSessionCredential(
-                    for: providerKey,
-                    cursorStateDBURL: cursorStateDBURL
-                )
-        default:
-            ProviderCredentialRegistry.resolveWebSessionCredential(
-                for: providerKey,
-                keychain: keychain,
-                cursorStateDBURL: cursorStateDBURL
-            )
-        }
-        guard let credential else {
-            return .failure(ProviderConnectionTestError.missingCredential)
-        }
-        do {
-            let activeCredential = try WebSessionQuotaPoller.refreshOAuthCredentialIfNeeded(
-                for: providerKey,
-                credential: credential,
-                keychain: keychain,
-                runner: directAPIResponseRunner
-            )
-            return ProviderConnectionProbe.probeWebSession(
-                providerKey: providerKey,
-                credential: activeCredential,
-                runner: directAPIResponseRunner
             )
         } catch {
             return .failure(ProviderConnectionProbe.mapToConnectionError(error))

@@ -226,9 +226,18 @@ final class ProfileBackendCacheTests: XCTestCase {
             )
         ]
 
-        let result = service.pollActiveProfiles(profiles, group: DispatchGroup(), queue: service.quotaWorkerQueue)
+        let done = expectation(description: "enqueueActiveProfiles completes")
+        let lock = NSLock()
+        var tokscaleQuotas: [ProviderQuota] = []
+        service.enqueueActiveProfiles(profiles, into: DispatchGroup(), on: service.quotaWorkerQueue) { tok, _ in
+            lock.lock()
+            tokscaleQuotas = tok
+            lock.unlock()
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
         XCTAssertEqual(recorder.snapshot().count, 1, "Identical extraEnvironment must only spawn once")
-        XCTAssertEqual(result.tokscale.map(\.accountKey), ["claude:first", "claude:second"])
-        XCTAssertEqual(result.tokscale.map(\.accountLabel), ["First", "Second"])
+        XCTAssertEqual(tokscaleQuotas.map(\.accountKey), ["claude:first", "claude:second"])
+        XCTAssertEqual(tokscaleQuotas.map(\.accountLabel), ["First", "Second"])
     }
 }

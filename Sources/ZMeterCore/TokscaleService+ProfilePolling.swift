@@ -1,41 +1,6 @@
 import Foundation
 
 extension TokscaleService {
-    func runEnabledExtensions(
-        queue: DispatchQueue
-    ) -> [(id: String, result: Result<[ProviderQuota], Error>)] {
-        let group = DispatchGroup()
-        let lock = NSLock()
-        var results: [(id: String, result: Result<[ProviderQuota], Error>)] = []
-        enqueueEnabledExtensions(into: group, on: queue) { outcomes in
-            lock.lock()
-            results = outcomes
-            lock.unlock()
-        }
-        group.wait()
-        return results
-    }
-
-    func pollActiveProfiles(
-        _ profiles: [AccountProfile],
-        group: DispatchGroup,
-        queue: DispatchQueue
-    ) -> (tokscale: [ProviderQuota], omp: [ProviderQuota]) {
-        let localGroup = DispatchGroup()
-        let lock = NSLock()
-        var tokQuotas: [ProviderQuota] = []
-        var ompQuotas: [ProviderQuota] = []
-        enqueueActiveProfiles(profiles, into: localGroup, on: queue) { tok, omp in
-            lock.lock()
-            tokQuotas = tok
-            ompQuotas = omp
-            lock.unlock()
-        }
-        localGroup.wait()
-        _ = group
-        return (tokQuotas, ompQuotas)
-    }
-
     func pollSingleProfile(
         _ profile: AccountProfile,
         extraEnv: [String: String]
