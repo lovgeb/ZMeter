@@ -108,23 +108,25 @@ public extension TokscaleService {
                 completion(.failure(error))
                 return
             }
-            do {
-                let output = try run(["usage", "--json"], extraEnvironment: profileEnv, timeout: 15)
-                let trimmed = trimmingLeadingNoise(output)
-                guard let entries = try? JSONDecoder().decode([UsageEntry].self, from: trimmed) else {
-                    throw TokscaleError.invalidOutput
+            quotaWorkerQueue.async { [self] in
+                do {
+                    let output = try run(["usage", "--json"], extraEnvironment: profileEnv, timeout: 15)
+                    let trimmed = trimmingLeadingNoise(output)
+                    guard let entries = try? JSONDecoder().decode([UsageEntry].self, from: trimmed) else {
+                        throw TokscaleError.invalidOutput
+                    }
+                    let matched = QuotaParser.buildAll(from: entries)
+                        .filter { $0.canonicalKey == profile.providerKey }
+                        .map { $0.withAccount(profile: profile) }
+                    if !matched.isEmpty {
+                        completion(.success(matched))
+                        return
+                    }
+                    let ompMatched = pollProfileOmpFallback(profile: profile, extraEnv: profileEnv)
+                    completion(.success(ompMatched))
+                } catch {
+                    completion(.failure(error))
                 }
-                let matched = QuotaParser.buildAll(from: entries)
-                    .filter { $0.canonicalKey == profile.providerKey }
-                    .map { $0.withAccount(profile: profile) }
-                if !matched.isEmpty {
-                    completion(.success(matched))
-                    return
-                }
-                let ompMatched = pollProfileOmpFallback(profile: profile, extraEnv: profileEnv)
-                completion(.success(ompMatched))
-            } catch {
-                completion(.failure(error))
             }
         }
     }
@@ -216,15 +218,16 @@ extension TokscaleService {
             return
         }
         if targetKey == "cursor" {
-            completion(runCursorTokenProbe(token: apiKey, source: resolved.source))
+            Task(priority: .utility) { [self] in
+                await completion(runCursorTokenProbeAsync(token: apiKey, source: resolved.source))
+            }
             return
         }
         if ProviderCredentialRegistry.descriptor(for: targetKey) != nil {
-            completion(runIsolatedBuiltInProbe(
-                providerKey: targetKey,
-                source: resolved.source,
-                extraEnv: resolved.environment
-            ))
+            let env = resolved.environment
+            quotaWorkerQueue.async { [self] in
+                completion(runIsolatedBuiltInProbe(providerKey: targetKey, source: resolved.source, extraEnv: env))
+            }
             return
         }
         if let endpoint = ProviderConnectionProbe.endpoint(for: targetKey) {
