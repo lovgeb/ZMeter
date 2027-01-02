@@ -138,29 +138,16 @@ struct LocalAPISettingsSection: View {
 
 private extension LocalAPISettingsSection {
     private func enableToggleRow() -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L("Local HTTP & MCP Server"))
-                    .font(ZType.rowTitle)
-                    .foregroundStyle(.primary)
-                Text(L("Read-only access on this Mac for scripts and coding tools"))
-                    .font(ZType.micro)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 6)
-            Toggle("", isOn: Binding(
+        SettingsToggleRow(
+            title: L("Local HTTP & MCP Server"),
+            subtitle: L("Read-only access on this Mac for scripts and coding tools"),
+            isOn: Binding(
                 get: { store.quotaSettings.localAPIEnabled },
                 set: { enabled in
                     handleEnableToggle(enabled)
                 }
-            ))
-            .labelsHidden()
-            .toggleStyle(ZSwitchStyle())
-            .fixedSize()
-        }
-        .hoverRowHighlight()
-        .accessibilityElement(children: .combine)
+            )
+        )
     }
 
     private func handleEnableToggle(_ enabled: Bool) {

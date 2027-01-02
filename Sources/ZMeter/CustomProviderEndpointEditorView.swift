@@ -44,21 +44,10 @@ struct CustomProviderEndpointEditorView: View {
 
     private var presetPickerRow: some View {
         labeledField(L("Preset")) {
-            Picker("", selection: presetBinding) {
+            SettingsBorderedMenuPicker(accessibilityLabel: L("Preset"), selection: presetBinding) {
                 ForEach(CustomProviderEndpointPreset.allCases) { preset in
                     Text(preset.displayTitle()).tag(preset)
                 }
-            }
-            .accessibleLabeledControl(L("Preset"))
-            .pickerStyle(.menu)
-            .controlSize(.small)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .background(fieldBackground, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(fieldBorder, lineWidth: 0.5)
             }
         }
     }
@@ -75,40 +64,24 @@ struct CustomProviderEndpointEditorView: View {
     private var authAndCurrencyRow: some View {
         HStack(alignment: .top, spacing: 8) {
             labeledField(L("Auth Header")) {
-                Picker("", selection: $draft.authHeaderPreset) {
+                SettingsBorderedMenuPicker(
+                    accessibilityLabel: L("Auth Header"),
+                    selection: $draft.authHeaderPreset
+                ) {
                     ForEach(CustomEndpointAuthHeaderPreset.allCases) { option in
                         Text(option.displayTitle()).tag(option)
                     }
                 }
-                .accessibleLabeledControl(L("Auth Header"))
-                .pickerStyle(.menu)
-                .controlSize(.small)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .background(fieldBackground, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(fieldBorder, lineWidth: 0.5)
-                }
             }
 
             labeledField(L("Currency")) {
-                Picker("", selection: $draft.currencyOption) {
+                SettingsBorderedMenuPicker(
+                    accessibilityLabel: L("Currency"),
+                    selection: $draft.currencyOption
+                ) {
                     ForEach(CustomEndpointCurrencyOption.allCases) { option in
                         Text(option.displayTitle()).tag(option)
                     }
-                }
-                .accessibleLabeledControl(L("Currency"))
-                .pickerStyle(.menu)
-                .controlSize(.small)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .background(fieldBackground, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(fieldBorder, lineWidth: 0.5)
                 }
             }
             .frame(width: 96)

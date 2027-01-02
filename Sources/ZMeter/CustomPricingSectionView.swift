@@ -117,27 +117,14 @@ struct CustomPricingSectionView: View {
     }
 
     private func autoZeroToggleRow(chinese: Bool) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L("Auto-price local models at $0", chinese: chinese))
-                    .font(ZType.rowTitle)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text(L("Applies to ollama, LM Studio, llama.cpp, and open-weight models", chinese: chinese))
-                    .font(ZType.micro)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 4)
-            Toggle("", isOn: Binding(
+        SettingsToggleRow(
+            title: L("Auto-price local models at $0", chinese: chinese),
+            subtitle: L("Applies to ollama, LM Studio, llama.cpp, and open-weight models", chinese: chinese),
+            isOn: Binding(
                 get: { store.autoPriceLocalModels },
                 set: { store.setAutoPriceLocalModels($0) }
-            ))
-            .labelsHidden()
-            .toggleStyle(ZSwitchStyle())
-            .accessibilityLabel(L("Auto-price local models at $0", chinese: chinese))
-            .fixedSize()
-        }
+            )
+        )
     }
 
     private func actionButtonsRow(chinese: Bool) -> some View {
