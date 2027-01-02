@@ -133,6 +133,7 @@ public final class AutoClawReader {
     var cachedTimeZoneID: String?
     var dailyRevision: UInt64 = 0
     var cachedSummary: AutoClawSummary?
+    var cachedColdAggregate: ColdAutoClawAggregate?
     var cachedSummaryHourStamp: String?
 
     let dates = ReaderDateParsers()
@@ -142,6 +143,7 @@ public final class AutoClawReader {
     var timeZoneProvider: () -> TimeZone = { Calendar.current.timeZone }
     public private(set) var lastScanStats = AutoClawScanStats()
     var summaryMergeCount = 0
+    var coldSummaryRebuildCount = 0
 
     public init(
         traceRoots: [URL]? = nil,
@@ -182,6 +184,9 @@ public final class AutoClawReader {
         let currentTimeZoneID = calendar.timeZone.identifier
         let timeZoneChanged = cachedTimeZoneID != nil && cachedTimeZoneID != currentTimeZoneID
         cachedTimeZoneID = currentTimeZoneID
+        if timeZoneChanged {
+            cachedColdAggregate = nil
+        }
 
         let needsColdSweep = shouldRunColdSweep(now: now, forceFullScan: forceFullScan)
         var pass = AutoClawPassContext(

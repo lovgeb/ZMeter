@@ -165,6 +165,7 @@ public extension ReaderDiskCache {
 struct PartitionedDictionaryCache<Entry: Codable> {
     var cold: [String: Entry] = [:]
     var hot: [String: Entry] = [:]
+    private(set) var coldGeneration: UInt64 = 0
     private var throttle: ReaderDiskCache.ColdWriteThrottle
     private let hotWindow: TimeInterval
     var coldDirty = false
@@ -198,12 +199,17 @@ struct PartitionedDictionaryCache<Entry: Codable> {
         for (key, entry) in hot { body(key, entry) }
     }
 
+    mutating func advanceColdGeneration() {
+        coldGeneration &+= 1
+    }
+
     mutating func loadPartitioned(cold: [String: Entry], hot: [String: Entry]) {
         self.cold = cold
         self.hot = hot
         for key in self.hot.keys {
             self.cold.removeValue(forKey: key)
         }
+        advanceColdGeneration()
     }
 
     mutating func loadLegacy(
@@ -263,10 +269,12 @@ struct PartitionedDictionaryCache<Entry: Codable> {
             hotDirty = true
             if cold.removeValue(forKey: key) != nil {
                 coldDirty = true
+                advanceColdGeneration()
             }
         } else {
             cold[key] = entry
             coldDirty = true
+            advanceColdGeneration()
             if hot.removeValue(forKey: key) != nil {
                 hotDirty = true
             }
@@ -278,11 +286,14 @@ struct PartitionedDictionaryCache<Entry: Codable> {
             hot.removeValue(forKey: key)
             hotDirty = true
         }
+        var coldChanged = false
         for key in Array(cold.keys) where !activeKeys.contains(key) {
             cold.removeValue(forKey: key)
             coldDirty = true
             forceColdWrite = true
+            coldChanged = true
         }
+        if coldChanged { advanceColdGeneration() }
     }
 
     mutating func removeAll(forceWriteWhenEmpty: Bool = false) {
@@ -292,6 +303,7 @@ struct PartitionedDictionaryCache<Entry: Codable> {
         coldDirty = true
         hotDirty = true
         forceColdWrite = true
+        advanceColdGeneration()
     }
 
     mutating func markHotDirty() {
@@ -320,16 +332,7 @@ struct PartitionedDictionaryCache<Entry: Codable> {
         }
         coldDirty = true
         hotDirty = true
-    }
-
-    mutating func persistIfNeeded(name: String, in directory: URL, now: Date = Date()) {
-        persistIfNeeded(
-            name: name,
-            in: directory,
-            now: now,
-            coldPayload: { $0 },
-            hotPayload: { $0 }
-        )
+        advanceColdGeneration()
     }
 
     mutating func persistIfNeeded(
@@ -383,6 +386,7 @@ struct PartitionedDictionaryCache<Entry: Codable> {
                 cold[key] = entry
             }
         }
+        advanceColdGeneration()
     }
 
     private func isHot(_ entry: Entry, now: Date, activityDate: (Entry) -> Date?) -> Bool {

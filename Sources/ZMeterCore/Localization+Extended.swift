@@ -145,5 +145,12 @@ let zhMapExtended: [String: String] = [
         "出于安全考虑，此文件中的 %d 个自定义服务商接口不会被导入：%@。如需使用，请在“服务商与密钥”中手动重新填写。",
     "This file specifies a different Keychain access setting. " +
         "Your current Mac's Keychain access preference will be preserved.":
-        "此文件包含不同的钥匙串访问设置，导入时将保留当前 Mac 的钥匙串访问偏好。"
+        "此文件包含不同的钥匙串访问设置，导入时将保留当前 Mac 的钥匙串访问偏好。",
+    "Organization": "组织",
+    "Refresh organizations": "刷新组织列表",
+    "Tracked workspace for 5h and 7d quota polling.": "用于 5 小时与 7 天配额轮询的工作区。",
+    "API only": "仅 API",
+    "Auto-detect": "自动检测",
+    "Loading organizations…": "正在加载组织…",
+    "Saved workspace unavailable — switched to %@": "已保存的工作区不可用 — 已切换至 %@"
 ]

@@ -4,6 +4,56 @@ import Foundation
     import FoundationNetworking
 #endif
 
+/// A Claude workspace/organization discovered from `https://claude.ai/api/organizations`.
+public struct ClaudeOrganization: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let name: String?
+    public let capabilities: [String]
+
+    public init(id: String, name: String? = nil, capabilities: [String] = []) {
+        self.id = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.name = (trimmedName?.isEmpty == false) ? trimmedName : nil
+        self.capabilities = capabilities
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    /// Whether this organization advertises claude.ai chat/subscription capabilities.
+    public var isChatCapable: Bool {
+        capabilities.contains { raw in
+            let lowered = raw.lowercased()
+            return lowered == "chat" || lowered.hasPrefix("claude_") || lowered == "raven"
+        }
+    }
+
+    /// Whether this organization advertises only API Console capabilities without chat access.
+    public var isAPIOnly: Bool {
+        !isChatCapable
+            && !capabilities.isEmpty
+            && capabilities.allSatisfy { raw in
+                let lowered = raw.lowercased()
+                return lowered == "api" || lowered.hasPrefix("api_")
+            }
+    }
+
+    /// Human-readable workspace name, falling back to a shortened UUID prefix when omitted.
+    public var displayName: String {
+        if let name, !name.isEmpty {
+            return name
+        }
+        return id.count > 8 ? String(id.prefix(8)) : id
+    }
+
+    public func displayLabel(chinese: Bool = prefersChinese) -> String {
+        let base = displayName
+        guard isAPIOnly, !base.localizedCaseInsensitiveContains("api only") else {
+            return base
+        }
+        return "\(base) (\(L("API only", chinese: chinese)))"
+    }
+}
+
 /// Direct web-session and browser-OAuth quota poller using ephemeral no-cookie URLSession instances.
 /// Never reads third-party browser cookie databases or requests Full Disk Access.
 public enum WebSessionQuotaPoller {
@@ -20,7 +70,7 @@ public enum WebSessionQuotaPoller {
     static let cursorUsageSummaryURLString = "https://cursor.com/api/usage-summary"
 
     private static let orgCacheLock = NSLock()
-    private static var claudeOrgCache: [String: String] = [:]
+    private static var claudeOrgCache: [String: [ClaudeOrganization]] = [:]
 
     /// Normalizes a user-pasted `sessionKey` token or `Cookie:` header string into a safe
     /// single-line HTTP `Cookie` header value and registers it with `ZMeterLogger`.
@@ -86,6 +136,7 @@ public enum WebSessionQuotaPoller {
     public static func fetchQuota(
         for rawProviderKey: String,
         credential: WebSessionCredential,
+        preferredClaudeOrganizationID: String? = nil,
         timeout: TimeInterval = DirectAPIHTTPTransport.defaultTimeout,
         runner: DirectAPIHTTPTransport.ResponseRunner? = nil
     ) throws -> ProviderQuota {
@@ -96,7 +147,12 @@ public enum WebSessionQuotaPoller {
 
         switch providerKey {
         case "claude":
-            return try fetchClaudeQuota(credential: credential, timeout: timeout, runner: execute)
+            return try fetchClaudeQuota(
+                credential: credential,
+                preferredOrganizationID: preferredClaudeOrganizationID,
+                timeout: timeout,
+                runner: execute
+            )
         case "codex":
             return try fetchCodexQuota(credential: credential, timeout: timeout, runner: execute)
         case "cursor":
@@ -106,6 +162,27 @@ public enum WebSessionQuotaPoller {
                 "Web-session quota polling is not supported for \(providerKey)"
             )
         }
+    }
+
+    /// Discovers all Claude organizations accessible under a saved session key.
+    public static func fetchClaudeOrganizations(
+        credential: WebSessionCredential,
+        forceRefresh: Bool = false,
+        timeout: TimeInterval = DirectAPIHTTPTransport.defaultTimeout,
+        runner: DirectAPIHTTPTransport.ResponseRunner? = nil
+    ) throws -> [ClaudeOrganization] {
+        guard let cookieHeader = claudeSessionCookieHeader(from: credential) else {
+            throw DirectAPIBalanceError.authenticationFailed(statusCode: 401)
+        }
+        let execute: DirectAPIHTTPTransport.ResponseRunner = runner ?? { request in
+            try DirectAPIHTTPTransport.performRequest(request)
+        }
+        return try resolveClaudeOrganizations(
+            cookieHeader: cookieHeader,
+            forceRefresh: forceRefresh,
+            timeout: timeout,
+            runner: execute
+        )
     }
 
     /// Refreshes an expired OAuth token via `refresh_token` if available and persists it to Keychain.
@@ -142,6 +219,7 @@ public enum WebSessionQuotaPoller {
     public static func pollAll(
         keychain: APIKeyStoring,
         pausedProviderKeys: Set<String> = [],
+        preferredClaudeOrganizationID: String? = nil,
         maxConcurrency: Int = defaultMaxConcurrency,
         queue: DispatchQueue = DispatchQueue.global(qos: .utility),
         runner: DirectAPIHTTPTransport.ResponseRunner? = nil,
@@ -156,6 +234,7 @@ public enum WebSessionQuotaPoller {
         enqueuePollAll(
             keychain: keychain,
             pausedProviderKeys: pausedProviderKeys,
+            preferredClaudeOrganizationID: preferredClaudeOrganizationID,
             maxConcurrency: maxConcurrency,
             queue: queue,
             group: group,
@@ -195,40 +274,19 @@ public enum WebSessionQuotaPoller {
         try QuotaPollingSupport.executeMappedRequest(request, runner: runner)
     }
 
-    static func resolvePollTargets(
-        keychain: APIKeyStoring,
-        pausedProviderKeys: Set<String>,
-        cursorStateDBURL: URL? = nil
-    ) -> [(provider: String, credential: WebSessionCredential)] {
-        let backgroundKeychain = keychain.nonInteractive
-        let normalizedPaused = Set(pausedProviderKeys.map(ProviderCatalog.normalizeProviderKey))
-        var targets: [(provider: String, credential: WebSessionCredential)] = []
-
-        for providerKey in supportedProviderKeys {
-            guard !normalizedPaused.contains(providerKey) else { continue }
-            if let credential = ProviderCredentialRegistry.resolveWebSessionCredential(
-                for: providerKey,
-                keychain: backgroundKeychain,
-                cursorStateDBURL: cursorStateDBURL
-            ) {
-                targets.append((provider: providerKey, credential: credential))
-            }
-        }
-        return targets
-    }
-
-    static func cachedClaudeOrg(for cookieHeader: String) -> String? {
+    static func cachedClaudeOrganizations(for cookieHeader: String) -> [ClaudeOrganization]? {
         let cacheKey = digestHex(cookieHeader)
         orgCacheLock.lock()
         defer { orgCacheLock.unlock() }
-        let cached = claudeOrgCache[cacheKey]
-        return (cached?.isEmpty == false) ? cached : nil
+        guard let cached = claudeOrgCache[cacheKey], !cached.isEmpty else { return nil }
+        return cached
     }
 
-    static func storeCachedClaudeOrg(_ orgID: String, for cookieHeader: String) {
+    static func storeCachedClaudeOrganizations(_ organizations: [ClaudeOrganization], for cookieHeader: String) {
+        guard !organizations.isEmpty else { return }
         let cacheKey = digestHex(cookieHeader)
         orgCacheLock.lock()
-        claudeOrgCache[cacheKey] = orgID
+        claudeOrgCache[cacheKey] = organizations
         orgCacheLock.unlock()
     }
 
@@ -248,6 +306,7 @@ extension WebSessionQuotaPoller {
     static func enqueuePollAll(
         keychain: APIKeyStoring,
         pausedProviderKeys: Set<String> = [],
+        preferredClaudeOrganizationID: String? = nil,
         maxConcurrency: Int = defaultMaxConcurrency,
         queue: DispatchQueue = DispatchQueue.global(qos: .utility),
         group: DispatchGroup,
@@ -281,7 +340,12 @@ extension WebSessionQuotaPoller {
                     now: dispatch.backoff.now,
                     runner: runner
                 )
-                return try fetchQuota(for: target.provider, credential: activeCredential, runner: runner)
+                return try fetchQuota(
+                    for: target.provider,
+                    credential: activeCredential,
+                    preferredClaudeOrganizationID: preferredClaudeOrganizationID,
+                    runner: runner
+                )
             },
             completion: completion
         )

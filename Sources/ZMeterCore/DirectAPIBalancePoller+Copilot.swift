@@ -26,6 +26,9 @@ public extension DirectAPIBalancePoller {
             httpShouldHandleCookies: false,
             runner: runner
         )
+        if response.statusCode == 401 || response.statusCode == 403 {
+            ProviderCredentialRegistry.invalidateGitHubCLITokenCache()
+        }
         try validateSuccessStatus(response.statusCode, retryAfter: response.retryAfter)
         return try parseCopilotQuota(data: response.body)
     }
@@ -52,6 +55,9 @@ public extension DirectAPIBalancePoller {
             httpShouldHandleCookies: false,
             runner: runner
         )
+        if response.statusCode == 401 || response.statusCode == 403 {
+            ProviderCredentialRegistry.invalidateGitHubCLITokenCache()
+        }
         try validateSuccessStatus(response.statusCode, retryAfter: response.retryAfter)
         return try parseCopilotQuota(data: response.body)
     }
