@@ -95,7 +95,7 @@ final class FlatQuotaDispatchTests: XCTestCase {
         return DirectAPIHTTPResponse(statusCode: 200, body: Data(claudeBody.utf8))
     }
 
-    func testRunConcurrentQuotaSourcesCompletesFlatOnSingleThreadSerialQueue() throws {
+    func testRunConcurrentQuotaSourcesCompletesFlatOnSingleThreadSerialQueue() async throws {
         let keychain = MemoryKeyStore()
         XCTAssertTrue(keychain.saveKey("ds-secret-key", account: KeychainStore.providerAccount(for: "deepseek")))
         let oauth = OAuthTokenPayload(
@@ -113,20 +113,12 @@ final class FlatQuotaDispatchTests: XCTestCase {
             credentialSource: .configDirectoryPath("/tmp/claude-serial")
         )
         let serialQueue = DispatchQueue(label: "test.zmeter.quota.serial")
-        let done = expectation(description: "flat quota dispatch finishes without deadlock")
-        var fetched: TokscaleService.ConcurrentQuotaFetchResults?
+        let results = await service.runConcurrentQuotaSourcesAsync(
+            profiles: [profile],
+            extraEnv: [:],
+            queue: serialQueue
+        )
 
-        DispatchQueue.global(qos: .userInitiated).async {
-            fetched = service.runConcurrentQuotaSources(
-                profiles: [profile],
-                extraEnv: [:],
-                queue: serialQueue
-            )
-            done.fulfill()
-        }
-
-        wait(for: [done], timeout: 5)
-        let results = try XCTUnwrap(fetched)
         XCTAssertEqual(try results.tokscale.get().first?.sessionRemainingPercent, 91)
         XCTAssertEqual(results.profileTok.first?.accountKey, "claude:work")
         XCTAssertEqual(results.profileTok.first?.sessionRemainingPercent, 42)
