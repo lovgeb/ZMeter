@@ -58,109 +58,23 @@ public extension DirectAPIBalancePoller {
             customProviders: customProviders,
             ghAuthTokenProvider: ghAuthTokenProvider
         )
-        guard !targets.isEmpty else { return [] }
-
-        let limit = max(1, maxConcurrency)
-        var slots: [(provider: String, result: Result<[ProviderQuota], Error>)?] = Array(
-            repeating: nil,
-            count: targets.count
-        )
-
-        await withTaskGroup(of: (Int, String, Result<[ProviderQuota], Error>).self) { group in
-            var nextIndex = 0
-
-            func enqueueNext() {
-                while nextIndex < targets.count, !Task.isCancelled {
-                    let index = nextIndex
-                    let target = targets[index]
-                    nextIndex += 1
-                    let source = QuotaSource.directAPI(provider: target.provider)
-                    if !ignoreBackoff, let remaining = backoffStore?.remainingBackoff(for: source, at: now) {
-                        let skippedError = DirectAPIBalanceError.rateLimited(retryAfter: remaining)
-                        slots[index] = (provider: target.provider, result: .failure(skippedError))
-                        continue
-                    }
-                    group.addTask {
-                        let outcome = await pollTargetAsync(
-                            target,
-                            runner: runner,
-                            backoffStore: backoffStore,
-                            now: now
-                        )
-                        return (index, target.provider, outcome)
-                    }
-                    return
+        let backoff = QuotaBackoffContext(store: backoffStore, ignore: ignoreBackoff, now: now)
+        return await QuotaPollingSupport.pollConcurrentlyAsync(
+            targets: targets,
+            maxConcurrency: maxConcurrency,
+            backoff: backoff,
+            source: { .directAPI(provider: $0.provider) },
+            fetch: { target in
+                if let customEntry = target.customEntry {
+                    return try await fetchCustomBalanceAsync(for: customEntry, apiKey: target.apiKey, runner: runner)
                 }
+                return try await fetchBalanceAsync(for: target.provider, apiKey: target.apiKey, runner: runner)
             }
-
-            for _ in 0 ..< min(limit, targets.count) {
-                enqueueNext()
-            }
-
-            for await (index, provider, outcome) in group {
-                slots[index] = (provider: provider, result: outcome)
-                enqueueNext()
-            }
-        }
-
-        return slots.compactMap { $0 }
-    }
-
-    private static func pollTargetAsync(
-        _ target: PollTarget,
-        runner: DirectAPIHTTPTransport.AsyncResponseRunner?,
-        backoffStore: QuotaBackoffStore?,
-        now: Date
-    ) async -> Result<[ProviderQuota], Error> {
-        let source = QuotaSource.directAPI(provider: target.provider)
-        do {
-            try Task.checkCancellation()
-            let quota: ProviderQuota = if let customEntry = target.customEntry {
-                try await fetchCustomBalanceAsync(for: customEntry, apiKey: target.apiKey, runner: runner)
-            } else {
-                try await fetchBalanceAsync(for: target.provider, apiKey: target.apiKey, runner: runner)
-            }
-            backoffStore?.recordSuccess(for: source)
-            return .success([quota])
-        } catch {
-            let mapped = DirectAPIHTTPTransport.mapTransportError(error)
-            if case let .rateLimited(retryAfter) = mapped {
-                backoffStore?.recordRateLimit(for: source, retryAfter: retryAfter, at: now)
-            }
-            return .failure(mapped)
-        }
+        )
     }
 }
 
 extension DirectAPIBalancePoller {
-    private static func pollSingleTargetSync(
-        target: PollTarget,
-        runner: DirectAPIHTTPTransport.ResponseRunner?,
-        backoffStore: QuotaBackoffStore?,
-        ignoreBackoff: Bool,
-        now: Date
-    ) -> Result<[ProviderQuota], Error> {
-        let source = QuotaSource.directAPI(provider: target.provider)
-        if !ignoreBackoff, let remaining = backoffStore?.remainingBackoff(for: source, at: now) {
-            return .failure(DirectAPIBalanceError.rateLimited(retryAfter: remaining))
-        }
-        do {
-            let quota: ProviderQuota = if let customEntry = target.customEntry {
-                try fetchCustomBalance(for: customEntry, apiKey: target.apiKey, runner: runner)
-            } else {
-                try fetchBalance(for: target.provider, apiKey: target.apiKey, runner: runner)
-            }
-            backoffStore?.recordSuccess(for: source)
-            return .success([quota])
-        } catch {
-            let mapped = DirectAPIHTTPTransport.mapTransportError(error)
-            if case let .rateLimited(retryAfter) = mapped {
-                backoffStore?.recordRateLimit(for: source, retryAfter: retryAfter, at: now)
-            }
-            return .failure(mapped)
-        }
-    }
-
     static func enqueuePollAll(
         keychain: APIKeyStoring,
         environment: [String: String],
@@ -185,71 +99,24 @@ extension DirectAPIBalancePoller {
             customProviders: customProviders,
             ghAuthTokenProvider: ghAuthTokenProvider
         )
-        guard !targets.isEmpty else {
-            completion([])
-            return
-        }
-
-        let workerCount = min(max(1, maxConcurrency), targets.count)
-        let collector = PollResultCollector(count: targets.count, workerCount: workerCount)
-
-        for _ in 0 ..< workerCount {
-            group.enter()
-            queue.async {
-                defer { group.leave() }
-                while let index = collector.nextTargetIndex() {
-                    let target = targets[index]
-                    let outcome = pollSingleTargetSync(
-                        target: target,
-                        runner: runner,
-                        backoffStore: backoffStore,
-                        ignoreBackoff: ignoreBackoff,
-                        now: now
-                    )
-                    collector.set(index: index, value: (provider: target.provider, result: outcome))
+        let dispatch = QuotaWorkerDispatch(
+            maxConcurrency: maxConcurrency,
+            queue: queue,
+            group: group,
+            backoff: QuotaBackoffContext(store: backoffStore, ignore: ignoreBackoff, now: now)
+        )
+        QuotaPollingSupport.enqueuePollConcurrently(
+            targets: targets,
+            dispatch: dispatch,
+            source: { .directAPI(provider: $0.provider) },
+            fetch: { target in
+                if let customEntry = target.customEntry {
+                    return try fetchCustomBalance(for: customEntry, apiKey: target.apiKey, runner: runner)
                 }
-                if let snapshot = collector.completeWorker() {
-                    completion(snapshot)
-                }
-            }
-        }
-    }
-
-    private final class PollResultCollector: @unchecked Sendable {
-        private let lock = NSLock()
-        private let targetCount: Int
-        private var nextIndex = 0
-        private var remainingWorkers: Int
-        private var slots: [(provider: String, result: Result<[ProviderQuota], Error>)?]
-
-        init(count: Int, workerCount: Int) {
-            targetCount = count
-            remainingWorkers = workerCount
-            slots = Array(repeating: nil, count: count)
-        }
-
-        func nextTargetIndex() -> Int? {
-            lock.lock()
-            defer { lock.unlock() }
-            guard nextIndex < targetCount else { return nil }
-            let index = nextIndex
-            nextIndex += 1
-            return index
-        }
-
-        func set(index: Int, value: (provider: String, result: Result<[ProviderQuota], Error>)) {
-            lock.lock()
-            slots[index] = value
-            lock.unlock()
-        }
-
-        func completeWorker() -> [(provider: String, result: Result<[ProviderQuota], Error>)]? {
-            lock.lock()
-            defer { lock.unlock() }
-            remainingWorkers -= 1
-            guard remainingWorkers == 0 else { return nil }
-            return slots.compactMap { $0 }
-        }
+                return try fetchBalance(for: target.provider, apiKey: target.apiKey, runner: runner)
+            },
+            completion: completion
+        )
     }
 }
 
@@ -269,12 +136,6 @@ extension DirectAPIBalancePoller {
             additionalHeaders: additionalHeaders,
             httpShouldHandleCookies: httpShouldHandleCookies
         )
-        do {
-            return try await runner(request)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            throw DirectAPIHTTPTransport.mapTransportError(error)
-        }
+        return try await QuotaPollingSupport.executeMappedRequestAsync(request, runner: runner)
     }
 }

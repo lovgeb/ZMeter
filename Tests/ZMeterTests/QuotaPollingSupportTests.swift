@@ -32,6 +32,23 @@ private final class ConcurrencyTracker: @unchecked Sendable {
     }
 }
 
+private final class LockedRecorder<Element>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [Element] = []
+
+    func append(_ element: Element) {
+        lock.lock()
+        items.append(element)
+        lock.unlock()
+    }
+
+    func snapshot() -> [Element] {
+        lock.lock()
+        defer { lock.unlock() }
+        return items
+    }
+}
+
 final class QuotaPollingSupportTests: XCTestCase {
     override func tearDown() {
         WebSessionQuotaPoller.clearOrganizationCache()
@@ -212,5 +229,169 @@ final class QuotaPollingSupportTests: XCTestCase {
         } else {
             XCTFail("Expected mapped DirectAPIBalanceError.timedOut for codex")
         }
+    }
+}
+
+final class QuotaPollingSupportConcurrencyTests: XCTestCase {
+    func testExecuteMappedRequestAsyncPassesThroughRethrowsCancellationAndMapsErrors() async throws {
+        let request = try QuotaPollingSupport.makeJSONGetRequest(
+            url: XCTUnwrap(URL(string: "https://api.example.com/v1/balance"))
+        )
+        let expected = DirectAPIHTTPResponse(statusCode: 200, body: Data("{}".utf8))
+        let actual = try await QuotaPollingSupport.executeMappedRequestAsync(request) { _ in expected }
+        XCTAssertEqual(actual, expected)
+        do {
+            _ = try await QuotaPollingSupport.executeMappedRequestAsync(request) { _ in throw CancellationError() }
+            XCTFail("Expected CancellationError to be rethrown")
+        } catch is CancellationError {}
+        do {
+            _ = try await QuotaPollingSupport.executeMappedRequestAsync(request) { _ in throw URLError(.timedOut) }
+            XCTFail("Expected mapped timedOut error")
+        } catch let error as DirectAPIBalanceError {
+            XCTAssertEqual(error, .timedOut)
+        }
+    }
+
+    func testPollConcurrentlyAsyncBoundsConcurrencyAndPreservesOrder() async throws {
+        let empty = await QuotaPollingSupport.pollConcurrentlyAsync(
+            targets: [String](), maxConcurrency: 2,
+            source: { .directAPI(provider: $0) }, fetch: { Self.makeTestQuota(provider: $0) }
+        )
+        XCTAssertTrue(empty.isEmpty)
+
+        let tracker = ConcurrencyTracker()
+        let targets = ["t0", "t1", "t2", "t3", "t4"]
+        let results = await QuotaPollingSupport.pollConcurrentlyAsync(
+            targets: targets, maxConcurrency: 2, source: { .directAPI(provider: $0) },
+            fetch: { target in
+                tracker.enter()
+                defer { tracker.leave() }
+                let delay = UInt64(targets.count - (Int(target.dropFirst()) ?? 0)) * 8_000_000
+                try await Task.sleep(nanoseconds: delay)
+                return Self.makeTestQuota(provider: target)
+            }
+        )
+        XCTAssertEqual(results.map(\.provider), targets)
+        XCTAssertLessThanOrEqual(tracker.maxObservedConcurrency, 2)
+        for (index, item) in results.enumerated() {
+            XCTAssertEqual(try item.result.get().first?.canonicalKey, targets[index])
+        }
+    }
+
+    func testPollConcurrentlyAsyncShortCircuitsBackoffAndRecordsRateLimit() async throws {
+        let (store, cleanup) = try Self.makeIsolatedStore("Async")
+        defer { cleanup() }
+        let baseDate = Date(timeIntervalSince1970: 1_760_000_000)
+        let pollTime = baseDate.addingTimeInterval(10)
+        store.recordRateLimit(for: .directAPI(provider: "alpha"), retryAfter: nil, at: baseDate)
+
+        let invoked = LockedRecorder<String>()
+        let results = await QuotaPollingSupport.pollConcurrentlyAsync(
+            targets: ["alpha", "beta", "gamma"],
+            maxConcurrency: 2,
+            backoff: QuotaBackoffContext(store: store, ignore: false, now: pollTime),
+            source: { .directAPI(provider: $0) },
+            fetch: { provider in
+                invoked.append(provider)
+                if provider == "beta" { throw DirectAPIBalanceError.rateLimited(retryAfter: 90) }
+                return Self.makeTestQuota(provider: provider)
+            }
+        )
+
+        XCTAssertEqual(results.map(\.provider), ["alpha", "beta", "gamma"])
+        XCTAssertFalse(invoked.snapshot().contains("alpha"))
+        if case let .failure(error) = results[0].result {
+            XCTAssertEqual(error as? DirectAPIBalanceError, .rateLimited(retryAfter: 50))
+        } else {
+            XCTFail("Expected backed-off alpha to short-circuit")
+        }
+        XCTAssertTrue(store.isInBackoff(for: .directAPI(provider: "beta"), at: pollTime.addingTimeInterval(1)))
+        XCTAssertEqual(try results[2].result.get().first?.canonicalKey, "gamma")
+    }
+
+    func testPollConcurrentlyAsyncStopsEnqueuingAfterCancellation() async {
+        let invoked = LockedRecorder<String>()
+        var startedContinuation: AsyncStream<Void>.Continuation?
+        let startedStream = AsyncStream<Void> { startedContinuation = $0 }
+        let signalStarted = startedContinuation
+        let task = Task {
+            await QuotaPollingSupport.pollConcurrentlyAsync(
+                targets: ["c0", "c1", "c2", "c3"],
+                maxConcurrency: 1,
+                source: { .directAPI(provider: $0) },
+                fetch: { provider in
+                    invoked.append(provider)
+                    signalStarted?.yield()
+                    signalStarted?.finish()
+                    try await Task.sleep(nanoseconds: 200_000_000)
+                    return Self.makeTestQuota(provider: provider)
+                }
+            )
+        }
+        for await _ in startedStream { break }
+        task.cancel()
+        let results = await task.value
+        XCTAssertEqual(invoked.snapshot(), ["c0"])
+        XCTAssertLessThan(results.count, 4)
+    }
+
+    func testEnqueuePollConcurrentlyBoundsConcurrencyPreservesOrderAndHandlesBackoff() throws {
+        let (store, cleanup) = try Self.makeIsolatedStore("Sync")
+        defer { cleanup() }
+        let baseDate = Date(timeIntervalSince1970: 1_760_000_000)
+        let pollTime = baseDate.addingTimeInterval(10)
+        store.recordRateLimit(for: .webSession(provider: "alpha"), retryAfter: nil, at: baseDate)
+
+        let tracker = ConcurrencyTracker()
+        let invoked = LockedRecorder<String>()
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var results: [QuotaPollingSupport.PollResult] = []
+        let dispatch = QuotaWorkerDispatch(
+            maxConcurrency: 2,
+            queue: DispatchQueue(label: "QuotaPollingSupportTests.enqueuePoll", attributes: .concurrent),
+            group: group,
+            backoff: QuotaBackoffContext(store: store, ignore: false, now: pollTime)
+        )
+        QuotaPollingSupport.enqueuePollConcurrently(
+            targets: ["alpha", "beta", "gamma", "delta"],
+            dispatch: dispatch,
+            source: { .webSession(provider: $0) },
+            fetch: { provider in
+                tracker.enter()
+                defer { tracker.leave() }
+                invoked.append(provider)
+                if provider == "beta" { Thread.sleep(forTimeInterval: 0.02) }
+                if provider == "gamma" { throw DirectAPIBalanceError.rateLimited(retryAfter: 120) }
+                return Self.makeTestQuota(provider: provider)
+            },
+            completion: { snapshot in
+                lock.lock()
+                results = snapshot
+                lock.unlock()
+            }
+        )
+        group.wait()
+
+        XCTAssertEqual(results.map(\.provider), ["alpha", "beta", "gamma", "delta"])
+        XCTAssertLessThanOrEqual(tracker.maxObservedConcurrency, 2)
+        XCTAssertFalse(invoked.snapshot().contains("alpha"))
+        XCTAssertEqual(try results[1].result.get().first?.canonicalKey, "beta")
+        XCTAssertTrue(store.isInBackoff(for: .webSession(provider: "gamma"), at: pollTime.addingTimeInterval(1)))
+        XCTAssertEqual(try results[3].result.get().first?.canonicalKey, "delta")
+    }
+
+    private static func makeIsolatedStore(_ suffix: String) throws -> (QuotaBackoffStore, () -> Void) {
+        let suiteName = "ZMeterTests.QuotaPollingSupport.\(suffix).\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        return (QuotaBackoffStore(defaults: defaults), { defaults.removePersistentDomain(forName: suiteName) })
+    }
+
+    private static func makeTestQuota(provider: String) -> ProviderQuota {
+        ProviderQuota(
+            provider: provider, canonicalKey: provider, plan: "Test",
+            sessionRemainingPercent: 80, sessionResetsAt: nil,
+            weeklyRemainingPercent: nil, weeklyResetsAt: nil, metrics: []
+        )
     }
 }

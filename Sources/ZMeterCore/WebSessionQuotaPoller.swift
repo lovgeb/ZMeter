@@ -263,107 +263,27 @@ extension WebSessionQuotaPoller {
             pausedProviderKeys: pausedProviderKeys,
             cursorStateDBURL: cursorStateDBURL
         )
-        guard !targets.isEmpty else {
-            completion([])
-            return
-        }
-
-        let workerCount = min(max(1, maxConcurrency), targets.count)
-        let collector = ResultCollector(count: targets.count, workerCount: workerCount)
-
-        let backoffContext = BackoffContext(store: backoffStore, ignore: ignoreBackoff, now: now)
-
-        for _ in 0 ..< workerCount {
-            group.enter()
-            queue.async {
-                defer { group.leave() }
-                while let index = collector.nextTargetIndex() {
-                    let target = targets[index]
-                    let outcome = pollSingleTargetSync(
-                        target: target,
-                        keychain: keychain,
-                        runner: runner,
-                        backoff: backoffContext
-                    )
-                    collector.set(index: index, value: (provider: target.provider, result: outcome))
-                }
-                if let snapshot = collector.completeWorker() {
-                    completion(snapshot)
-                }
-            }
-        }
-    }
-
-    private struct BackoffContext: @unchecked Sendable {
-        let store: QuotaBackoffStore?
-        let ignore: Bool
-        let now: Date
-    }
-
-    private static func pollSingleTargetSync(
-        target: (provider: String, credential: WebSessionCredential),
-        keychain: APIKeyStoring,
-        runner: DirectAPIHTTPTransport.ResponseRunner?,
-        backoff: BackoffContext
-    ) -> Result<[ProviderQuota], Error> {
-        let source = QuotaSource.webSession(provider: target.provider)
-        if !backoff.ignore, let remaining = backoff.store?.remainingBackoff(for: source, at: backoff.now) {
-            return .failure(DirectAPIBalanceError.rateLimited(retryAfter: remaining))
-        }
-        do {
-            let activeCredential = try refreshOAuthCredentialIfNeeded(
-                for: target.provider,
-                credential: target.credential,
-                keychain: keychain,
-                now: backoff.now,
-                runner: runner
-            )
-            let quota = try fetchQuota(for: target.provider, credential: activeCredential, runner: runner)
-            backoff.store?.recordSuccess(for: source)
-            return .success([quota])
-        } catch {
-            let mapped = DirectAPIHTTPTransport.mapTransportError(error)
-            if case let .rateLimited(retryAfter) = mapped {
-                backoff.store?.recordRateLimit(for: source, retryAfter: retryAfter, at: backoff.now)
-            }
-            return .failure(mapped)
-        }
-    }
-
-    private final class ResultCollector: @unchecked Sendable {
-        private let lock = NSLock()
-        private let targetCount: Int
-        private var nextIndex = 0
-        private var remainingWorkers: Int
-        private var slots: [(provider: String, result: Result<[ProviderQuota], Error>)?]
-
-        init(count: Int, workerCount: Int) {
-            targetCount = count
-            remainingWorkers = workerCount
-            slots = Array(repeating: nil, count: count)
-        }
-
-        func nextTargetIndex() -> Int? {
-            lock.lock()
-            defer { lock.unlock() }
-            guard nextIndex < targetCount else { return nil }
-            let index = nextIndex
-            nextIndex += 1
-            return index
-        }
-
-        func set(index: Int, value: (provider: String, result: Result<[ProviderQuota], Error>)) {
-            lock.lock()
-            slots[index] = value
-            lock.unlock()
-        }
-
-        func completeWorker() -> [(provider: String, result: Result<[ProviderQuota], Error>)]? {
-            lock.lock()
-            defer { lock.unlock() }
-            remainingWorkers -= 1
-            guard remainingWorkers == 0 else { return nil }
-            return slots.compactMap { $0 }
-        }
+        let dispatch = QuotaWorkerDispatch(
+            maxConcurrency: maxConcurrency,
+            queue: queue,
+            group: group,
+            backoff: QuotaBackoffContext(store: backoffStore, ignore: ignoreBackoff, now: now)
+        )
+        QuotaPollingSupport.enqueuePollConcurrently(
+            targets: targets,
+            dispatch: dispatch,
+            source: { .webSession(provider: $0.provider) },
+            fetch: { target in
+                let activeCredential = try refreshOAuthCredentialIfNeeded(
+                    for: target.provider,
+                    credential: target.credential,
+                    keychain: keychain,
+                    now: dispatch.backoff.now,
+                    runner: runner
+                )
+                return try fetchQuota(for: target.provider, credential: activeCredential, runner: runner)
+            },
+            completion: completion
+        )
     }
 }
