@@ -57,7 +57,7 @@ public struct ModelPricingCatalog: Codable, Equatable, Sendable {
     }
 
     public static func computeContentHash(rates: [String: TokenPricingRate]) -> String {
-        var parts: [String] = ["models-dev-v1"]
+        var parts = ["models-dev-v1"]
         parts.reserveCapacity(rates.count + 1)
         for key in rates.keys.sorted() {
             guard let rate = rates[key] else { continue }
@@ -109,8 +109,8 @@ public enum ModelPricingCatalogParser {
         fetchedAt: Date = Date(),
         etag: String? = nil
     ) -> ModelPricingCatalog? {
-        guard !data.isEmpty else { return nil }
-        guard let rawObject = try? JSONSerialization.jsonObject(with: data, options: []),
+        guard !data.isEmpty,
+              let rawObject = try? JSONSerialization.jsonObject(with: data, options: []),
               let rootDict = rawObject as? [String: Any] else { return nil }
 
         var rates: [String: TokenPricingRate] = [:]

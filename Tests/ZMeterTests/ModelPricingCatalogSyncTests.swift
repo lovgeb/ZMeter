@@ -163,8 +163,8 @@ final class ModelPricingCatalogSyncTests: XCTestCase {
             transport: transport
         )
 
-        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
-        let initial = await store.refreshIfNeeded(reason: .automatic, now: t0)
+        let initialTime = Date(timeIntervalSince1970: 1_800_000_000)
+        let initial = await store.refreshIfNeeded(reason: .automatic, now: initialTime)
         XCTAssertFalse(initial.wasSkipped)
         XCTAssertTrue(initial.didChangeRates)
         XCTAssertNil(initial.failure)
@@ -175,22 +175,22 @@ final class ModelPricingCatalogSyncTests: XCTestCase {
         let resolverV1 = LocalPricingResolver(remoteCatalog: initial.catalog)
 
         // Within 24h: automatic refresh skips network completely
-        let t1 = t0.addingTimeInterval(6 * 60 * 60)
-        let skipped = await store.refreshIfNeeded(reason: .automatic, now: t1)
+        let withinTTLTime = initialTime.addingTimeInterval(6 * 60 * 60)
+        let skipped = await store.refreshIfNeeded(reason: .automatic, now: withinTTLTime)
         XCTAssertTrue(skipped.wasSkipped)
         XCTAssertFalse(skipped.didChangeRates)
         XCTAssertEqual(transport.requestCount, 1)
 
         // Past 24h: sends If-None-Match and handles HTTP 304 without changing pricingFingerprint
-        let t2 = t0.addingTimeInterval(25 * 60 * 60)
-        let notModified = await store.refreshIfNeeded(reason: .automatic, now: t2)
+        let expiredTime = initialTime.addingTimeInterval(25 * 60 * 60)
+        let notModified = await store.refreshIfNeeded(reason: .automatic, now: expiredTime)
         XCTAssertFalse(notModified.wasSkipped)
         XCTAssertTrue(notModified.wasNotModified)
         XCTAssertFalse(notModified.didChangeRates)
         XCTAssertNil(notModified.failure)
         XCTAssertEqual(transport.requestCount, 2)
         XCTAssertEqual(transport.receivedETags, [nil, "\"etag-1\""])
-        XCTAssertEqual(notModified.catalog?.fetchedAt, t2)
+        XCTAssertEqual(notModified.catalog?.fetchedAt, expiredTime)
 
         let resolverAfter304 = LocalPricingResolver(remoteCatalog: notModified.catalog)
         XCTAssertEqual(resolverV1.pricingFingerprint, resolverAfter304.pricingFingerprint)
@@ -212,8 +212,8 @@ final class ModelPricingCatalogSyncTests: XCTestCase {
             transport: transport
         )
 
-        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
-        let first = await catalogStore.refreshIfNeeded(reason: .unpricedModel, now: t0)
+        let baseTime = Date(timeIntervalSince1970: 1_800_000_000)
+        let first = await catalogStore.refreshIfNeeded(reason: .unpricedModel, now: baseTime)
         XCTAssertFalse(first.wasSkipped)
         XCTAssertTrue(first.didChangeRates)
         XCTAssertEqual(transport.requestCount, 1)
@@ -221,7 +221,7 @@ final class ModelPricingCatalogSyncTests: XCTestCase {
         // Within 15-minute cooldown: skipped
         let withinCooldown = await catalogStore.refreshIfNeeded(
             reason: .unpricedModel,
-            now: t0.addingTimeInterval(10 * 60)
+            now: baseTime.addingTimeInterval(10 * 60)
         )
         XCTAssertTrue(withinCooldown.wasSkipped)
         XCTAssertEqual(transport.requestCount, 1)
@@ -229,7 +229,7 @@ final class ModelPricingCatalogSyncTests: XCTestCase {
         // After 15-minute cooldown: allowed again
         let afterCooldown = await catalogStore.refreshIfNeeded(
             reason: .unpricedModel,
-            now: t0.addingTimeInterval(16 * 60)
+            now: baseTime.addingTimeInterval(16 * 60)
         )
         XCTAssertFalse(afterCooldown.wasSkipped)
         XCTAssertEqual(transport.requestCount, 2)

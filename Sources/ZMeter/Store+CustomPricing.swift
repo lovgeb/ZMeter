@@ -25,6 +25,31 @@ extension Store {
         set { usageStore.customPricingFileRevealer = newValue }
     }
 
+    var modelPricingCatalog: ModelPricingCatalog? {
+        get { usageStore.modelPricingCatalog }
+        set { usageStore.modelPricingCatalog = newValue }
+    }
+
+    var autoSyncPricingCatalog: Bool {
+        get { usageStore.autoSyncPricingCatalog }
+        set { usageStore.autoSyncPricingCatalog = newValue }
+    }
+
+    var isSyncingPricingCatalog: Bool {
+        get { usageStore.isSyncingPricingCatalog }
+        set { usageStore.isSyncingPricingCatalog = newValue }
+    }
+
+    var pricingCatalogSyncFailure: ModelPricingCatalogSyncFailure? {
+        get { usageStore.pricingCatalogSyncFailure }
+        set { usageStore.pricingCatalogSyncFailure = newValue }
+    }
+
+    func refreshBackgroundPricingMetadata() {
+        maybeRefreshExchangeRates(force: false)
+        maybeRefreshModelPricingCatalog(reason: .automatic)
+    }
+
     /// Whether local inference providers and open-weight models are automatically priced at `$0.00`.
     var autoPriceLocalModels: Bool {
         localPricingResolver.autoPriceLocalModels

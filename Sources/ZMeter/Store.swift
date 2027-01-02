@@ -163,26 +163,6 @@ final class Store: ObservableObject {
         set { usageStore.localPricingResolver = newValue }
     }
 
-    var modelPricingCatalog: ModelPricingCatalog? {
-        get { usageStore.modelPricingCatalog }
-        set { usageStore.modelPricingCatalog = newValue }
-    }
-
-    var autoSyncPricingCatalog: Bool {
-        get { usageStore.autoSyncPricingCatalog }
-        set { usageStore.autoSyncPricingCatalog = newValue }
-    }
-
-    var isSyncingPricingCatalog: Bool {
-        get { usageStore.isSyncingPricingCatalog }
-        set { usageStore.isSyncingPricingCatalog = newValue }
-    }
-
-    var pricingCatalogSyncFailure: ModelPricingCatalogSyncFailure? {
-        get { usageStore.pricingCatalogSyncFailure }
-        set { usageStore.pricingCatalogSyncFailure = newValue }
-    }
-
     var exchangeRates: ExchangeRateTable {
         get { usageStore.exchangeRates }
         set { usageStore.exchangeRates = newValue }
@@ -1579,8 +1559,7 @@ final class Store: ObservableObject {
             ignoreBackoff: ignoreBackoff
         )
         maybeFetchProviderStatuses(force: forceQuota)
-        maybeRefreshExchangeRates(force: false)
-        maybeRefreshModelPricingCatalog(reason: .automatic)
+        refreshBackgroundPricingMetadata()
         let constrainedAuto = isAutoRefreshConstrained
         if forceGraph || !constrainedAuto {
             fetchWorkingAgents(forceFullScan: forceGraph)

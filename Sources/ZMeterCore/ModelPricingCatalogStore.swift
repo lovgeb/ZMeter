@@ -108,10 +108,11 @@ public final class ModelPricingCatalogStore: @unchecked Sendable {
         }
 
         let decoder = JSONFilePersistence.makeISO8601Decoder()
-        guard let decoded = try? decoder.decode(ModelPricingCatalog.self, from: data),
-              decoded.schemaVersion == ModelPricingCatalog.currentSchemaVersion,
-              !decoded.rates.isEmpty,
-              decoded.modelCount > 0 else {
+        let decoded = try? decoder.decode(ModelPricingCatalog.self, from: data)
+        let isValidCatalog = decoded.map {
+            $0.schemaVersion == ModelPricingCatalog.currentSchemaVersion && !$0.rates.isEmpty && $0.modelCount > 0
+        } ?? false
+        guard let decoded, isValidCatalog else {
             ZMeterLogger.shared.warning(
                 "Ignoring corrupt or empty model pricing cache file",
                 category: "pricing",
@@ -157,7 +158,39 @@ public final class ModelPricingCatalogStore: @unchecked Sendable {
         now: Date = Date()
     ) async -> ModelPricingCatalogRefreshResult {
         let cached = loadCached()
+        if let skipped = skippedRefreshResult(reason: reason, cached: cached, now: now) {
+            return skipped
+        }
 
+        do {
+            let outcome = try await transport.fetchCatalog(from: endpointURL, ifNoneMatch: cached?.etag)
+            switch outcome {
+            case let .notModified(etag):
+                return handleNotModified(cached: cached, etag: etag, now: now)
+            case let .fetched(data, etag):
+                return handleFetched(data: data, etag: etag, cached: cached, now: now)
+            }
+        } catch {
+            let failure = ModelPricingCatalogSyncFailure.from(error)
+            ZMeterLogger.shared.warning(
+                "models.dev pricing sync failed: \(ZMeterLogger.redact(String(describing: error)))",
+                category: "pricing",
+                stage: "sync"
+            )
+            return ModelPricingCatalogRefreshResult(
+                catalog: cached,
+                didChangeRates: false,
+                wasSkipped: false,
+                failure: failure
+            )
+        }
+    }
+
+    private func skippedRefreshResult(
+        reason: ModelPricingCatalogRefreshReason,
+        cached: ModelPricingCatalog?,
+        now: Date
+    ) -> ModelPricingCatalogRefreshResult? {
         switch reason {
         case .automatic:
             if let cached, !cached.isStale(now: now, ttl: ttl) {
@@ -179,54 +212,41 @@ public final class ModelPricingCatalogStore: @unchecked Sendable {
         case .manual:
             break
         }
+        return nil
+    }
 
-        do {
-            let outcome = try await transport.fetchCatalog(from: endpointURL, ifNoneMatch: cached?.etag)
-            switch outcome {
-            case let .notModified(etag):
-                if let cached {
-                    let refreshed = cached.refreshingMetadata(fetchedAt: now, etag: etag)
-                    persistSafely(refreshed)
-                    return ModelPricingCatalogRefreshResult(
-                        catalog: refreshed,
-                        didChangeRates: false,
-                        wasSkipped: false,
-                        wasNotModified: true
-                    )
-                }
-                return ModelPricingCatalogRefreshResult(
-                    catalog: nil,
-                    didChangeRates: false,
-                    wasSkipped: false,
-                    wasNotModified: true
-                )
+    private func handleNotModified(
+        cached: ModelPricingCatalog?,
+        etag: String?,
+        now: Date
+    ) -> ModelPricingCatalogRefreshResult {
+        guard let cached else {
+            return ModelPricingCatalogRefreshResult(
+                catalog: nil,
+                didChangeRates: false,
+                wasSkipped: false,
+                wasNotModified: true
+            )
+        }
+        let refreshed = cached.refreshingMetadata(fetchedAt: now, etag: etag)
+        persistSafely(refreshed)
+        return ModelPricingCatalogRefreshResult(
+            catalog: refreshed,
+            didChangeRates: false,
+            wasSkipped: false,
+            wasNotModified: true
+        )
+    }
 
-            case let .fetched(data, etag):
-                guard let parsed = ModelPricingCatalogParser.parse(data, fetchedAt: now, etag: etag) else {
-                    ZMeterLogger.shared.warning(
-                        "Failed to parse models.dev pricing catalog; keeping previous cache",
-                        category: "pricing",
-                        stage: "sync"
-                    )
-                    return ModelPricingCatalogRefreshResult(
-                        catalog: cached,
-                        didChangeRates: false,
-                        wasSkipped: false,
-                        failure: .invalidPayload
-                    )
-                }
-                persistSafely(parsed)
-                let didChange = parsed.contentHash != cached?.contentHash
-                return ModelPricingCatalogRefreshResult(
-                    catalog: parsed,
-                    didChangeRates: didChange,
-                    wasSkipped: false
-                )
-            }
-        } catch {
-            let failure = ModelPricingCatalogSyncFailure.from(error)
+    private func handleFetched(
+        data: Data,
+        etag: String?,
+        cached: ModelPricingCatalog?,
+        now: Date
+    ) -> ModelPricingCatalogRefreshResult {
+        guard let parsed = ModelPricingCatalogParser.parse(data, fetchedAt: now, etag: etag) else {
             ZMeterLogger.shared.warning(
-                "models.dev pricing sync failed: \(ZMeterLogger.redact(String(describing: error)))",
+                "Failed to parse models.dev pricing catalog; keeping previous cache",
                 category: "pricing",
                 stage: "sync"
             )
@@ -234,9 +254,16 @@ public final class ModelPricingCatalogStore: @unchecked Sendable {
                 catalog: cached,
                 didChangeRates: false,
                 wasSkipped: false,
-                failure: failure
+                failure: .invalidPayload
             )
         }
+        persistSafely(parsed)
+        let didChange = parsed.contentHash != cached?.contentHash
+        return ModelPricingCatalogRefreshResult(
+            catalog: parsed,
+            didChangeRates: didChange,
+            wasSkipped: false
+        )
     }
 
     private func recordUnpricedModelAttempt(at date: Date) {

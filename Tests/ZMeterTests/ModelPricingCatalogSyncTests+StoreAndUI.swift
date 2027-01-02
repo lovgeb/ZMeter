@@ -1,10 +1,10 @@
 import Foundation
-#if canImport(FoundationNetworking)
-    import FoundationNetworking
-#endif
 import XCTest
 @testable import ZMeter
 @testable import ZMeterCore
+#if canImport(FoundationNetworking)
+    import FoundationNetworking
+#endif
 
 final class RecordingModelPricingTransport: ModelPricingCatalogTransport, @unchecked Sendable {
     private let lock = NSLock()
@@ -61,13 +61,13 @@ extension ModelPricingCatalogSyncTests {
         }
         let store = ModelPricingCatalogStore(cacheFileURL: cacheURL, transport: transport)
 
-        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
-        let seeded = await store.refreshIfNeeded(reason: .manual, now: t0)
+        let baseTime = Date(timeIntervalSince1970: 1_800_000_000)
+        let seeded = await store.refreshIfNeeded(reason: .manual, now: baseTime)
         let validCatalog = try XCTUnwrap(seeded.catalog)
 
         // Network failure keeps valid cache
         transport.setHandler { _, _ in throw URLError(.notConnectedToInternet) }
-        let networkFailure = await store.refreshIfNeeded(reason: .manual, now: t0.addingTimeInterval(60))
+        let networkFailure = await store.refreshIfNeeded(reason: .manual, now: baseTime.addingTimeInterval(60))
         XCTAssertEqual(networkFailure.catalog, validCatalog)
         XCTAssertEqual(networkFailure.failure, .networkUnavailable)
 
@@ -75,13 +75,13 @@ extension ModelPricingCatalogSyncTests {
         transport.setHandler { _, _ in
             throw ModelPricingCatalogError.responseTooLarge(maxBytes: 2 * 1024 * 1024)
         }
-        let oversizedFailure = await store.refreshIfNeeded(reason: .manual, now: t0.addingTimeInterval(120))
+        let oversizedFailure = await store.refreshIfNeeded(reason: .manual, now: baseTime.addingTimeInterval(120))
         XCTAssertEqual(oversizedFailure.catalog, validCatalog)
         XCTAssertEqual(oversizedFailure.failure, .responseTooLarge)
 
         // Corrupt JSON keeps valid cache
         transport.setHandler { _, _ in .fetched(data: Data("{corrupt".utf8), etag: "\"bad\"") }
-        let corruptFailure = await store.refreshIfNeeded(reason: .manual, now: t0.addingTimeInterval(180))
+        let corruptFailure = await store.refreshIfNeeded(reason: .manual, now: baseTime.addingTimeInterval(180))
         XCTAssertEqual(corruptFailure.catalog, validCatalog)
         XCTAssertEqual(corruptFailure.failure, .invalidPayload)
         XCTAssertEqual(store.loadCached(), validCatalog)
@@ -184,7 +184,9 @@ extension ModelPricingCatalogSyncTests {
             ),
             "已同步 · 2 条自定义"
         )
+    }
 
+    func testPricingCatalogSyncFailureLocalizedMessages() {
         let enErr = ModelPricingCatalogSyncFailure.responseTooLarge.localizedMessage(
             hasCachedCatalog: true,
             chinese: false
