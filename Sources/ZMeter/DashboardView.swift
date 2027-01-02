@@ -2766,7 +2766,7 @@ private extension BottomDockBarView {
         }
     }
 
-    func runSaveImageTask(operation: @escaping @MainActor ((Bool) -> Void) async -> URL?) {
+    func runSaveImageTask(operation: @escaping @MainActor (@escaping (Bool) -> Void) async -> URL?) {
         guard !store.isExporting else { return }
         Task {
             if let url = await operation({ store.setExporting($0) }) {
