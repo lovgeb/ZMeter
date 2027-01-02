@@ -144,6 +144,7 @@ extension QuotaDisplaySettings {
         let networkProxyURL: String?
         let highContrastStatusColors: Bool
         let statusColorOverrides: StatusColorOverrides
+        let claudeOrganizationID: String?
     }
 
     static func decodeAuxiliarySettings(
@@ -179,6 +180,9 @@ extension QuotaDisplaySettings {
             StatusColorOverrides.self,
             forKey: .statusColorOverrides
         ))?.sanitized ?? .empty
+        let claudeOrganizationID = Self.sanitizeClaudeOrganizationID(
+            (try? container.decodeIfPresent(String.self, forKey: .claudeOrganizationID)) ?? nil
+        )
         return DecodedAuxiliarySettings(
             customProviderEnvVars: customProviderEnvVars,
             preferredCurrency: preferredCurrency,
@@ -187,7 +191,8 @@ extension QuotaDisplaySettings {
             disableKeychainAccess: disableKeychainAccess,
             networkProxyURL: networkProxyURL,
             highContrastStatusColors: highContrastStatusColors,
-            statusColorOverrides: statusColorOverrides
+            statusColorOverrides: statusColorOverrides,
+            claudeOrganizationID: claudeOrganizationID
         )
     }
 
@@ -200,6 +205,10 @@ extension QuotaDisplaySettings {
         if !sanitizedOverrides.isEmpty {
             try container.encode(sanitizedOverrides, forKey: .statusColorOverrides)
         }
+        try container.encodeIfPresent(
+            Self.sanitizeClaudeOrganizationID(claudeOrganizationID),
+            forKey: .claudeOrganizationID
+        )
     }
 
     func encodeSpendCaps(to container: inout KeyedEncodingContainer<CodingKeys>) throws {

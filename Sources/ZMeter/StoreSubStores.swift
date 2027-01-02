@@ -197,6 +197,9 @@ final class SettingsStore: ObservableObject {
     @Published var activeOAuthAuthorizeURL: URL?
     @Published var activeOAuthBrowserLaunchFailed = false
     @Published var isExchangingOAuthToken = false
+    @Published var claudeOrganizations: [ClaudeOrganization] = []
+    @Published var isLoadingClaudeOrganizations = false
+    @Published var claudeOAuthOrganizationID: String?
     @Published var providerStatusNotices: [String: Store.QuotaStatusNotice] = [:]
     @Published var testingKeyTargetID: String?
     @Published var discoveredExtensions: [DiscoveredExtension] = []

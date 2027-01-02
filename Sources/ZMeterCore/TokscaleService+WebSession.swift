@@ -162,6 +162,41 @@ public extension TokscaleService {
             completion(APIKeyState(source: source, hasKeychainKey: presence.hasAPIKey), presence)
         }
     }
+
+    func discoverClaudeOrganizations(
+        forceRefresh: Bool = false,
+        completion: @escaping (Result<[ClaudeOrganization], Error>) -> Void
+    ) {
+        Task(priority: .utility) { [self] in
+            guard let sessionKey = keychain.nonInteractive.readSessionKey(forProvider: "claude")
+                ?? keychain.readSessionKey(forProvider: "claude") else
+            {
+                completion(.failure(ProviderConnectionTestError.missingCredential))
+                return
+            }
+            do {
+                let organizations = try await WebSessionQuotaPoller.fetchClaudeOrganizationsAsync(
+                    credential: .sessionKey(sessionKey),
+                    forceRefresh: forceRefresh,
+                    runner: resolvedAsyncDirectAPIRunner
+                )
+                completion(.success(organizations))
+            } catch {
+                completion(.failure(ProviderConnectionProbe.mapToConnectionError(error)))
+            }
+        }
+    }
+
+    func loadClaudeOAuthOrganizationID(completion: @escaping (String?) -> Void) {
+        credentialQueue.async { [self] in
+            let orgID = keychain.nonInteractive.readOAuthToken(forProvider: "claude")?.organizationID
+            completion(orgID)
+        }
+    }
+
+    func invalidateClaudeWebSessionBackoff() {
+        backoffStore.recordSuccess(for: .webSession(provider: "claude"))
+    }
 }
 
 private extension TokscaleService {
@@ -186,16 +221,20 @@ private extension TokscaleService {
 extension TokscaleService {
     func pollWebSessionQuotasAsync(
         profiles: [AccountProfile],
-        ignoreBackoff: Bool = false
+        ignoreBackoff: Bool = false,
+        preferredClaudeOrganizationID: String? = nil
     ) async -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
         let pausedProviders = Set(
             profiles
                 .filter { $0.isPaused && ($0.credentialSource.isDefaultEnvironment || $0.accountKey == $0.providerKey) }
                 .map(\.providerKey)
         )
+        let resolvedClaudeOrgID = preferredClaudeOrganizationID
+            ?? QuotaDisplayPersistence.load(from: userDefaults).claudeOrganizationID
         return await WebSessionQuotaPoller.pollAllAsync(
             keychain: keychain.nonInteractive,
             pausedProviderKeys: pausedProviders,
+            preferredClaudeOrganizationID: resolvedClaudeOrgID,
             runner: resolvedAsyncDirectAPIRunner,
             cursorStateDBURL: cursorStateDBURL,
             backoffStore: backoffStore,
@@ -206,7 +245,8 @@ extension TokscaleService {
 
     func runWebSessionProbeAsync(
         providerKey: String,
-        source: APIKeySource
+        source: APIKeySource,
+        preferredClaudeOrganizationID: String? = nil
     ) async -> Result<ProviderConnectionProbeResult, Error> {
         let credential: WebSessionCredential? = switch source {
         case .oauthToken:
@@ -227,6 +267,8 @@ extension TokscaleService {
         guard let credential else {
             return .failure(ProviderConnectionTestError.missingCredential)
         }
+        let resolvedClaudeOrgID = preferredClaudeOrganizationID
+            ?? QuotaDisplayPersistence.load(from: userDefaults).claudeOrganizationID
         do {
             let activeCredential = try await WebSessionQuotaPoller.refreshOAuthCredentialIfNeededAsync(
                 for: providerKey,
@@ -237,6 +279,7 @@ extension TokscaleService {
             return await ProviderConnectionProbe.probeWebSessionAsync(
                 providerKey: providerKey,
                 credential: activeCredential,
+                preferredClaudeOrganizationID: resolvedClaudeOrgID,
                 runner: resolvedAsyncDirectAPIRunner
             )
         } catch {
