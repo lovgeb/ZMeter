@@ -195,5 +195,20 @@ let zhMapExtended: [String: String] = [
     "Keychain access was canceled.": "已取消钥匙串访问。",
     "Failed to save imported Zed credential to Keychain.": "无法将导入的 Zed 凭据保存至钥匙串。",
     "Could not read Zed credential from Keychain (status %d).": "无法从钥匙串读取 Zed 凭据（状态码 %d）。",
-    "Imported Zed credential from Keychain": "已从钥匙串导入 Zed 凭据"
+    "Imported Zed credential from Keychain": "已从钥匙串导入 Zed 凭据",
+    "Network proxy · Currency & FX · Refresh": "网络代理 · 货币与汇率 · 刷新",
+    "Quota pace · Active hours · Schedule": "配额节奏 · 活跃时段 · 日程",
+    "Daily & monthly caps · Budget alerts": "每日与每月上限 · 预算提醒",
+    "Prevent sleep · Display sleep": "防止休眠 · 显示器休眠",
+    "Quota readout · Layout · Status colors": "配额读数 · 布局 · 状态颜色",
+    "Today card · Supplementary quotas": "今日卡片 · 补充配额",
+    "Unhide hidden quota cards": "恢复已隐藏的配额卡片",
+    "Credential storage · Disable Keychain": "凭据存储 · 禁用钥匙串",
+    "API keys · Runtime env vars · Custom JSON endpoints": "API 密钥 · 运行时环境变量 · 自定义 JSON 端点",
+    "Multi-account profiles · Active workspace": "多账号配置 · 当前工作区",
+    "Local LLM endpoints · Proxy bypass": "本地模型端点 · 代理直连",
+    "Local HTTP server · MCP port": "本地 HTTP 服务 · MCP 端口",
+    "Export & import JSON settings": "导出与导入 JSON 设置",
+    "Local plugins · Extension secrets": "本地插件 · 扩展密钥",
+    "Model rates · Live pricing auto-sync": "模型费率 · 实时定价自动同步"
 ]
