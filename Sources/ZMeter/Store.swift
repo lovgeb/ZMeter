@@ -913,8 +913,8 @@ final class Store: ObservableObject {
     private var dayObserver: NSObjectProtocol?
     private var powerStateObserver: NSObjectProtocol?
     private var thermalStateObserver: NSObjectProtocol?
-    private let isLowPowerModeEnabled: () -> Bool
-    private let thermalStateProvider: () -> ProcessInfo.ThermalState
+    let isLowPowerModeEnabled: () -> Bool
+    let thermalStateProvider: () -> ProcessInfo.ThermalState
     private let onBatteryProvider: () -> Bool
     private var frontmostAppObserver: NSObjectProtocol?
     var currentHourByClient: [String: HourlyJSON.Entry] = [:]
