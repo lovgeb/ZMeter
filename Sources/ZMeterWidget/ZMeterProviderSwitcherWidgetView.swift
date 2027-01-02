@@ -282,7 +282,7 @@ import ZMeterShared
                         fromRemaining: session,
                         orientation: orientation
                     ) ?? "—"
-                    Text("\(L("5h")) \(formatted)")
+                    Text("\(primaryMetricLabel(for: quota)) \(formatted)")
                         .font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit())
                         .foregroundStyle(sessionColor)
                         .zmeterWidgetAccentable()
@@ -300,6 +300,17 @@ import ZMeterShared
                         .zmeterWidgetAccentable()
                         .lineLimit(1)
                 }
+            }
+        }
+
+        private func primaryMetricLabel(for quota: ProviderQuota) -> String {
+            switch quota.metrics.first?.label.lowercased() {
+            case "daily":
+                widgetL("Daily", zh: "每日")
+            case "monthly":
+                widgetL("Monthly", zh: "月度")
+            default:
+                L("5h")
             }
         }
 

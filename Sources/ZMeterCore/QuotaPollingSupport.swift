@@ -271,7 +271,7 @@ enum QuotaPollingSupport {
 
     private static func providerKey(for source: QuotaSource) -> String {
         switch source {
-        case let .directAPI(provider), let .webSession(provider):
+        case let .directAPI(provider), let .webSession(provider), let .localIDE(provider):
             provider
         case let .localExtension(id):
             id

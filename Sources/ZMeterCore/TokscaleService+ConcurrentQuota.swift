@@ -9,6 +9,7 @@ extension TokscaleService {
         var extensions: [(id: String, result: Result<[ProviderQuota], Error>)] = []
         var directAPI: [(provider: String, result: Result<[ProviderQuota], Error>)] = []
         var webSession: [(provider: String, result: Result<[ProviderQuota], Error>)] = []
+        var localIDE: [(provider: String, result: Result<[ProviderQuota], Error>)] = []
         var profileTok: [ProviderQuota] = []
         var profileOmp: [ProviderQuota] = []
     }
@@ -42,6 +43,9 @@ extension TokscaleService {
             ignoreBackoff: ignoreBackoff
         )
         async let webSession = pollWebSessionQuotasAsync(profiles: profiles, ignoreBackoff: ignoreBackoff)
+        async let localIDE = runOnDispatchQueue(queue) { [self] in
+            pollLocalIDEQuotas()
+        }
 
         let (profileTok, profileOmp) = await profileResults
         return await ConcurrentQuotaFetchResults(
@@ -52,6 +56,7 @@ extension TokscaleService {
             extensions: extensions,
             directAPI: directAPI,
             webSession: webSession,
+            localIDE: localIDE,
             profileTok: profileTok,
             profileOmp: profileOmp
         )

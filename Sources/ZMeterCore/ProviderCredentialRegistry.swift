@@ -78,6 +78,18 @@ public enum ProviderCredentialRegistry {
             canonicalKey: "zed",
             keychainAccount: KeychainStore.providerAccount(for: "zed"),
             environmentVariables: ["ZED_AUTH_TOKEN"]
+        ),
+        ProviderCredentialDescriptor(
+            canonicalKey: "windsurf",
+            keychainAccount: KeychainStore.providerAccount(for: "windsurf"),
+            environmentVariables: [],
+            supportsLocalIDEQuota: true
+        ),
+        ProviderCredentialDescriptor(
+            canonicalKey: "jetbrains-ai",
+            keychainAccount: KeychainStore.providerAccount(for: "jetbrains-ai"),
+            environmentVariables: [],
+            supportsLocalIDEQuota: true
         )
     ]
 

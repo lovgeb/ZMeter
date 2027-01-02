@@ -85,6 +85,7 @@ public extension TokscaleService {
                     extensionResults: fetched.extensions,
                     directAPIResults: fetched.directAPI,
                     webSessionResults: fetched.webSession,
+                    localIDEResults: fetched.localIDE,
                     at: now()
                 )
                 completion(assembled, keyState)
@@ -161,6 +162,12 @@ public extension TokscaleService {
                 return
             }
             let descriptor = ProviderCredentialRegistry.resolvedDescriptor(for: targetKey)
+            if descriptor.supportsLocalIDEQuota {
+                quotaWorkerQueue.async { [self] in
+                    completion(runLocalIDEProbe(providerKey: targetKey))
+                }
+                return
+            }
             keychain.clearDenialCooldown(account: descriptor.keychainAccount)
             keychain.clearDenialCooldown(account: KeychainStore.providerOAuthAccount(for: descriptor.canonicalKey))
             keychain.clearDenialCooldown(account: descriptor.sessionKeychainAccount)
