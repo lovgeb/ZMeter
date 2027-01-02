@@ -18,6 +18,7 @@ struct SettingsWindowView: View {
                     selectedTab: $state.selectedTab,
                     searchQuery: $state.searchQuery,
                     isRecordingShortcut: settingsStore.isRecordingGlobalHotkey,
+                    hasUnsavedGeneralDrafts: store.hasUnsavedGeneralDrafts,
                     hasUnsavedProviderDrafts: store.hasUnsavedProviderKeyDrafts,
                     hasUnsavedAdvancedDrafts: store.hasUnsavedExtensionSecretDrafts,
                     onBack: onBack

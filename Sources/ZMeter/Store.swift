@@ -457,6 +457,12 @@ final class Store: ObservableObject {
         try Store.prepareCustomPricingFileThrowing(fileURL: fileURL, directoryURL: directoryURL)
     }
 
+    var networkProxyProbeTask: Task<Void, Never>?
+    var networkProxyProbeGeneration: UInt64 = 0
+    var networkProxyProbeRunner: @Sendable (NetworkProxyEndpoint) async -> NetworkProxyProbeResult = {
+        await NetworkProxyProbe.probe($0)
+    }
+
     let customPricingLoader: @Sendable (URL, URL, Bool) -> LocalPricingResolver
 
     var providerStatusNotices: [String: QuotaStatusNotice] {
@@ -1003,6 +1009,7 @@ final class Store: ObservableObject {
         sessionExplorerStore = SessionExplorerStore()
         settingsStore = Self.makeSettingsStore(defaults: defaults)
         bindSubStoreSideEffects()
+        syncAutoRefreshConstraintReason()
         startInitialHydration()
     }
 
@@ -1132,6 +1139,9 @@ final class Store: ObservableObject {
             || oldValue.agentMonthlySpendCapsUSD != quotaSettings.agentMonthlySpendCapsUSD
         if capsChanged {
             evaluateSpendBudgetAlerts()
+        }
+        if oldValue.refreshInterval != quotaSettings.refreshInterval {
+            syncAutoRefreshConstraintReason()
         }
     }
 
@@ -1319,6 +1329,7 @@ final class Store: ObservableObject {
     }
 
     func handlePowerOrThermalStateChanged() {
+        syncAutoRefreshConstraintReason()
         guard allowsAutomaticRefresh else { return }
         scheduleNextRefresh()
     }
@@ -2618,6 +2629,7 @@ final class Store: ObservableObject {
         var next = quotaSettings
         next.setRefreshInterval(interval)
         applyQuotaSettings(next)
+        syncAutoRefreshConstraintReason()
         scheduleNextRefresh()
     }
 

@@ -186,5 +186,32 @@ let zhMapExtended: [String: String] = [
     "Select to choose date range": "选择以调整日期范围",
     "Inspect day": "查看单日",
     "Move focus": "切换焦点",
-    "Clear selection or return to Sessions": "清除选中或返回会话"
+    "Clear selection or return to Sessions": "清除选中或返回会话",
+    "Applies to app requests only; local addresses and CLI subprocesses bypass the proxy.":
+        "仅适用于应用内请求；本地地址与 CLI 子进程会自动绕过代理。",
+    "Reachable · %d ms": "可连通 · %d ms",
+    "Proxy unreachable: connection refused.": "代理不可达：连接被拒绝。",
+    "Proxy timed out after %d s.": "代理连接超时（%d 秒）。",
+    "Proxy unreachable: host could not be reached.": "代理不可达：无法连接到主机。",
+    "Could not resolve proxy host.": "无法解析代理主机名。",
+    "Proxy test cancelled.": "代理测试已取消。",
+    "Proxy unreachable.": "代理不可达。",
+    "Proxy unreachable: %@": "代理不可达：%@",
+    "Test proxy": "测试代理",
+    "Auto: 1 min on power, 3 min on battery (3× slower when idle, 30 min in Low Power Mode or thermal pressure)":
+        "自动：插电 1 分钟、电池 3 分钟（空闲时降至 3 倍间隔，低电量模式或温控压力下为 30 分钟）",
+    "Low Power Mode active · Auto refresh slowed to 30 min, agent scans paused":
+        "已开启低电量模式 · 自动刷新降至 30 分钟，已暂停 Agent 扫描",
+    "Thermal pressure active · Auto refresh slowed to 30 min, agent scans paused":
+        "系统处于温控压力 · 自动刷新降至 30 分钟，已暂停 Agent 扫描",
+    "Low Power Mode & thermal pressure · Auto refresh slowed to 30 min, agent scans paused":
+        "低电量模式与温控压力 · 自动刷新降至 30 分钟，已暂停 Agent 扫描",
+    "Auto refresh slowed to 30 min": "自动刷新已降至 30 分钟",
+    "Low Power Mode is active. Background agent scans are paused.":
+        "当前处于低电量模式，后台 Agent 扫描已暂停。",
+    "High thermal pressure detected. Background agent scans are paused.":
+        "检测到较高系统温控压力，后台 Agent 扫描已暂停。",
+    "Low Power Mode and thermal pressure are active. Background agent scans are paused.":
+        "当前处于低电量模式且存在温控压力，后台 Agent 扫描已暂停。",
+    "Refresh now": "立即刷新"
 ]

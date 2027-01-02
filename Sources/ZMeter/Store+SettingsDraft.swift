@@ -9,6 +9,7 @@ extension Store {
             || hasUnsavedWebSessionDrafts
             || hasUnsavedCustomEndpointDrafts
             || hasUnsavedProviderEnvVarDrafts
+            || hasUnsavedNetworkProxyDraft
             || stagedPortablePreferencesImport != nil
     }
 }
