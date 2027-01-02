@@ -45,7 +45,7 @@ struct AccountProfileRowView: View {
                 }
             }
 
-            if isEditingKey, !isPendingDelete {
+            if isEditingKey, !isPendingDelete, !store.isKeychainAccessDisabled {
                 profileKeyEditor
             }
 
@@ -75,6 +75,11 @@ struct AccountProfileRowView: View {
                 isRenaming = false
                 isEditingKey = false
                 profileKeyDraft = ""
+            }
+        }
+        .onChange(of: store.isKeychainAccessDisabled) { disabled in
+            if disabled, isEditingKey {
+                cancelKeyEdit()
             }
         }
     }
@@ -109,7 +114,12 @@ struct AccountProfileRowView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            if isPendingDelete, store.hasKeychainAPIKey(forProfile: profile) {
+            if isPendingDelete, isKeychainSlotProfile, store.isKeychainAccessDisabled {
+                Text(L("Keychain access is disabled — removing this profile cannot clear its saved Keychain key."))
+                    .font(ZType.micro)
+                    .foregroundStyle(ZColor.warning(for: colorScheme))
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if isPendingDelete, store.hasKeychainAPIKey(forProfile: profile) {
                 Text(L("Deletes profile and Keychain key"))
                     .font(ZType.micro)
                     .foregroundStyle(ZColor.critical(for: colorScheme))
@@ -158,7 +168,9 @@ struct AccountProfileRowView: View {
             )
             .accessibleIconButton(L("Choose Folder…"))
         } else if AccountProfile.supportsKeychainSlot(for: profile.providerKey) {
+            let isDisabled = store.isKeychainAccessDisabled
             Button {
+                guard !isDisabled else { return }
                 withAnimation(ZMotion.micro(reduceMotion: reduceMotion)) {
                     isEditingKey.toggle()
                     profileKeyDraft = ""
@@ -166,17 +178,19 @@ struct AccountProfileRowView: View {
             } label: {
                 Image(systemName: "key")
                     .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(isDisabled ? Color.secondary.opacity(0.4) : Color.secondary)
             }
             .buttonStyle(
                 HoverPillButtonStyle(horizontalPadding: 4, verticalPadding: 3, cornerRadius: 4, baseOpacity: 0.05)
             )
-            .accessibleIconButton(L("Edit API Key"))
+            .disabled(isDisabled)
+            .accessibleIconButton(isDisabled ? L("Keychain access disabled") : L("Edit API Key"))
         }
     }
 
     private func testButton(isTesting: Bool) -> some View {
-        Button {
+        let isKeychainDisabled = isKeychainProfileDisabled
+        return Button {
             store.testAccountProfile(id: profile.id)
         } label: {
             if isTesting {
@@ -186,13 +200,14 @@ struct AccountProfileRowView: View {
             } else {
                 Text(L("Test"))
                     .font(ZType.microMedium)
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(isKeychainDisabled ? Color.secondary.opacity(0.5) : Color.accentColor)
             }
         }
         .buttonStyle(
             HoverPillButtonStyle(horizontalPadding: 5, verticalPadding: 2.5, cornerRadius: 4, baseOpacity: 0.07)
         )
-        .disabled(isTesting)
+        .disabled(isTesting || isKeychainDisabled)
+        .help(isKeychainDisabled ? L("Keychain access disabled") : L("Test"))
     }
 
     private var pauseButton: some View {
@@ -229,6 +244,15 @@ extension AccountProfileRowView {
         draft = ""
         isEditing = false
     }
+
+    static func keychainSubtitle(
+        hasSavedKey: Bool,
+        isKeychainAccessDisabled: Bool,
+        chinese: Bool = prefersChinese
+    ) -> String {
+        if isKeychainAccessDisabled { return L("Keychain access disabled", chinese: chinese) }
+        return hasSavedKey ? L("Saved in Keychain", chinese: chinese) : L("No key saved", chinese: chinese)
+    }
 }
 
 private extension AccountProfileRowView {
@@ -264,10 +288,15 @@ private extension AccountProfileRowView {
         .buttonStyle(.plain)
     }
 
+    var isKeychainSlotProfile: Bool { profile.credentialSource.keychainAccount != nil }
+
+    var isKeychainProfileDisabled: Bool { isKeychainSlotProfile && store.isKeychainAccessDisabled }
+
     var profileKeyEditor: some View {
         let trimmed = profileKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let isSaving = store.savingProfileKeyIDs.contains(profile.id)
-        let canSave = !trimmed.isEmpty && !isSaving
+        let isKeychainDisabled = store.isKeychainAccessDisabled
+        let canSave = !trimmed.isEmpty && !isSaving && !isKeychainDisabled
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         return HStack(spacing: 6) {
             SecureField(L("Enter replacement API key"), text: $profileKeyDraft)
@@ -276,6 +305,7 @@ private extension AccountProfileRowView {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
                 .background(Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045), in: shape)
+                .disabled(isKeychainDisabled)
                 .onSubmit {
                     saveProfileKey()
                 }
@@ -330,9 +360,10 @@ private extension AccountProfileRowView {
             )
             return "\(folderLabel): \(displayPath)"
         case .keychainSlot:
-            return store.hasKeychainAPIKey(forProfile: profile)
-                ? L("Saved in Keychain")
-                : L("No key saved")
+            return Self.keychainSubtitle(
+                hasSavedKey: store.hasKeychainAPIKey(forProfile: profile),
+                isKeychainAccessDisabled: store.isKeychainAccessDisabled
+            )
         }
     }
 
@@ -349,7 +380,7 @@ private extension AccountProfileRowView {
     }
 
     func saveProfileKey() {
-        guard !store.savingProfileKeyIDs.contains(profile.id) else { return }
+        guard !store.isKeychainAccessDisabled, !store.savingProfileKeyIDs.contains(profile.id) else { return }
         let key = profileKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return }
         let profileID = profile.id

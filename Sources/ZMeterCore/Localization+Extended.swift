@@ -195,5 +195,14 @@ let zhMapExtended: [String: String] = [
     "Keychain access was canceled.": "已取消钥匙串访问。",
     "Failed to save imported Zed credential to Keychain.": "无法将导入的 Zed 凭据保存至钥匙串。",
     "Could not read Zed credential from Keychain (status %d).": "无法从钥匙串读取 Zed 凭据（状态码 %d）。",
-    "Imported Zed credential from Keychain": "已从钥匙串导入 Zed 凭据"
+    "Imported Zed credential from Keychain": "已从钥匙串导入 Zed 凭据",
+    "Keychain access disabled": "钥匙串访问已禁用",
+    "Keychain access is disabled by ZMETER_DISABLE_KEYCHAIN_ACCESS. Unset it to save keys in macOS Keychain.":
+        "钥匙串访问已被 ZMETER_DISABLE_KEYCHAIN_ACCESS 禁用。取消该环境变量即可将密钥保存到 macOS 钥匙串。",
+    "Keychain access is disabled. Enable Keychain access to save API keys.":
+        "钥匙串访问已禁用。启用钥匙串访问以保存 API 密钥。",
+    "Keychain access is disabled. Enable Keychain access to test this profile.":
+        "钥匙串访问已禁用。启用钥匙串访问以测试此账号配置。",
+    "Keychain access is disabled — removing this profile cannot clear its saved Keychain key.":
+        "钥匙串访问已禁用 — 删除此账号配置无法清除其已保存的钥匙串密钥。"
 ]
