@@ -608,6 +608,7 @@ public final class TokscaleService {
     let keychain: APIKeyStoring
     let localConfigURL: URL
     let cursorStateDBURL: URL?
+    let kiroDatabaseURL: URL?
     let ghAuthTokenProvider: (() -> String?)?
     let userDefaults: UserDefaults
     public let backoffStore: QuotaBackoffStore
@@ -657,6 +658,7 @@ public final class TokscaleService {
         keychain: APIKeyStoring = KeychainStore.shared,
         localConfigURL: URL? = nil,
         cursorStateDBURL: URL? = nil,
+        kiroDatabaseURL: URL? = nil,
         ghAuthTokenProvider: (() -> String?)? = nil,
         extensionsDirectoryURL: URL? = nil,
         userDefaults: UserDefaults = .standard,
@@ -687,6 +689,8 @@ public final class TokscaleService {
             && directAPIResponseRunner == nil && connectionProbeRunner == nil && userDefaults === UserDefaults.standard
         self.cursorStateDBURL = cursorStateDBURL
             ?? (useProductionLocalFallbacks ? CursorLocalTokenReader.defaultStateDBURL : nil)
+        self.kiroDatabaseURL = kiroDatabaseURL
+            ?? (useProductionLocalFallbacks ? KiroLocalTokenReader.defaultDatabaseURL : nil)
         self.ghAuthTokenProvider = ghAuthTokenProvider
             ?? (useProductionLocalFallbacks ? { ProviderCredentialRegistry.readGitHubCLIToken() } : nil)
         self.userDefaults = userDefaults
@@ -1232,6 +1236,7 @@ public final class TokscaleService {
             environment: environmentProvider(),
             localConfigURL: localConfigURL,
             cursorStateDBURL: cursorStateDBURL,
+            kiroDatabaseURL: kiroDatabaseURL,
             ghAuthTokenProvider: ghAuthTokenProvider
         )
     }

@@ -20,12 +20,14 @@ public struct DirectAPICategorizedError: Equatable, Sendable {
 /// Native direct HTTP API balance poller with typed provider adapters for pay-as-you-go API keys.
 public enum DirectAPIBalancePoller {
     public static let defaultMaxConcurrency = 3
-    public static let supportedProviderKeys: [String] = ["deepseek", "openrouter", "copilot"]
+    public static let supportedProviderKeys: [String] = ["deepseek", "openrouter", "copilot", "warp", "kiro"]
 
     static let deepSeekBalanceURLString = "https://api.deepseek.com/user/balance"
     static let openRouterCreditsURLString = "https://openrouter.ai/api/v1/credits"
     static let openRouterAuthKeyURLString = "https://openrouter.ai/api/v1/auth/key"
     static let copilotUserURLString = "https://api.github.com/copilot_internal/user"
+    static let warpGraphQLURLString = "https://app.warp.dev/graphql/v2?op=GetRequestLimitInfo"
+    static let kiroUsageLimitsURLString = "https://codewhisperer.us-east-1.amazonaws.com/"
 
     enum OpenRouterBalanceRoute: Equatable, Sendable {
         case credits
@@ -87,6 +89,10 @@ public enum DirectAPIBalancePoller {
             return try fetchOpenRouterBalance(apiKey: trimmedKey, timeout: timeout, runner: execute)
         case "copilot":
             return try fetchCopilotQuota(apiKey: trimmedKey, timeout: timeout, runner: execute)
+        case "warp":
+            return try fetchWarpQuota(apiKey: trimmedKey, timeout: timeout, runner: execute)
+        case "kiro":
+            return try fetchKiroQuota(apiKey: trimmedKey, timeout: timeout, runner: execute)
         default:
             throw DirectAPIBalanceError.invalidURL
         }
@@ -105,6 +111,7 @@ public enum DirectAPIBalancePoller {
         maxConcurrency: Int = defaultMaxConcurrency,
         queue: DispatchQueue = DispatchQueue.global(qos: .utility),
         runner: DirectAPIHTTPTransport.ResponseRunner? = nil,
+        kiroDatabaseURL: URL? = nil,
         ghAuthTokenProvider: (() -> String?)? = nil,
         backoffStore: QuotaBackoffStore? = nil,
         ignoreBackoff: Bool = false,
@@ -123,6 +130,7 @@ public enum DirectAPIBalancePoller {
             queue: queue,
             group: group,
             runner: runner,
+            kiroDatabaseURL: kiroDatabaseURL,
             ghAuthTokenProvider: ghAuthTokenProvider,
             backoffStore: backoffStore,
             ignoreBackoff: ignoreBackoff,
@@ -170,10 +178,79 @@ public extension DirectAPIBalancePoller {
             return code.isEmpty ? "\(sign)$\(formatted)" : "\(sign)\(code) \(formatted)"
         }
     }
+
+    static func formatCreditCount(_ amount: Double) -> String {
+        let safeAmount = amount.isFinite ? max(0, amount) : 0
+        let roundedWhole = safeAmount.rounded()
+        let isWhole = abs(safeAmount - roundedWhole) < 0.005
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = true
+        formatter.minimumFractionDigits = 0
+        formatter.maximumFractionDigits = isWhole ? 0 : 1
+        let value = isWhole ? roundedWhole : safeAmount
+        return formatter.string(from: NSNumber(value: value))
+            ?? String(format: isWhole ? "%.0f" : "%.1f", locale: Locale(identifier: "en_US_POSIX"), value)
+    }
 }
 
 extension DirectAPIBalancePoller {
     // MARK: - Helpers
+
+    struct DirectAPIPostConfig {
+        let url: URL
+        let apiKey: String
+        let body: Data
+        let contentType: String
+        let timeout: TimeInterval
+        let additionalHeaders: [String: String]
+        let httpShouldHandleCookies: Bool
+
+        init(
+            url: URL,
+            apiKey: String,
+            body: Data,
+            contentType: String = "application/json",
+            timeout: TimeInterval = DirectAPIHTTPTransport.defaultTimeout,
+            additionalHeaders: [String: String] = [:],
+            httpShouldHandleCookies: Bool = false
+        ) {
+            self.url = url
+            self.apiKey = apiKey
+            self.body = body
+            self.contentType = contentType
+            self.timeout = timeout
+            self.additionalHeaders = additionalHeaders
+            self.httpShouldHandleCookies = httpShouldHandleCookies
+        }
+    }
+
+    static func makeAuthorizedPostRequest(_ config: DirectAPIPostConfig) -> URLRequest {
+        var request = URLRequest(
+            url: config.url,
+            cachePolicy: .reloadIgnoringLocalCacheData,
+            timeoutInterval: config.timeout
+        )
+        request.httpMethod = "POST"
+        request.httpBody = config.body
+        request.httpShouldHandleCookies = config.httpShouldHandleCookies
+        request.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(config.contentType, forHTTPHeaderField: "Content-Type")
+        for (name, value) in config.additionalHeaders {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
+        return request
+    }
+
+    static func executePostHTTP(
+        _ config: DirectAPIPostConfig,
+        runner: DirectAPIHTTPTransport.ResponseRunner
+    ) throws -> DirectAPIHTTPResponse {
+        let request = makeAuthorizedPostRequest(config)
+        return try QuotaPollingSupport.executeMappedRequest(request, runner: runner)
+    }
 
     static func executeHTTP(
         url: URL,

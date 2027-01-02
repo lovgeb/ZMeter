@@ -9,6 +9,7 @@ public struct ProviderCredentialDescriptor: Identifiable, Equatable, Sendable {
     public let supportsLocalZCodeConfig: Bool
     public let supportsLocalGHCLI: Bool
     public let supportsLocalCursorState: Bool
+    public let supportsLocalKiroState: Bool
 
     public init(
         canonicalKey: String,
@@ -16,7 +17,8 @@ public struct ProviderCredentialDescriptor: Identifiable, Equatable, Sendable {
         environmentVariables: [String],
         supportsLocalZCodeConfig: Bool = false,
         supportsLocalGHCLI: Bool = false,
-        supportsLocalCursorState: Bool = false
+        supportsLocalCursorState: Bool = false,
+        supportsLocalKiroState: Bool = false
     ) {
         self.canonicalKey = canonicalKey
         self.keychainAccount = keychainAccount
@@ -24,6 +26,7 @@ public struct ProviderCredentialDescriptor: Identifiable, Equatable, Sendable {
         self.supportsLocalZCodeConfig = supportsLocalZCodeConfig
         self.supportsLocalGHCLI = supportsLocalGHCLI
         self.supportsLocalCursorState = supportsLocalCursorState
+        self.supportsLocalKiroState = supportsLocalKiroState
     }
 
     public var sessionKeychainAccount: String {
@@ -34,12 +37,21 @@ public struct ProviderCredentialDescriptor: Identifiable, Equatable, Sendable {
         if canonicalKey == "z.ai" {
             return L("Z.ai / Zhipu GLM", chinese: chinese)
         }
+        if canonicalKey == "kiro" {
+            return "Kiro"
+        }
+        if canonicalKey == "warp" {
+            return "Warp"
+        }
         return QuotaParser.displayName(forProvider: canonicalKey)
     }
 
     public func inputPlaceholder(chinese: Bool = prefersChinese) -> String {
         if canonicalKey == "z.ai" {
             return L("Enter GLM or Z.ai API key", chinese: chinese)
+        }
+        if canonicalKey == "warp" {
+            return L("Enter Warp API key (wk-...)", chinese: chinese)
         }
         let providerName = displayName(chinese: chinese)
         return String(format: L("Enter %@ API key", chinese: chinese), providerName)
@@ -97,6 +109,17 @@ public enum ProviderCredentialRegistry {
             keychainAccount: KeychainStore.providerAccount(for: "cursor"),
             environmentVariables: ["CURSOR_API_KEY"],
             supportsLocalCursorState: true
+        ),
+        ProviderCredentialDescriptor(
+            canonicalKey: "kiro",
+            keychainAccount: KeychainStore.providerAccount(for: "kiro"),
+            environmentVariables: ["KIRO_API_KEY"],
+            supportsLocalKiroState: true
+        ),
+        ProviderCredentialDescriptor(
+            canonicalKey: "warp",
+            keychainAccount: KeychainStore.providerAccount(for: "warp"),
+            environmentVariables: ["WARP_API_KEY"]
         )
     ]
 
@@ -155,6 +178,7 @@ public enum ProviderCredentialRegistry {
         environment: [String: String],
         localConfigURL: URL,
         cursorStateDBURL: URL? = nil,
+        kiroDatabaseURL: URL? = nil,
         ghAuthTokenProvider: (() -> String?)? = nil
     ) -> (key: String?, source: APIKeySource) {
         let descriptor = resolvedDescriptor(for: rawProviderKey)
@@ -171,6 +195,7 @@ public enum ProviderCredentialRegistry {
             for: descriptor,
             localConfigURL: localConfigURL,
             cursorStateDBURL: cursorStateDBURL,
+            kiroDatabaseURL: kiroDatabaseURL,
             ghAuthTokenProvider: ghAuthTokenProvider
         ) {
             ZMeterLogger.registerSensitiveValue(localKey, forKey: descriptor.keychainAccount)
@@ -234,14 +259,15 @@ public enum ProviderCredentialRegistry {
     }
 }
 
-extension ProviderCredentialRegistry {
+public extension ProviderCredentialRegistry {
     /// Resolves a single provider's credential and builds its isolated environment variable mapping.
-    public static func resolvedEnvironment(
+    static func resolvedEnvironment(
         for rawProviderKey: String,
         keychain: APIKeyStoring,
         environment: [String: String],
         localConfigURL: URL,
         cursorStateDBURL: URL? = nil,
+        kiroDatabaseURL: URL? = nil,
         ghAuthTokenProvider: (() -> String?)? = nil
     ) -> ResolvedProviderEnvironment {
         let descriptor = resolvedDescriptor(for: rawProviderKey)
@@ -251,6 +277,7 @@ extension ProviderCredentialRegistry {
             environment: environment,
             localConfigURL: localConfigURL,
             cursorStateDBURL: cursorStateDBURL,
+            kiroDatabaseURL: kiroDatabaseURL,
             ghAuthTokenProvider: ghAuthTokenProvider
         )
         guard let key = resolved.key, !key.isEmpty else {
@@ -268,12 +295,13 @@ extension ProviderCredentialRegistry {
     }
 
     /// Resolves only API-key credentials (Environment > Local Config > Keychain API key), skipping web-session slots.
-    public static func resolvedAPIKeyEnvironment(
+    static func resolvedAPIKeyEnvironment(
         for rawProviderKey: String,
         keychain: APIKeyStoring,
         environment: [String: String],
         localConfigURL: URL,
         cursorStateDBURL: URL? = nil,
+        kiroDatabaseURL: URL? = nil,
         ghAuthTokenProvider: (() -> String?)? = nil
     ) -> ResolvedProviderEnvironment {
         let descriptor = resolvedDescriptor(for: rawProviderKey)
@@ -290,6 +318,7 @@ extension ProviderCredentialRegistry {
             for: descriptor,
             localConfigURL: localConfigURL,
             cursorStateDBURL: cursorStateDBURL,
+            kiroDatabaseURL: kiroDatabaseURL,
             ghAuthTokenProvider: ghAuthTokenProvider
         ) {
             ZMeterLogger.registerSensitiveValue(localKey, forKey: descriptor.keychainAccount)
@@ -319,7 +348,7 @@ extension ProviderCredentialRegistry {
 
     /// Collects all resolved built-in, mapped non-built-in, and valid custom-mapped provider
     /// credentials into the environment variables injected into `tokscale usage --json`.
-    public static func resolvedTokscaleEnvironment(
+    static func resolvedTokscaleEnvironment(
         keychain: APIKeyStoring,
         environment: [String: String],
         localConfigURL: URL,
@@ -351,39 +380,5 @@ extension ProviderCredentialRegistry {
             into: &injected
         )
         return injected
-    }
-
-    private static func resolveLocalConfigCredential(
-        for descriptor: ProviderCredentialDescriptor,
-        localConfigURL: URL,
-        cursorStateDBURL: URL?,
-        ghAuthTokenProvider: (() -> String?)?
-    ) -> String? {
-        if descriptor.supportsLocalZCodeConfig, let localKey = readLocalZCodeAPIKey(at: localConfigURL) {
-            return localKey
-        }
-        if descriptor.supportsLocalGHCLI,
-           let rawToken = ghAuthTokenProvider?()?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !rawToken.isEmpty
-        {
-            return rawToken
-        }
-        if descriptor.supportsLocalCursorState,
-           let dbURL = cursorStateDBURL,
-           let localToken = CursorLocalTokenReader.readAccessToken(at: dbURL)
-        {
-            return localToken
-        }
-        return nil
-    }
-
-    private static func readLocalZCodeAPIKey(at localConfigURL: URL) -> String? {
-        let maxBytes = BoundedFileReader.maxLocalConfigBytes
-        guard let data = BoundedFileReader.readData(at: localConfigURL, maxBytes: maxBytes),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let model = json["model"] as? [String: Any], let main = model["main"] as? [String: Any],
-              let rawKey = main["apiKey"] as? String else { return nil }
-        let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
     }
 }

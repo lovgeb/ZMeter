@@ -28,8 +28,12 @@ public extension DirectAPIBalancePoller {
             return try await fetchCopilotQuotaAsync(apiKey: trimmedKey, timeout: timeout, runner: execute)
         case "deepseek":
             return try await fetchDeepSeekBalanceAsync(apiKey: trimmedKey, timeout: timeout, runner: execute)
+        case "kiro":
+            return try await fetchKiroQuotaAsync(apiKey: trimmedKey, timeout: timeout, runner: execute)
         case "openrouter":
             return try await fetchOpenRouterBalanceAsync(apiKey: trimmedKey, timeout: timeout, runner: execute)
+        case "warp":
+            return try await fetchWarpQuotaAsync(apiKey: trimmedKey, timeout: timeout, runner: execute)
         default:
             throw DirectAPIBalanceError.invalidURL
         }
@@ -45,6 +49,7 @@ public extension DirectAPIBalancePoller {
         customProviders: [CustomProviderEntry] = [],
         maxConcurrency: Int = defaultMaxConcurrency,
         runner: DirectAPIHTTPTransport.AsyncResponseRunner? = nil,
+        kiroDatabaseURL: URL? = nil,
         ghAuthTokenProvider: (() -> String?)? = nil,
         backoffStore: QuotaBackoffStore? = nil,
         ignoreBackoff: Bool = false,
@@ -54,6 +59,7 @@ public extension DirectAPIBalancePoller {
         let options = TargetResolutionOptions(
             pausedProviderKeys: pausedProviderKeys,
             customProviders: customProviders,
+            kiroDatabaseURL: kiroDatabaseURL,
             ghAuthTokenProvider: ghAuthTokenProvider,
             backoff: backoff
         )
@@ -91,6 +97,7 @@ extension DirectAPIBalancePoller {
         queue: DispatchQueue = DispatchQueue.global(qos: .utility),
         group: DispatchGroup,
         runner: DirectAPIHTTPTransport.ResponseRunner? = nil,
+        kiroDatabaseURL: URL? = nil,
         ghAuthTokenProvider: (() -> String?)? = nil,
         backoffStore: QuotaBackoffStore? = nil,
         ignoreBackoff: Bool = false,
@@ -103,6 +110,7 @@ extension DirectAPIBalancePoller {
             localConfigURL: localConfigURL,
             pausedProviderKeys: pausedProviderKeys,
             customProviders: customProviders,
+            kiroDatabaseURL: kiroDatabaseURL,
             ghAuthTokenProvider: ghAuthTokenProvider
         )
         let dispatch = QuotaWorkerDispatch(
@@ -127,6 +135,14 @@ extension DirectAPIBalancePoller {
 }
 
 extension DirectAPIBalancePoller {
+    static func executePostHTTPAsync(
+        _ config: DirectAPIPostConfig,
+        runner: DirectAPIHTTPTransport.AsyncResponseRunner
+    ) async throws -> DirectAPIHTTPResponse {
+        let request = makeAuthorizedPostRequest(config)
+        return try await QuotaPollingSupport.executeMappedRequestAsync(request, runner: runner)
+    }
+
     static func executeHTTPAsync(
         url: URL,
         apiKey: String,
