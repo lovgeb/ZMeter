@@ -23,8 +23,15 @@ public extension TokscaleService {
         )
     }
 
+    /// Invalidates cached local credential probes (`gh auth token` and Cursor `state.vscdb`).
+    func invalidateLocalCredentialCaches() {
+        ProviderCredentialRegistry.invalidateGitHubCLITokenCache()
+        CursorLocalTokenReader.invalidateCache()
+    }
+
     @discardableResult
     func deleteSessionKeyFromKeychain(forProvider providerKey: String) -> Bool {
+        invalidateLocalCredentialCaches()
         let deleted = keychain.deleteSessionKey(forProvider: providerKey)
         if deleted {
             _ = resolveAPIKeyWithSource(forProvider: providerKey)
@@ -62,6 +69,7 @@ public extension TokscaleService {
 
     @discardableResult
     func deleteOAuthTokenFromKeychain(forProvider providerKey: String) -> Bool {
+        invalidateLocalCredentialCaches()
         let deleted = keychain.deleteOAuthToken(forProvider: providerKey)
         if deleted {
             _ = resolveAPIKeyWithSource(forProvider: providerKey)
@@ -154,6 +162,7 @@ public extension TokscaleService {
         completion: @escaping (APIKeyState, ProviderKeychainPresence) -> Void
     ) {
         credentialQueue.async { [self] in
+            invalidateLocalCredentialCaches()
             _ = deleteAPIKeyFromKeychain(forProvider: providerKey)
             _ = deleteSessionKeyFromKeychain(forProvider: providerKey)
             _ = deleteOAuthTokenFromKeychain(forProvider: providerKey)

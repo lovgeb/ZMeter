@@ -50,17 +50,23 @@ public extension DirectAPIBalancePoller {
         ignoreBackoff: Bool = false,
         now: Date = Date()
     ) async -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
-        let targets = resolvePollTargets(
-            keychain: keychain,
-            environment: environment,
-            localConfigURL: localConfigURL,
+        let backoff = QuotaBackoffContext(store: backoffStore, ignore: ignoreBackoff, now: now)
+        let options = TargetResolutionOptions(
             pausedProviderKeys: pausedProviderKeys,
             customProviders: customProviders,
-            ghAuthTokenProvider: ghAuthTokenProvider
+            ghAuthTokenProvider: ghAuthTokenProvider,
+            backoff: backoff
         )
-        let backoff = QuotaBackoffContext(store: backoffStore, ignore: ignoreBackoff, now: now)
-        return await QuotaPollingSupport.pollConcurrentlyAsync(
-            targets: targets,
+        let entries = await QuotaPollingSupport.runOnDispatchQueue {
+            resolvePollEntries(
+                keychain: keychain,
+                environment: environment,
+                localConfigURL: localConfigURL,
+                options: options
+            )
+        }
+        return await QuotaPollingSupport.pollResolvedTargetsAsync(
+            entries: entries,
             maxConcurrency: maxConcurrency,
             backoff: backoff,
             source: { .directAPI(provider: $0.provider) },

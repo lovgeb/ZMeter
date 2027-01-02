@@ -12,11 +12,24 @@ public enum CursorLocalTokenReader {
 
     public static let sensitiveValueKey = "provider.cursor.local-token"
     public static let accessTokenItemKey = "cursorAuth/accessToken"
+    public static let defaultMissingCacheTTL: TimeInterval = 30
     private static let encryptedPrefixes = ["cursor-safe-storage:v1", "v10", "v11"]
+    private static let cache = CursorTokenCache()
+
+    /// Test hook invoked whenever `readAccessTokenResult` opens SQLite on a cache miss.
+    static var onDatabaseOpen: ((String) -> Void)? {
+        get { cache.onDatabaseOpen }
+        set { cache.onDatabaseOpen = newValue }
+    }
 
     public static var defaultStateDBURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appending(path: "Library/Application Support/Cursor/User/globalStorage/state.vscdb")
+    }
+
+    /// Clears all cached `state.vscdb` token probe results.
+    public static func invalidateCache() {
+        cache.invalidateAll()
     }
 
     /// Reads `cursorAuth/accessToken` from Cursor's `ItemTable`, registering any resolved token
@@ -25,28 +38,102 @@ public enum CursorLocalTokenReader {
         at dbURL: URL = defaultStateDBURL,
         logger: ZMeterLogger = .shared
     ) -> ReadResult {
-        let dbPath = dbURL.path(percentEncoded: false)
-        do {
-            let rawValue: String? = try ReadOnlySQLite.withDatabase(
-                at: dbPath,
-                tempPrefix: "cursor-state",
-                logger: logger
-            ) { database in
-                var found: String?
-                try database.query(
-                    "SELECT value FROM ItemTable WHERE key = '\(accessTokenItemKey)' LIMIT 1"
-                ) { stmt in
-                    if found == nil {
-                        found = ReadOnlySQLite.text(stmt, 0)
-                    }
-                }
-                return found
+        readAccessTokenResult(
+            at: dbURL,
+            logger: logger,
+            now: Date(),
+            missingCacheTTL: defaultMissingCacheTTL,
+            openDatabase: defaultDatabaseOpener
+        )
+    }
+
+    static func readAccessTokenResult(
+        at dbURL: URL,
+        logger: ZMeterLogger = .shared,
+        now: Date = Date(),
+        missingCacheTTL: TimeInterval = defaultMissingCacheTTL,
+        openDatabase: (String, ZMeterLogger) throws -> String? = defaultDatabaseOpener
+    ) -> ReadResult {
+        let normalizedPath = dbURL.standardizedFileURL.path(percentEncoded: false)
+        let currentSignature = ReadOnlySQLite.fileSignature(at: normalizedPath)
+
+        if let cached = cache.lookup(
+            normalizedPath: normalizedPath,
+            currentSignature: currentSignature,
+            now: now,
+            missingCacheTTL: missingCacheTTL
+        ) {
+            if case let .token(value) = cached {
+                ZMeterLogger.registerSensitiveValue(value, forKey: sensitiveValueKey)
             }
-            return classifyStoredValue(rawValue)
+            return cached
+        }
+
+        let result: ReadResult
+        let storedSignature: SQLiteFileSignature?
+        do {
+            cache.notifyDatabaseOpen(normalizedPath)
+            let rawValue = try openDatabase(normalizedPath, logger)
+            result = classifyStoredValue(rawValue)
+            storedSignature = resolvedPostOpenSignature(
+                preOpen: currentSignature,
+                postOpen: ReadOnlySQLite.fileSignature(at: normalizedPath)
+            )
         } catch let error as ReadOnlySQLite.SQLiteError where error == .notFound {
-            return .missing
+            result = .missing
+            storedSignature = nil
         } catch {
-            return .unreadable
+            result = .unreadable
+            storedSignature = resolvedPostOpenSignature(
+                preOpen: currentSignature,
+                postOpen: ReadOnlySQLite.fileSignature(at: normalizedPath)
+            )
+        }
+
+        cache.store(
+            result,
+            for: normalizedPath,
+            signature: storedSignature,
+            cachedAt: now
+        )
+        return result
+    }
+
+    private static func resolvedPostOpenSignature(
+        preOpen: SQLiteFileSignature?,
+        postOpen: SQLiteFileSignature?
+    ) -> SQLiteFileSignature? {
+        guard let preOpen, let postOpen else { return preOpen }
+        if preOpen == postOpen {
+            return preOpen
+        }
+        // Opening a WAL-mode database read-only can materialize or touch an empty
+        // 0-byte `-wal` sidecar that SQLite leaves behind on read-only close.
+        if preOpen.dbMtime == postOpen.dbMtime,
+           preOpen.dbSize == postOpen.dbSize,
+           (preOpen.walSize ?? 0) == 0,
+           postOpen.walSize == 0
+        {
+            return postOpen
+        }
+        return preOpen
+    }
+
+    private static func defaultDatabaseOpener(path: String, logger: ZMeterLogger) throws -> String? {
+        try ReadOnlySQLite.withDatabase(
+            at: path,
+            tempPrefix: "cursor-state",
+            logger: logger
+        ) { database in
+            var found: String?
+            try database.query(
+                "SELECT value FROM ItemTable WHERE key = '\(accessTokenItemKey)' LIMIT 1"
+            ) { stmt in
+                if found == nil {
+                    found = ReadOnlySQLite.text(stmt, 0)
+                }
+            }
+            return found
         }
     }
 
@@ -136,5 +223,82 @@ public enum CursorLocalTokenReader {
             base64.append(String(repeating: "=", count: 4 - remainder))
         }
         return Data(base64Encoded: base64)
+    }
+}
+
+private final class CursorTokenCache: @unchecked Sendable {
+    private struct CacheEntry {
+        let signature: SQLiteFileSignature?
+        let result: CursorLocalTokenReader.ReadResult
+        let cachedAt: Date
+    }
+
+    private let lock = NSLock()
+    private var entries: [String: CacheEntry] = [:]
+    private var databaseOpenHook: ((String) -> Void)?
+
+    var onDatabaseOpen: ((String) -> Void)? {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return databaseOpenHook
+        }
+        set {
+            lock.lock()
+            databaseOpenHook = newValue
+            lock.unlock()
+        }
+    }
+
+    func notifyDatabaseOpen(_ normalizedPath: String) {
+        lock.lock()
+        let hook = databaseOpenHook
+        lock.unlock()
+        hook?(normalizedPath)
+    }
+
+    func lookup(
+        normalizedPath: String,
+        currentSignature: SQLiteFileSignature?,
+        now: Date,
+        missingCacheTTL: TimeInterval
+    ) -> CursorLocalTokenReader.ReadResult? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let entry = entries[normalizedPath] else { return nil }
+
+        if let currentSignature {
+            return entry.signature == currentSignature ? entry.result : nil
+        }
+
+        if entry.signature == nil, entry.result == .missing, missingCacheTTL > 0 {
+            let elapsed = now.timeIntervalSince(entry.cachedAt)
+            if elapsed >= 0, elapsed < missingCacheTTL {
+                return .missing
+            }
+            entries.removeValue(forKey: normalizedPath)
+        }
+        return nil
+    }
+
+    func store(
+        _ result: CursorLocalTokenReader.ReadResult,
+        for normalizedPath: String,
+        signature: SQLiteFileSignature?,
+        cachedAt: Date
+    ) {
+        lock.lock()
+        entries[normalizedPath] = CacheEntry(
+            signature: signature,
+            result: result,
+            cachedAt: cachedAt
+        )
+        lock.unlock()
+    }
+
+    func invalidateAll() {
+        lock.lock()
+        entries.removeAll()
+        lock.unlock()
     }
 }

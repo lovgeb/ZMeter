@@ -47,6 +47,9 @@ public extension TokscaleService {
         completion: @escaping (Result<QuotaFetchResult, Error>, APIKeyState) -> Void
     ) {
         quotaQueue.async { [self] in
+            if ignoreBackoff {
+                invalidateLocalCredentialCaches()
+            }
             keychain.preloadCache()
             let resolvedKey = resolveAPIKeyWithSource(
                 forProvider: "z.ai",
