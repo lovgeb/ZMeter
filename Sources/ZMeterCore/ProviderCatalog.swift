@@ -197,6 +197,16 @@ public enum ProviderCatalog {
         entriesByKey[normalizeProviderKey(rawKey)]
     }
 
+    /// Returns `true` when `rawKey` normalizes to any built-in, catalog, or mapped API provider key
+    /// that must not be shadowed by a user-defined `CustomProviderEntry`.
+    public static func isReservedProviderKey(_ rawKey: String) -> Bool {
+        let key = normalizeProviderKey(rawKey)
+        guard !key.isEmpty else { return false }
+        return entry(for: key) != nil
+            || ProviderCredentialRegistry.descriptor(for: key) != nil
+            || ProviderCredentialRegistry.extraProviderEnvironmentVariables[key] != nil
+    }
+
     public static func normalizeProviderKey(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !trimmed.isEmpty else { return "" }
@@ -232,7 +242,7 @@ public enum ProviderCatalog {
         }
         let base: String = if slug.isEmpty {
             "custom-\(stableHexHash(lowered))"
-        } else if entriesByKey[slug] != nil {
+        } else if isReservedProviderKey(slug) {
             "custom-\(slug)"
         } else {
             slug

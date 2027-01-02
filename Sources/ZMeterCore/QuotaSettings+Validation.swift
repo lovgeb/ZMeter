@@ -81,7 +81,9 @@ extension QuotaDisplaySettings {
         var seen = Set<String>()
         var result: [CustomProviderEntry] = []
         for item in raw {
-            guard let clean = item.sanitized, seen.insert(clean.key).inserted else { continue }
+            guard let clean = item.sanitized,
+                  !ProviderCatalog.isReservedProviderKey(clean.key),
+                  seen.insert(clean.key).inserted else { continue }
             result.append(clean)
         }
         return result

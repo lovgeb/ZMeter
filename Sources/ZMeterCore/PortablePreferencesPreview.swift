@@ -9,6 +9,8 @@ public struct PortablePreferencesImportPreview: Equatable, Sendable {
     public let displayChangeCount: Int
     public let currentSubscriptionCount: Int
     public let incomingSubscriptionCount: Int
+    public let strippedCustomProviderEndpoints: [CustomProviderEntry]
+    public let preservesMachineLocalKeychainPolicy: Bool
 
     public var totalSettingChangeCount: Int {
         displayChangeCount
@@ -16,6 +18,10 @@ public struct PortablePreferencesImportPreview: Equatable, Sendable {
 
     public var clearsExistingSubscriptions: Bool {
         incomingSubscriptionCount == 0 && currentSubscriptionCount > 0
+    }
+
+    public var hasSecuritySensitiveNotices: Bool {
+        !strippedCustomProviderEndpoints.isEmpty || preservesMachineLocalKeychainPolicy
     }
 
     public init(
@@ -32,6 +38,8 @@ public struct PortablePreferencesImportPreview: Equatable, Sendable {
         let current = currentSettings.sanitized
         let incoming = sanitizedBundle.quotaSettings
         displayChangeCount = Self.countDisplayChanges(from: current, to: incoming)
+        strippedCustomProviderEndpoints = incoming.customProviders.filter { $0.endpoint != nil }
+        preservesMachineLocalKeychainPolicy = current.disableKeychainAccess != incoming.disableKeychainAccess
 
         let sanitizedCurrentSubs = SubscriptionPersistence.sanitize(currentSubscriptions)
         currentSubscriptionCount = sanitizedCurrentSubs.values.reduce(0) { $0 + $1.count }
@@ -76,6 +84,39 @@ public struct PortablePreferencesImportPreview: Equatable, Sendable {
         let key = "This file has no subscriptions and will clear your %d saved plans. " +
             "You can undo right after importing."
         return String(format: L(key, chinese: chinese), currentSubscriptionCount)
+    }
+
+    public func strippedCustomEndpointsWarning(chinese: Bool = prefersChinese) -> String? {
+        guard !strippedCustomProviderEndpoints.isEmpty else { return nil }
+        let descriptions = strippedCustomProviderEndpoints.map { entry in
+            if let urlString = entry.endpoint?.urlString, !urlString.isEmpty {
+                return "\(entry.displayName) (\(urlString))"
+            }
+            return entry.displayName
+        }
+        let summaryList = descriptions.joined(separator: ", ")
+        if strippedCustomProviderEndpoints.count == 1 {
+            let key = "1 custom provider endpoint in this file will not be imported for security: %@. " +
+                "Re-enter endpoints manually in Providers & Keys if needed."
+            return String(format: L(key, chinese: chinese), summaryList)
+        }
+        let key = "%d custom provider endpoints in this file will not be imported for security: %@. " +
+            "Re-enter endpoints manually in Providers & Keys if needed."
+        return String(format: L(key, chinese: chinese), strippedCustomProviderEndpoints.count, summaryList)
+    }
+
+    public func keychainPolicyPreservedWarning(chinese: Bool = prefersChinese) -> String? {
+        guard preservesMachineLocalKeychainPolicy else { return nil }
+        let key = "This file specifies a different Keychain access setting. " +
+            "Your current Mac's Keychain access preference will be preserved."
+        return L(key, chinese: chinese)
+    }
+
+    public func securityWarnings(chinese: Bool = prefersChinese) -> [String] {
+        [
+            strippedCustomEndpointsWarning(chinese: chinese),
+            keychainPolicyPreservedWarning(chinese: chinese)
+        ].compactMap { $0 }
     }
 
     private static func countDisplayChanges(

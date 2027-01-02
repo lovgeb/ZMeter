@@ -736,6 +736,10 @@ struct QuotaSettingsView: View {
                 portablePreferencesEmptySubsWarning(warning)
             }
 
+            ForEach(preview.securityWarnings(), id: \.self) { warning in
+                portablePreferencesEmptySubsWarning(warning)
+            }
+
             portablePreferencesPreviewActions()
         }
         .padding(10)

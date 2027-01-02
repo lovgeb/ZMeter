@@ -4,7 +4,9 @@ import Foundation
 /// Intentionally excludes Keychain API keys, Launch at Login registration,
 /// machine-local CLI binary paths (`tokscalePath`, `ompPath`, `agyPath`),
 /// machine-local Local API listener settings (`localAPIEnabled`, `localAPIPort`),
-/// and machine-local network proxy settings (`networkProxyURL`).
+/// machine-local network proxy settings (`networkProxyURL`),
+/// machine-local Keychain access policy (`disableKeychainAccess`),
+/// and custom provider polling endpoints (`customProviders[*].endpoint`).
 public struct PortablePreferencesBundle: Codable, Equatable, Sendable {
     public static let currentSchemaVersion = 1
     public static let allowedTopLevelKeys: Set<String> = [
@@ -202,7 +204,7 @@ public enum PortablePreferencesStore {
 
     /// Reads portable preferences from `defaults` without touching Keychain,
     /// Launch at Login, machine-local CLI binary path entries, Local API listener settings,
-    /// or machine-local network proxy settings.
+    /// machine-local network proxy settings, Keychain access policy, or custom provider endpoints.
     public static func exportBundle(
         from defaults: UserDefaults = ZMeterDefaults.shared
     ) -> PortablePreferencesBundle {
@@ -210,6 +212,8 @@ public enum PortablePreferencesStore {
         settings.setLocalAPIEnabled(false)
         settings.setLocalAPIPort(QuotaDisplaySettings.defaultLocalAPIPort)
         settings.setNetworkProxyURL(nil)
+        settings.setDisableKeychainAccess(false)
+        settings.customProviders = stripCustomProviderEndpoints(settings.customProviders)
         let subscriptions = SubscriptionPersistence.load(from: defaults)
         return PortablePreferencesBundle(
             schemaVersion: PortablePreferencesBundle.currentSchemaVersion,
@@ -247,7 +251,8 @@ public enum PortablePreferencesStore {
     }
 
     /// Encodes and writes a validated bundle atomically across both `UserDefaults` keys,
-    /// preserving machine-local Local API and network proxy settings already stored in `defaults`.
+    /// preserving machine-local Local API, network proxy, and Keychain access settings already
+    /// stored in `defaults`, and stripping unreviewed custom provider endpoints.
     @discardableResult
     public static func applyBundle(
         _ bundle: PortablePreferencesBundle,
@@ -258,6 +263,8 @@ public enum PortablePreferencesStore {
         mergedSettings.setLocalAPIEnabled(existingSettings.localAPIEnabled)
         mergedSettings.setLocalAPIPort(existingSettings.localAPIPort)
         mergedSettings.setNetworkProxyURL(existingSettings.networkProxyURL)
+        mergedSettings.setDisableKeychainAccess(existingSettings.disableKeychainAccess)
+        mergedSettings.customProviders = stripCustomProviderEndpoints(mergedSettings.customProviders)
         let applied = PortablePreferencesBundle(
             schemaVersion: bundle.schemaVersion,
             quotaSettings: mergedSettings,
@@ -270,6 +277,20 @@ public enum PortablePreferencesStore {
         defaults.set(quotaData, forKey: QuotaDisplayPersistence.defaultsKey)
         defaults.set(subscriptionsData, forKey: SubscriptionPersistence.defaultsKey)
         return applied
+    }
+
+    private static func stripCustomProviderEndpoints(
+        _ entries: [CustomProviderEntry]
+    ) -> [CustomProviderEntry] {
+        entries.compactMap { entry in
+            guard let clean = entry.sanitized else { return nil }
+            return CustomProviderEntry(
+                key: clean.key,
+                displayName: clean.displayName,
+                endpoint: nil,
+                environmentVariable: clean.environmentVariable
+            )
+        }
     }
 
     /// Exports portable preferences from `defaults` and writes them atomically to `url`.
