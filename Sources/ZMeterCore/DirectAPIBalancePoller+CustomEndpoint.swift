@@ -78,14 +78,7 @@ public extension DirectAPIBalancePoller {
         let execute: DirectAPIHTTPTransport.AsyncResponseRunner = runner ?? { req in
             try await DirectAPIHTTPTransport.performRequestAsync(req, allowLoopbackHTTP: endpoint.allowLoopbackHTTP)
         }
-        let response: DirectAPIHTTPResponse
-        do {
-            response = try await execute(request)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            throw DirectAPIHTTPTransport.mapTransportError(error)
-        }
+        let response = try await QuotaPollingSupport.executeMappedRequestAsync(request, runner: execute)
         try validateSuccessStatus(response.statusCode, retryAfter: response.retryAfter)
         return try CustomEndpointJSONExtractor.parseQuota(data: response.body, entry: entry, endpoint: endpoint)
     }
