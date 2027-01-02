@@ -6,6 +6,14 @@ public extension ProviderCredentialRegistry {
         "/usr/local/bin/gh",
         "/usr/bin/gh"
     ]
+    static let defaultGHCLITokenPositiveCacheTTL: TimeInterval = 300
+    static let defaultGHCLITokenNegativeCacheTTL: TimeInterval = 120
+
+    /// Clears cached `gh auth token` probe results and bumps the cache generation so any
+    /// already running probe cannot repopulate the cache with stale credentials.
+    static func invalidateGitHubCLITokenCache() {
+        ghCLITokenCache.invalidateAll()
+    }
 
     /// Resolves a local editor web-session credential (e.g. Cursor's `state.vscdb`) when available.
     static func resolveLocalWebSessionCredential(
@@ -19,11 +27,66 @@ public extension ProviderCredentialRegistry {
         return .localToken(localToken)
     }
 
-    /// Runs `gh auth token` with a bounded timeout and output cap to resolve a local GitHub token.
+    /// Runs `gh auth token` with a bounded timeout, output cap, TTL cache, and in-flight
+    /// deduplication to resolve a local GitHub token.
     static func readGitHubCLIToken(
         timeout: TimeInterval = 3,
         maxOutputBytes: Int = 4096,
         candidatePaths: [String] = defaultGHCLICandidatePaths
+    ) -> String? {
+        readGitHubCLITokenCached(
+            candidatePaths: candidatePaths,
+            config: GHCLITokenCacheConfig(
+                positiveTTL: defaultGHCLITokenPositiveCacheTTL,
+                negativeTTL: defaultGHCLITokenNegativeCacheTTL,
+                now: Date.init
+            )
+        ) { paths in
+            probeGitHubCLIToken(
+                timeout: timeout,
+                maxOutputBytes: maxOutputBytes,
+                candidatePaths: paths
+            )
+        }
+    }
+}
+
+extension ProviderCredentialRegistry {
+    struct GHCLITokenCacheConfig {
+        let positiveTTL: TimeInterval
+        let negativeTTL: TimeInterval
+        let now: () -> Date
+    }
+
+    static func readGitHubCLITokenCached(
+        candidatePaths: [String] = defaultGHCLICandidatePaths,
+        config: GHCLITokenCacheConfig = GHCLITokenCacheConfig(
+            positiveTTL: defaultGHCLITokenPositiveCacheTTL,
+            negativeTTL: defaultGHCLITokenNegativeCacheTTL,
+            now: Date.init
+        ),
+        probe: ([String]) -> String?
+    ) -> String? {
+        let resolved = ghCLITokenCache.resolve(
+            key: candidatePaths,
+            config: config
+        ) {
+            probe(candidatePaths)
+        }
+        if let token = resolved {
+            ZMeterLogger.registerSensitiveValue(token, forKey: KeychainStore.providerAccount(for: "copilot"))
+        }
+        return resolved
+    }
+}
+
+private extension ProviderCredentialRegistry {
+    static let ghCLITokenCache = GitHubCLITokenCache()
+
+    static func probeGitHubCLIToken(
+        timeout: TimeInterval,
+        maxOutputBytes: Int,
+        candidatePaths: [String]
     ) -> String? {
         guard let executablePath = candidatePaths.first(where: {
             FileManager.default.isExecutableFile(atPath: $0)
@@ -34,12 +97,9 @@ public extension ProviderCredentialRegistry {
         ), let raw = String(bytes: outputData, encoding: .utf8) else { return nil }
         let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty, !token.contains("\n"), !token.contains("\r") else { return nil }
-        ZMeterLogger.registerSensitiveValue(token, forKey: KeychainStore.providerAccount(for: "copilot"))
         return token
     }
-}
 
-private extension ProviderCredentialRegistry {
     static func runBoundedGHAuthToken(
         executablePath: String,
         timeout: TimeInterval,
@@ -83,5 +143,109 @@ private extension ProviderCredentialRegistry {
         let exitedCleanly = process.terminationReason == .exit && process.terminationStatus == 0
         guard let readResult, !readResult.truncated, exitedCleanly else { return nil }
         return readResult.data
+    }
+}
+
+private final class GitHubCLITokenCache: @unchecked Sendable {
+    private final class InFlightLookup: @unchecked Sendable {
+        let group = DispatchGroup()
+        let generation: UInt64
+        var result: String?
+
+        init(generation: UInt64) {
+            self.generation = generation
+        }
+    }
+
+    private struct CacheEntry {
+        let token: String?
+        let cachedAt: Date
+    }
+
+    private enum LookupPlan {
+        case hit(String?)
+        case join(InFlightLookup)
+        case own(InFlightLookup)
+    }
+
+    private let lock = NSLock()
+    private var entries: [[String]: CacheEntry] = [:]
+    private var inFlightLookups: [[String]: InFlightLookup] = [:]
+    private var generation: UInt64 = 0
+
+    func resolve(
+        key: [String],
+        config: ProviderCredentialRegistry.GHCLITokenCacheConfig,
+        probe: () -> String?
+    ) -> String? {
+        let currentTime = config.now()
+        switch acquireLookupPlan(for: key, now: currentTime, config: config) {
+        case let .hit(cached):
+            return cached
+        case let .join(existing):
+            existing.group.wait()
+            return existing.result
+        case let .own(lookup):
+            let found = probe()
+            completeLookup(lookup, for: key, token: found, completedAt: config.now(), config: config)
+            return found
+        }
+    }
+
+    func invalidateAll() {
+        lock.lock()
+        generation &+= 1
+        entries.removeAll()
+        inFlightLookups.removeAll()
+        lock.unlock()
+    }
+
+    private func acquireLookupPlan(
+        for key: [String],
+        now currentTime: Date,
+        config: ProviderCredentialRegistry.GHCLITokenCacheConfig
+    ) -> LookupPlan {
+        lock.lock()
+        defer { lock.unlock() }
+
+        if let entry = entries[key] {
+            let ttl = entry.token != nil ? config.positiveTTL : config.negativeTTL
+            let elapsed = currentTime.timeIntervalSince(entry.cachedAt)
+            if ttl > 0, elapsed >= 0, elapsed < ttl {
+                return .hit(entry.token)
+            }
+            entries.removeValue(forKey: key)
+        }
+
+        if let existing = inFlightLookups[key] {
+            return .join(existing)
+        }
+
+        let lookup = InFlightLookup(generation: generation)
+        lookup.group.enter()
+        inFlightLookups[key] = lookup
+        return .own(lookup)
+    }
+
+    private func completeLookup(
+        _ lookup: InFlightLookup,
+        for key: [String],
+        token: String?,
+        completedAt: Date,
+        config: ProviderCredentialRegistry.GHCLITokenCacheConfig
+    ) {
+        lock.lock()
+        lookup.result = token
+        if inFlightLookups[key] === lookup {
+            inFlightLookups.removeValue(forKey: key)
+        }
+        if generation == lookup.generation {
+            let ttl = token != nil ? config.positiveTTL : config.negativeTTL
+            if ttl > 0 {
+                entries[key] = CacheEntry(token: token, cachedAt: completedAt)
+            }
+        }
+        lock.unlock()
+        lookup.group.leave()
     }
 }

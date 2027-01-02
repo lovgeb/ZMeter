@@ -1370,6 +1370,7 @@ public final class TokscaleService {
 
     @discardableResult
     public func deleteAPIKeyFromKeychain(account: String) -> Bool {
+        invalidateLocalCredentialCaches()
         let deleted = keychain.deleteKey(account: account)
         if deleted {
             if account == KeychainStore.glmAccount {
@@ -1392,6 +1393,7 @@ public final class TokscaleService {
 
     @discardableResult
     public func deleteAPIKeyFromKeychain(forProvider providerKey: String) -> Bool {
+        invalidateLocalCredentialCaches()
         let account = KeychainStore.providerAccount(for: providerKey)
         let deleted = keychain.deleteKey(account: account)
         if deleted {
@@ -1410,6 +1412,7 @@ public final class TokscaleService {
         completion: @escaping (Bool, APIKeyState) -> Void
     ) {
         credentialQueue.async { [self] in
+            invalidateLocalCredentialCaches()
             let account = KeychainStore.providerAccount(for: providerKey)
             let deleted = keychain.deleteKey(account: account)
             let state = deleted
@@ -1584,6 +1587,7 @@ public final class TokscaleService {
     public func checkPrerequisites(forceRefresh: Bool = false) -> PrerequisiteStatus {
         if forceRefresh {
             invalidateBinaryCaches()
+            invalidateLocalCredentialCaches()
             (keychain as? KeychainStore)?.invalidateCache()
         }
         let group = DispatchGroup()

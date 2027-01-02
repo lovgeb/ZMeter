@@ -74,14 +74,17 @@ public extension WebSessionQuotaPoller {
         ignoreBackoff: Bool = false,
         now: Date = Date()
     ) async -> [(provider: String, result: Result<[ProviderQuota], Error>)] {
-        let targets = resolvePollTargets(
-            keychain: keychain,
-            pausedProviderKeys: pausedProviderKeys,
-            cursorStateDBURL: cursorStateDBURL
-        )
         let backoff = QuotaBackoffContext(store: backoffStore, ignore: ignoreBackoff, now: now)
-        return await QuotaPollingSupport.pollConcurrentlyAsync(
-            targets: targets,
+        let entries = await QuotaPollingSupport.runOnDispatchQueue {
+            resolvePollEntries(
+                keychain: keychain,
+                pausedProviderKeys: pausedProviderKeys,
+                cursorStateDBURL: cursorStateDBURL,
+                backoff: backoff
+            )
+        }
+        return await QuotaPollingSupport.pollResolvedTargetsAsync(
+            entries: entries,
             maxConcurrency: maxConcurrency,
             backoff: backoff,
             source: { .webSession(provider: $0.provider) },
