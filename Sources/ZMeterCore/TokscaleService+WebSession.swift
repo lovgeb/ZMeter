@@ -168,9 +168,8 @@ public extension TokscaleService {
         completion: @escaping (Result<[ClaudeOrganization], Error>) -> Void
     ) {
         Task(priority: .utility) { [self] in
-            let sessionKey = keychain.nonInteractive.readSessionKey(forProvider: "claude")
-                ?? keychain.readSessionKey(forProvider: "claude")
-            guard let sessionKey else {
+            let nonInteractiveKey = keychain.nonInteractive.readSessionKey(forProvider: "claude")
+            guard let sessionKey = nonInteractiveKey ?? keychain.readSessionKey(forProvider: "claude") else {
                 completion(.failure(ProviderConnectionTestError.missingCredential))
                 return
             }

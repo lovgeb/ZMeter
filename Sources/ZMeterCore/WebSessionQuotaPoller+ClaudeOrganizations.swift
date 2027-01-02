@@ -62,16 +62,15 @@ extension WebSessionQuotaPoller {
             timeout: timeout,
             runner: runner
         )
-        if normalizedPreferred == orgID,
-           usageResp.statusCode == 403 || usageResp.statusCode == 404,
-           let fallbackQuota = try await retryClaudeUsageWithFallbackOrgAsync(
-               failedOrgID: orgID,
-               cookieHeader: cookieHeader,
-               timeout: timeout,
-               runner: runner
-           )
-        {
-            return fallbackQuota
+        if normalizedPreferred == orgID, usageResp.statusCode == 403 || usageResp.statusCode == 404 {
+            if let fallbackQuota = try await retryClaudeUsageWithFallbackOrgAsync(
+                failedOrgID: orgID,
+                cookieHeader: cookieHeader,
+                timeout: timeout,
+                runner: runner
+            ) {
+                return fallbackQuota
+            }
         }
         if usageResp.statusCode == 401 || usageResp.statusCode == 403 {
             invalidateCachedClaudeOrg(for: cookieHeader)
@@ -102,16 +101,15 @@ extension WebSessionQuotaPoller {
             timeout: timeout,
             runner: runner
         )
-        if normalizedPreferred == orgID,
-           usageResp.statusCode == 403 || usageResp.statusCode == 404,
-           let fallbackQuota = try retryClaudeUsageWithFallbackOrg(
-               failedOrgID: orgID,
-               cookieHeader: cookieHeader,
-               timeout: timeout,
-               runner: runner
-           )
-        {
-            return fallbackQuota
+        if normalizedPreferred == orgID, usageResp.statusCode == 403 || usageResp.statusCode == 404 {
+            if let fallbackQuota = try retryClaudeUsageWithFallbackOrg(
+                failedOrgID: orgID,
+                cookieHeader: cookieHeader,
+                timeout: timeout,
+                runner: runner
+            ) {
+                return fallbackQuota
+            }
         }
         if usageResp.statusCode == 401 || usageResp.statusCode == 403 {
             invalidateCachedClaudeOrg(for: cookieHeader)
