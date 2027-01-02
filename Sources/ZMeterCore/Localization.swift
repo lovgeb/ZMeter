@@ -131,13 +131,10 @@ public enum LocalizationCatalog {
 
     /// Loads the raw `Localizable.strings` dictionary for `language` (for parity and glossary tests).
     public static func stringsTable(for language: AppLanguageCode) -> [String: String] {
-        guard let bundle = bundle(for: language),
-              let url = bundle.url(forResource: "Localizable", withExtension: "strings"),
-              let dict = NSDictionary(contentsOf: url) as? [String: String]
-        else {
+        guard let url = bundle(for: language)?.url(forResource: "Localizable", withExtension: "strings") else {
             return [:]
         }
-        return dict
+        return NSDictionary(contentsOf: url) as? [String: String] ?? [:]
     }
 
     /// Exposes Simplified Chinese translations for verification and glossary consistency checks.
@@ -194,27 +191,26 @@ public enum LocalizationCatalog {
     }
 }
 
+// swiftlint:disable identifier_name
 /// Translates `key` using the active `.lproj` bundle. Preserves the `L(_:)` signature
 /// across all call sites.
-// swiftlint:disable:next identifier_name
 public func L(_ key: String) -> String {
     LocalizationCatalog.localizedString(forKey: key, language: AppLanguage.activeLanguage())
 }
 
 /// Translates `key` using a specific `AppLanguageCode`.
-// swiftlint:disable:next identifier_name
 public func L(_ key: String, language: AppLanguageCode) -> String {
     LocalizationCatalog.localizedString(forKey: key, language: language)
 }
 
 /// Translates `key` in Simplified Chinese (`true`) or English (`false`).
-// swiftlint:disable:next identifier_name
 public func L(_ key: String, chinese: Bool) -> String {
     LocalizationCatalog.localizedString(forKey: key, language: chinese ? .zhHans : .en)
 }
 
+// swiftlint:enable identifier_name
+
 /// Formats a CLDR-pluralized string from `Localizable.stringsdict`.
-// swiftlint:disable:next identifier_name
 public func LPlural(_ key: String, count: Int, language: AppLanguageCode? = nil) -> String {
     LocalizationCatalog.localizedPlural(
         forKey: key,

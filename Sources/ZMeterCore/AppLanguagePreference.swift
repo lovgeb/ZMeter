@@ -2,6 +2,7 @@ import Foundation
 
 /// Supported `.lproj` language codes bundled with ZMeter and ZMeterWidget.
 public enum AppLanguageCode: String, Codable, CaseIterable, Identifiable, Equatable, Hashable, Sendable {
+    // swiftlint:disable identifier_name
     case en
     case zhHans = "zh-Hans"
     case zhHant = "zh-Hant"
@@ -10,6 +11,7 @@ public enum AppLanguageCode: String, Codable, CaseIterable, Identifiable, Equata
     case de
     case fr
     case es
+    // swiftlint:enable identifier_name
 
     public var id: String { rawValue }
 
