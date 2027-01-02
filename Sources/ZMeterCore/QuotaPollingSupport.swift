@@ -275,7 +275,7 @@ enum QuotaPollingSupport {
             provider
         case let .localExtension(id):
             id
-        case .tokscale, .omp, .agy:
+        case .tokscale, .omp, .agy, .amp:
             source.rawValue
         }
     }

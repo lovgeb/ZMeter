@@ -299,6 +299,10 @@ struct KeychainActionRowView: View {
     let onSave: () -> Void
     var onDiscard: (() -> Void)?
     var onRemoveSavedKey: (() -> Void)?
+    var secondaryActionTitle: String?
+    var canRunSecondaryAction: Bool = false
+    var isRunningSecondaryAction: Bool = false
+    var onSecondaryAction: (() -> Void)?
     var testTitle: String = L("Test")
     var canTest: Bool = false
     var isTestingConnection: Bool = false
@@ -336,6 +340,10 @@ struct KeychainActionRowView: View {
     private var standardActionRow: some View {
         HStack(alignment: .center, spacing: 5) {
             saveButton
+
+            if let secondaryActionTitle, let onSecondaryAction {
+                secondaryActionButton(title: secondaryActionTitle, action: onSecondaryAction)
+            }
 
             if let onTest {
                 testConnectionButton(action: onTest)
@@ -411,6 +419,33 @@ struct KeychainActionRowView: View {
             baseOpacity: 0.0
         ))
         .disabled(!canRemoveSavedKey)
+    }
+
+    private func secondaryActionButton(title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if isRunningSecondaryAction {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.65)
+                }
+                Text(title)
+                    .font(ZType.microMedium)
+                    .foregroundStyle(
+                        canRunSecondaryAction || isRunningSecondaryAction
+                            ? Color.primary
+                            : Color.secondary.opacity(0.6)
+                    )
+                    .lineLimit(1)
+            }
+        }
+        .buttonStyle(HoverPillButtonStyle(
+            horizontalPadding: 8,
+            verticalPadding: 4.5,
+            cornerRadius: 999,
+            baseOpacity: 0.10
+        ))
+        .disabled(!canRunSecondaryAction || isRunningSecondaryAction)
     }
 
     private func testConnectionButton(action: @escaping () -> Void) -> some View {

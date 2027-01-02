@@ -121,25 +121,58 @@ public enum ProviderCatalog {
             agentIDs: ["cursor"],
             searchAliases: ["anysphere"],
             isBuiltInCredentialProvider: true
+        ),
+        ProviderCatalogEntry(
+            key: "kiro",
+            iconClientID: "kiro",
+            agentIDs: ["kiro"],
+            searchAliases: ["amazon", "aws"],
+            isBuiltInCredentialProvider: true
+        ),
+        ProviderCatalogEntry(
+            key: "warp",
+            iconClientID: "warp",
+            agentIDs: ["warp"],
+            isBuiltInCredentialProvider: true
+        ),
+        ProviderCatalogEntry(
+            key: "amp",
+            iconClientID: "amp",
+            agentIDs: ["amp"],
+            searchAliases: ["sourcegraph"],
+            isBuiltInCredentialProvider: true
+        ),
+        ProviderCatalogEntry(
+            key: "droid",
+            iconClientID: "droid",
+            agentIDs: ["droid"],
+            searchAliases: ["factory", "factory droid"],
+            isBuiltInCredentialProvider: true
+        ),
+        ProviderCatalogEntry(
+            key: "zed",
+            iconClientID: "zed",
+            agentIDs: ["zed"],
+            searchAliases: ["zed.dev"],
+            isBuiltInCredentialProvider: true
         )
     ]
+}
 
-    public static let knownAgentEntries: [ProviderCatalogEntry] = [
-        ProviderCatalogEntry(key: "amp", agentIDs: ["amp"], searchAliases: ["sourcegraph"]),
+public extension ProviderCatalog {
+    static let knownAgentEntries: [ProviderCatalogEntry] = [
         ProviderCatalogEntry(key: "augment", agentIDs: ["augment"], searchAliases: ["auggie"]),
         ProviderCatalogEntry(key: "autoclaw", agentIDs: ["autoclaw"]),
         ProviderCatalogEntry(key: "cline", agentIDs: ["cline"], searchAliases: ["claude-dev"]),
         ProviderCatalogEntry(key: "codebuddy", agentIDs: ["codebuddy"], searchAliases: ["tencent", "buddycn", "腾讯"]),
         ProviderCatalogEntry(key: "crush", agentIDs: ["crush"]),
         ProviderCatalogEntry(key: "deveco", agentIDs: ["deveco"], searchAliases: ["huawei", "harmonyos", "华为"]),
-        ProviderCatalogEntry(key: "droid", agentIDs: ["droid"], searchAliases: ["factory"]),
         ProviderCatalogEntry(key: "dsh", agentIDs: ["dsh"], searchAliases: ["deepseek harness", "deepseek"]),
         ProviderCatalogEntry(key: "goose", agentIDs: ["goose"], searchAliases: ["block"]),
         ProviderCatalogEntry(key: "grok", agentIDs: ["grok"], searchAliases: ["xai", "x.ai"]),
         ProviderCatalogEntry(key: "hermes", agentIDs: ["hermes"], searchAliases: ["nous"]),
         ProviderCatalogEntry(key: "jcode", agentIDs: ["jcode"]),
         ProviderCatalogEntry(key: "kilocode", agentIDs: ["kilocode", "kilo"], searchAliases: ["kilo", "kilo code"]),
-        ProviderCatalogEntry(key: "kiro", agentIDs: ["kiro"], searchAliases: ["amazon", "aws"]),
         ProviderCatalogEntry(key: "micode", agentIDs: ["micode", "mcode"], searchAliases: ["mimo", "xiaomi", "小米"]),
         ProviderCatalogEntry(key: "omp", agentIDs: ["omp"], searchAliases: ["oh my pi"]),
         ProviderCatalogEntry(key: "openchamber", agentIDs: ["openchamber"]),
@@ -149,12 +182,10 @@ public enum ProviderCatalog {
         ProviderCatalogEntry(key: "qwen", agentIDs: ["qwen"], searchAliases: ["qwen code", "alibaba", "通义", "千问"]),
         ProviderCatalogEntry(key: "roocode", agentIDs: ["roocode"], searchAliases: ["roo code", "roo"]),
         ProviderCatalogEntry(key: "t3", agentIDs: ["t3"], searchAliases: ["t3 code"]),
-        ProviderCatalogEntry(key: "trae", agentIDs: ["trae"], searchAliases: ["bytedance", "字节"]),
-        ProviderCatalogEntry(key: "warp", agentIDs: ["warp"]),
-        ProviderCatalogEntry(key: "zed", agentIDs: ["zed"])
+        ProviderCatalogEntry(key: "trae", agentIDs: ["trae"], searchAliases: ["bytedance", "字节"])
     ]
 
-    public static let extraAPIProviderEntries: [ProviderCatalogEntry] = [
+    static let extraAPIProviderEntries: [ProviderCatalogEntry] = [
         ProviderCatalogEntry(key: "deepseek", searchAliases: ["deep seek", "深度求索"]),
         ProviderCatalogEntry(key: "openrouter", searchAliases: ["open router"]),
         ProviderCatalogEntry(key: "mistral", searchAliases: ["mistral ai"]),
@@ -168,7 +199,7 @@ public enum ProviderCatalog {
         ProviderCatalogEntry(key: "meta", searchAliases: ["llama"])
     ]
 
-    public static let localRuntimeEntries: [ProviderCatalogEntry] = [
+    static let localRuntimeEntries: [ProviderCatalogEntry] = [
         ProviderCatalogEntry(
             key: "ollama",
             agentIDs: ["ollama"],
@@ -186,20 +217,22 @@ public enum ProviderCatalog {
         )
     ]
 
-    public static let allEntries: [ProviderCatalogEntry] =
+    static let allEntries: [ProviderCatalogEntry] =
         builtInEntries + knownAgentEntries + extraAPIProviderEntries + localRuntimeEntries
 
     private static let entriesByKey: [String: ProviderCatalogEntry] = Dictionary(
         uniqueKeysWithValues: allEntries.map { ($0.key, $0) }
     )
 
-    public static func entry(for rawKey: String) -> ProviderCatalogEntry? {
+    static func entry(for rawKey: String) -> ProviderCatalogEntry? {
         entriesByKey[normalizeProviderKey(rawKey)]
     }
+}
 
+public extension ProviderCatalog {
     /// Returns `true` when `rawKey` normalizes to any built-in, catalog, or mapped API provider key
     /// that must not be shadowed by a user-defined `CustomProviderEntry`.
-    public static func isReservedProviderKey(_ rawKey: String) -> Bool {
+    static func isReservedProviderKey(_ rawKey: String) -> Bool {
         let key = normalizeProviderKey(rawKey)
         guard !key.isEmpty else { return false }
         return entry(for: key) != nil
@@ -207,7 +240,7 @@ public enum ProviderCatalog {
             || ProviderCredentialRegistry.extraProviderEnvironmentVariables[key] != nil
     }
 
-    public static func normalizeProviderKey(_ raw: String) -> String {
+    static func normalizeProviderKey(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !trimmed.isEmpty else { return "" }
         let canonical = SubscriptionAttribution.canonicalKey(for: trimmed)
@@ -222,7 +255,7 @@ public enum ProviderCatalog {
     }
 
     /// Generates a stable, unique Keychain-safe key for a custom provider display name.
-    public static func slugKey(for displayName: String, existingKeys: Set<String>) -> String {
+    static func slugKey(for displayName: String, existingKeys: Set<String>) -> String {
         let lowered = displayName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         var slug = ""
         var previousWasDash = false
@@ -256,7 +289,7 @@ public enum ProviderCatalog {
         return candidate
     }
 
-    public static func matches(
+    static func matches(
         _ entry: ProviderCatalogEntry,
         query rawQuery: String,
         chinese: Bool = prefersChinese
@@ -271,7 +304,7 @@ public enum ProviderCatalog {
         return candidates.contains { $0.lowercased().contains(needle) }
     }
 
-    public static func hasExactMatch(
+    static func hasExactMatch(
         query rawQuery: String,
         customProviders: [CustomProviderEntry] = [],
         chinese: Bool = prefersChinese
@@ -292,12 +325,12 @@ public enum ProviderCatalog {
         }
     }
 
-    public static func iconClientID(for rawKey: String) -> String {
+    static func iconClientID(for rawKey: String) -> String {
         let key = normalizeProviderKey(rawKey)
         return entriesByKey[key]?.iconClientID ?? key
     }
 
-    public static func displayName(
+    static func displayName(
         for rawKey: String,
         customProviders: [CustomProviderEntry] = [],
         chinese: Bool = prefersChinese
