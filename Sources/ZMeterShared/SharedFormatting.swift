@@ -40,29 +40,48 @@ public enum SharedPlanFormatter {
 
 public enum SharedDateFormatter {
     /// Resolves the formatting locale. When an explicit `locale` is provided it is used directly;
-    /// otherwise `currentLocale` is preserved whenever its language matches `chinese` so macOS
-    /// 12-hour/24-hour and regional preferences remain intact, falling back to `zh_Hans_CN` or
-    /// `en_US` when `ZMETER_LANG` or a caller explicitly overrides the display language.
+    /// otherwise `currentLocale` is preserved whenever its base language matches `language` so macOS
+    /// 12-hour/24-hour and regional preferences remain intact, falling back to the language's default
+    /// locale identifier when `ZMETER_LANG` or a caller explicitly overrides the display language.
     public static func resolvedLocale(
-        chinese: Bool = prefersChinese,
+        language: AppLanguageCode,
         locale: Locale? = nil,
         currentLocale: Locale = .autoupdatingCurrent
     ) -> Locale {
         if let locale {
             return locale
         }
-        let currentIsChinese = currentLocale.identifier.lowercased().hasPrefix("zh")
-        if chinese == currentIsChinese {
+        let normalizedCurrent = currentLocale.identifier
+            .replacingOccurrences(of: "_", with: "-")
+            .lowercased()
+        let currentBase = normalizedCurrent.split(separator: "-").first.map(String.init) ?? ""
+        if currentBase == language.baseLanguageCode {
             return currentLocale
         }
-        return Locale(identifier: chinese ? "zh_Hans_CN" : "en_US")
+        return Locale(identifier: language.defaultLocaleIdentifier)
+    }
+
+    public static func resolvedLocale(
+        chinese: Bool? = nil,
+        locale: Locale? = nil,
+        currentLocale: Locale = .autoupdatingCurrent
+    ) -> Locale {
+        let language = resolvedLanguage(chinese: chinese)
+        return resolvedLocale(language: language, locale: locale, currentLocale: currentLocale)
+    }
+
+    static func resolvedLanguage(chinese: Bool?) -> AppLanguageCode {
+        if let chinese {
+            return chinese ? .zhHans : .en
+        }
+        return AppLanguage.activeLanguage()
     }
 
     public static func timeOfDay(
         for date: Date,
         calendar: Calendar = .current,
         locale: Locale? = nil,
-        chinese: Bool = prefersChinese
+        chinese: Bool? = nil
     ) -> String {
         format(
             date,
@@ -79,7 +98,7 @@ public enum SharedDateFormatter {
         now: Date = Date(),
         calendar: Calendar = .current,
         locale: Locale? = nil,
-        chinese: Bool = prefersChinese
+        chinese: Bool? = nil
     ) -> String {
         let template = calendar.isDate(date, inSameDayAs: now) ? "jm" : "MMMd"
         return format(
@@ -95,7 +114,7 @@ public enum SharedDateFormatter {
         for date: Date,
         calendar: Calendar = .current,
         locale: Locale? = nil,
-        chinese: Bool = prefersChinese
+        chinese: Bool? = nil
     ) -> String {
         format(
             date,
@@ -233,7 +252,7 @@ public enum WidgetResetFormatter {
         now: Date = Date(),
         calendar: Calendar = .current,
         locale: Locale? = nil,
-        chinese: Bool = prefersChinese
+        chinese: Bool? = nil
     ) -> String {
         SharedDateFormatter.shortResetStamp(
             for: date,
@@ -249,7 +268,7 @@ public enum WidgetResetFormatter {
         now: Date = Date(),
         calendar: Calendar = .current,
         locale: Locale? = nil,
-        chinese: Bool = prefersChinese,
+        chinese: Bool? = nil,
         style: ResetTimeDisplayStyle
     ) -> String {
         SharedDateFormatter.compactResetText(
@@ -267,7 +286,7 @@ public enum WidgetResetFormatter {
         now: Date = Date(),
         calendar: Calendar = .current,
         locale: Locale? = nil,
-        chinese: Bool = prefersChinese,
+        chinese: Bool? = nil,
         style: ResetTimeDisplayStyle = .clockTime
     ) -> String {
         if let label = SharedDateFormatter.resetsLabel(
@@ -283,9 +302,8 @@ public enum WidgetResetFormatter {
             return label
         }
         let stamp = shortStamp(for: date, now: now, calendar: calendar, locale: locale, chinese: chinese)
-        return chinese
-            ? "\(stamp) \(L("Resets", chinese: true))"
-            : "\(L("Resets", chinese: false)) \(stamp)"
+        let language = SharedDateFormatter.resolvedLanguage(chinese: chinese)
+        return String(format: L("Resets %@", language: language), stamp)
     }
 
     public static func nextResetDate(for quota: ProviderQuota, after now: Date = Date()) -> Date? {

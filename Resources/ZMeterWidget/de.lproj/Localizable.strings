@@ -1,0 +1,6 @@
+"Provider" = "Anbieter";
+"Follow Menu Bar" = "Menüleiste folgen";
+"Configure ZMeter Widget" = "ZMeter-Widget konfigurieren";
+"Pin a specific AI provider to this widget, or follow your menu bar selection." = "Hefte einen bestimmten KI-Anbieter an dieses Widget an oder folge der Auswahl in der Menüleiste.";
+"Refresh ZMeter Quotas" = "ZMeter-Kontingente aktualisieren";
+"Signals the running ZMeter app to refresh quota data silently in the background." = "Weist die laufende ZMeter-App an, Kontingentdaten still im Hintergrund zu aktualisieren.";

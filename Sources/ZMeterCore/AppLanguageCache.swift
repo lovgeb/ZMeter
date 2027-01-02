@@ -5,15 +5,14 @@ import Foundation
     import Glibc
 #endif
 
-/// Thread-safe cache for the active process language preference, reading
-/// `ZMETER_LANG` via `getenv` on cache miss and invalidating on system locale
-/// changes.
+/// Thread-safe cache for the active process language, reading `ZMETER_LANG` via
+/// `getenv` on cache miss and invalidating on system locale changes.
 final class AppLanguageCache: @unchecked Sendable {
     static let shared = AppLanguageCache()
 
     private let lock = NSLock()
     private var userPreference: AppLanguagePreference = .system
-    private var cachedPrefersChinese: Bool?
+    private var cachedLanguage: AppLanguageCode?
     private var resolutions = 0
     private var localeObserver: NSObjectProtocol?
 
@@ -36,7 +35,7 @@ final class AppLanguageCache: @unchecked Sendable {
     var isCached: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return cachedPrefersChinese != nil
+        return cachedLanguage != nil
     }
 
     var resolutionCount: Int {
@@ -48,7 +47,7 @@ final class AppLanguageCache: @unchecked Sendable {
     func invalidate() {
         lock.lock()
         defer { lock.unlock() }
-        cachedPrefersChinese = nil
+        cachedLanguage = nil
     }
 
     func setUserPreference(_ preference: AppLanguagePreference) {
@@ -56,44 +55,49 @@ final class AppLanguageCache: @unchecked Sendable {
         defer { lock.unlock() }
         guard userPreference != preference else { return }
         userPreference = preference
-        cachedPrefersChinese = nil
+        cachedLanguage = nil
     }
 
-    func prefersChinese() -> Bool {
+    func activeLanguage() -> AppLanguageCode {
         lock.lock()
-        if let cached = cachedPrefersChinese {
+        if let cached = cachedLanguage {
             lock.unlock()
             return cached
         }
         let preference = userPreference
         let resolved = Self.resolveFromCurrentProcess(preference: preference)
-        cachedPrefersChinese = resolved
+        cachedLanguage = resolved
         resolutions += 1
         lock.unlock()
         return resolved
     }
 
+    func prefersChinese() -> Bool {
+        activeLanguage().isChinese
+    }
+
     static var hasEnvironmentOverride: Bool {
         let envOverride = getenv("ZMETER_LANG").map { String(cString: $0) }
-        return parseOverride(envOverride) != nil
+        return parseLanguageOverride(envOverride) != nil
+    }
+
+    static func parseLanguageOverride(_ rawValue: String?) -> AppLanguageCode? {
+        guard let rawValue else { return nil }
+        return AppLanguageCode.resolve(from: rawValue)
     }
 
     static func parseOverride(_ rawValue: String?) -> Bool? {
-        let trimmed = rawValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard let override = trimmed, !override.isEmpty else { return nil }
-        if override.hasPrefix("en") { return false }
-        if override.hasPrefix("zh") { return true }
-        return nil
+        parseLanguageOverride(rawValue)?.isChinese
     }
 
-    private static func resolveFromCurrentProcess(preference: AppLanguagePreference) -> Bool {
+    private static func resolveFromCurrentProcess(preference: AppLanguagePreference) -> AppLanguageCode {
         let envOverride = getenv("ZMETER_LANG").map { String(cString: $0) }
-        if let override = parseOverride(envOverride) {
+        if let override = parseLanguageOverride(envOverride) {
             return override
         }
-        if let userOverride = preference.prefersChineseOverride {
+        if let userOverride = preference.languageCode {
             return userOverride
         }
-        return Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
+        return AppLanguageCode.resolveBestMatch(from: Locale.preferredLanguages)
     }
 }

@@ -50,6 +50,9 @@ targets:
     sources:
       - path: Sources/ZMeterWidget
       - path: Resources/ZMeterWidget
+      - path: Sources/ZMeterCore/Resources
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: ZMeterCore
       - target: ZMeterShared
@@ -70,6 +73,8 @@ targets:
     platform: macOS
     sources:
       - path: Sources/ZMeter
+      - path: Sources/ZMeterCore/Resources
+      - path: Resources/AppLocalization
       - path: Resources/AppIcon.icns
         buildPhase: resources
       - path: Resources/icons

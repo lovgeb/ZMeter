@@ -1,0 +1,6 @@
+"Provider" = "プロバイダー";
+"Follow Menu Bar" = "メニューバーに追従";
+"Configure ZMeter Widget" = "ZMeter ウィジェットを設定";
+"Pin a specific AI provider to this widget, or follow your menu bar selection." = "特定の AI プロバイダーをこのウィジェットに固定するか、メニューバーの選択に追従します。";
+"Refresh ZMeter Quotas" = "ZMeter クォータを更新";
+"Signals the running ZMeter app to refresh quota data silently in the background." = "実行中の ZMeter アプリにバックグラウンドでクォータデータを静かに更新するよう通知します。";

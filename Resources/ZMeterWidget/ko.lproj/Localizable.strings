@@ -1,0 +1,6 @@
+"Provider" = "제공업체";
+"Follow Menu Bar" = "메뉴 막대 따르기";
+"Configure ZMeter Widget" = "ZMeter 위젯 구성";
+"Pin a specific AI provider to this widget, or follow your menu bar selection." = "이 위젯에 특정 AI 제공업체를 고정하거나 메뉴 막대 선택을 따릅니다.";
+"Refresh ZMeter Quotas" = "ZMeter 할당량 새로고침";
+"Signals the running ZMeter app to refresh quota data silently in the background." = "실행 중인 ZMeter 앱에 백그라운드에서 할당량 데이터를 조용히 새로고침하도록 신호를 보냅니다.";

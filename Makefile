@@ -14,7 +14,7 @@ ZIP := .build/$(APP_NAME).app.zip
 CHECKSUMS := .build/SHA256SUMS.txt
 BASE_REF ?=
 
-.PHONY: all build test check-version bundle xcodeproj bundle-widget dist checksum run clean lint lint-baseline lint-baseline-check lint-baseline-ratchet format format-check install-hooks
+.PHONY: all build test check-version check-localization bundle xcodeproj bundle-widget dist checksum run clean lint lint-baseline lint-baseline-check lint-baseline-ratchet format format-check install-hooks
 
 all: bundle
 
@@ -26,6 +26,9 @@ test:
 
 check-version:
 	python3 scripts/check-version.py
+
+check-localization:
+	python3 scripts/check-localization.py
 
 xcodeproj:
 	@command -v xcodegen >/dev/null 2>&1 || { \

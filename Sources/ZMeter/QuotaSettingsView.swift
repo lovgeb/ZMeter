@@ -543,21 +543,21 @@ struct QuotaSettingsView: View {
         .hoverRowHighlight()
     }
 
+    /// Language picker row synced across the main app and WidgetKit extension.
     private func languageSection() -> some View {
-        SettingsMenuPickerRow(
+        SettingsLanguagePickerRow(
             title: L("Language"),
+            subtitle: AppLanguage.hasEnvironmentOverride
+                ? L("Overridden by ZMETER_LANG environment variable")
+                : L("App & Widget synced · 8 languages"),
             selection: Binding(
                 get: { store.quotaSettings.appLanguage },
                 set: { store.setAppLanguage($0) }
             ),
-            footnote: AppLanguage.hasEnvironmentOverride
-                ? L("Overridden by ZMETER_LANG environment variable")
-                : nil
-        ) {
-            ForEach(AppLanguagePreference.allCases) { option in
-                Text(option.displayTitle()).tag(option)
-            }
-        }
+            isOverridden: AppLanguage.hasEnvironmentOverride,
+            detectedSystemLanguage: AppLanguage.resolvedSystemLanguage(),
+            activeLanguage: AppLanguage.activeLanguage()
+        )
     }
 
     private func refreshCadenceSection() -> some View {

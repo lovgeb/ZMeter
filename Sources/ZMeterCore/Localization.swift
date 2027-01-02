@@ -3,6 +3,38 @@ import Foundation
 /// Resolves active UI language dynamically from `ZMETER_LANG` override,
 /// persisted `AppLanguagePreference`, or current `Locale.preferredLanguages`.
 public enum AppLanguage {
+    public static func activeLanguage() -> AppLanguageCode {
+        AppLanguageCache.shared.activeLanguage()
+    }
+
+    public static func activeLanguage(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        preferredLanguages: [String] = Locale.preferredLanguages,
+        preference: AppLanguagePreference = .system
+    ) -> AppLanguageCode {
+        if let override = AppLanguageCache.parseLanguageOverride(environment["ZMETER_LANG"]) {
+            return override
+        }
+        if let userOverride = preference.languageCode {
+            return userOverride
+        }
+        return AppLanguageCode.resolveBestMatch(from: preferredLanguages)
+    }
+
+    public static func resolvedSystemLanguage(
+        preferredLanguages: [String] = Locale.preferredLanguages
+    ) -> AppLanguageCode {
+        AppLanguageCode.resolveBestMatch(from: preferredLanguages)
+    }
+
+    public static func isCJKScript() -> Bool {
+        activeLanguage().isCJK
+    }
+
+    public static func currentLocale() -> Locale {
+        Locale(identifier: activeLanguage().defaultLocaleIdentifier)
+    }
+
     public static func prefersChinese() -> Bool {
         AppLanguageCache.shared.prefersChinese()
     }
@@ -12,13 +44,11 @@ public enum AppLanguage {
         preferredLanguages: [String] = Locale.preferredLanguages,
         preference: AppLanguagePreference = .system
     ) -> Bool {
-        if let override = AppLanguageCache.parseOverride(environment["ZMETER_LANG"]) {
-            return override
-        }
-        if let userOverride = preference.prefersChineseOverride {
-            return userOverride
-        }
-        return preferredLanguages.first?.lowercased().hasPrefix("zh") == true
+        activeLanguage(
+            environment: environment,
+            preferredLanguages: preferredLanguages,
+            preference: preference
+        ).isChinese
     }
 
     public static func setUserPreference(_ preference: AppLanguagePreference) {
@@ -34,942 +64,161 @@ public enum AppLanguage {
     }
 }
 
-/// Minimal localization: Chinese UI when the system's preferred language is
-/// Chinese, English otherwise. `L(_:)` translates a fixed English key.
-/// `ZMETER_LANG=en|zh` overrides for deterministic visual verification.
+/// Active Chinese preference shorthand preserved for backward compatibility.
 public var prefersChinese: Bool {
     AppLanguage.prefersChinese()
 }
 
-/// Exposes localization maps for verification and glossary consistency checks.
+/// Bundle-backed `.lproj` localization catalog supporting all eight bundled locales.
 public enum LocalizationCatalog {
+    private final class BundleToken {}
+
+    private static let missingSentinel = "__ZMETER_MISSING_LOCALIZATION_KEY__"
+    private static let bundleCacheLock = NSLock()
+    private static var cachedBundles: [AppLanguageCode: Bundle] = [:]
+
+    /// All supported locales bundled in `.lproj` catalogs.
+    public static var supportedLanguages: [AppLanguageCode] {
+        AppLanguageCode.allCases
+    }
+
+    /// Resolves the `.lproj` `Bundle` for `language` across SwiftPM, app bundle,
+    /// widget extension bundle, and unit test targets.
+    public static func bundle(for language: AppLanguageCode) -> Bundle? {
+        bundleCacheLock.lock()
+        if let cached = cachedBundles[language] {
+            bundleCacheLock.unlock()
+            return cached
+        }
+        bundleCacheLock.unlock()
+
+        let resolved = locateLanguageBundle(for: language)
+        if let resolved {
+            bundleCacheLock.lock()
+            cachedBundles[language] = resolved
+            bundleCacheLock.unlock()
+        }
+        return resolved
+    }
+
+    /// Looks up `key` in `language`'s `.lproj` catalog, falling back to `en.lproj` and then `key`.
+    public static func localizedString(forKey key: String, language: AppLanguageCode) -> String {
+        if let bundle = bundle(for: language) {
+            let localized = bundle.localizedString(forKey: key, value: missingSentinel, table: "Localizable")
+            if localized != missingSentinel {
+                return localized
+            }
+        }
+        if language != .en, let englishBundle = bundle(for: .en) {
+            let fallback = englishBundle.localizedString(forKey: key, value: missingSentinel, table: "Localizable")
+            if fallback != missingSentinel {
+                return fallback
+            }
+        }
+        return key
+    }
+
+    /// Formats a pluralized string using CLDR rules from `Localizable.stringsdict`.
+    public static func localizedPlural(
+        forKey key: String,
+        count: Int,
+        language: AppLanguageCode = AppLanguage.activeLanguage()
+    ) -> String {
+        let format = localizedString(forKey: key, language: language)
+        let locale = Locale(identifier: language.defaultLocaleIdentifier)
+        return String(format: format, locale: locale, count)
+    }
+
+    /// Loads the raw `Localizable.strings` dictionary for `language` (for parity and glossary tests).
+    public static func stringsTable(for language: AppLanguageCode) -> [String: String] {
+        guard let bundle = bundle(for: language),
+              let url = bundle.url(forResource: "Localizable", withExtension: "strings"),
+              let dict = NSDictionary(contentsOf: url) as? [String: String]
+        else {
+            return [:]
+        }
+        return dict
+    }
+
+    /// Exposes Simplified Chinese translations for verification and glossary consistency checks.
     public static var chineseTranslations: [String: String] {
-        zhMap.merging(diagnosticsZhMap) { _, new in new }
+        stringsTable(for: .zhHans)
+    }
+
+    private static func locateLanguageBundle(for language: AppLanguageCode) -> Bundle? {
+        let code = language.rawValue
+
+        #if SWIFT_PACKAGE
+            if let path = Bundle.module.path(forResource: code, ofType: "lproj"),
+               let bundle = Bundle(path: path)
+            {
+                return bundle
+            }
+        #endif
+
+        // Widget extension embeds core `.lproj` catalogs under `Resources/<locale>.lproj`
+        // to avoid colliding with widget-specific AppIntents `Localizable.strings`.
+        if let path = Bundle.main.path(forResource: code, ofType: "lproj", inDirectory: "Resources"),
+           let bundle = Bundle(path: path)
+        {
+            return bundle
+        }
+
+        if let path = Bundle.main.path(forResource: code, ofType: "lproj"),
+           let bundle = Bundle(path: path)
+        {
+            return bundle
+        }
+
+        let tokenBundle = Bundle(for: BundleToken.self)
+        if let path = tokenBundle.path(forResource: code, ofType: "lproj"),
+           let bundle = Bundle(path: path)
+        {
+            return bundle
+        }
+
+        for candidate in Bundle.allBundles {
+            if let path = candidate.path(forResource: code, ofType: "lproj", inDirectory: "Resources"),
+               let bundle = Bundle(path: path)
+            {
+                return bundle
+            }
+            if let path = candidate.path(forResource: code, ofType: "lproj"),
+               let bundle = Bundle(path: path),
+               bundle.url(forResource: "Localizable", withExtension: "strings") != nil
+            {
+                return bundle
+            }
+        }
+        return nil
     }
 }
 
-public func L(_ en: String) -> String {
-    L(en, chinese: prefersChinese)
+/// Translates `key` using the active `.lproj` bundle. Preserves the `L(_:)` signature
+/// across all call sites.
+// swiftlint:disable:next identifier_name
+public func L(_ key: String) -> String {
+    LocalizationCatalog.localizedString(forKey: key, language: AppLanguage.activeLanguage())
 }
 
-public func L(_ en: String, chinese: Bool) -> String {
-    if chinese {
-        return zhMap[en] ?? diagnosticsZhMap[en] ?? enMap[en] ?? en
-    }
-    return enMap[en] ?? en
+/// Translates `key` using a specific `AppLanguageCode`.
+// swiftlint:disable:next identifier_name
+public func L(_ key: String, language: AppLanguageCode) -> String {
+    LocalizationCatalog.localizedString(forKey: key, language: language)
 }
 
-/// English display overrides for keys that carry disambiguation suffixes.
-private let enMap: [String: String] = [
-    "Week (tab)": "Week",
-    "Month (tab)": "Month",
-    "cacheW (legend)": "cache write",
-    "reason (legend)": "reasoning",
-    "other (legend)": "other",
-    "subscriptions (kpi)": "subscriptions",
-    "Rings legend": "Outer: 5h left · Inner: weekly left",
-    "Rings rainbow legend": "Outer: 5h left · Inner: 7-day rainbow (remaining)",
-    "Rings progressive legend": "Outer: 5h left · +1 color per 1/7 left",
-    "Bars legend": "Left: 5h left · Right: weekly left",
-    "Rings used legend": "Outer: 5h used · Inner: weekly used",
-    "Rings rainbow used legend": "Outer: 5h used · Inner: 7-day rainbow (used)",
-    "Rings progressive used legend": "Outer: 5h used · +1 color per 1/7 used (7 = 100%)",
-    "Bars used legend": "Left: 5h used · Right: weekly used",
-    "Readout percent": "%",
-    "Readout reset": "Reset",
-    "Readout percent and reset": "% · Reset",
-    "Readout spend": "Spend",
-    "Readout icon only": "Icon",
-    "Classic rings short": "Classic",
-    "Mixed styles legend": "Custom per provider",
-    "Hover or select model for cache/in/out": "Hover or select model for cache / in / out",
-    "Hover or select a node or flow for cache/in/out": "Hover or select a node or flow for cache / in / out",
-    "Pin token breakdown": "Select to pin token breakdown",
-    "Unpin token breakdown": "Select to unpin token breakdown",
-    "Pin flow details": "Select to pin flow details",
-    "Unpin flow details": "Select to unpin flow details",
-    "Return to pinned node": "Select to return to pinned node",
-    "Filter by agent": "Select to filter by agent",
-    "Clear agent filter": "Select to clear agent filter",
-    "Color bars short": "Color Bars",
-    "Monochrome bars short": "Mono Bars",
-    "Saved (cost)": "Saved",
-    "Off (schedule)": "Off",
-    "Layout merged": "Merged",
-    "Layout stacked": "Stacked",
-    "Layout separate": "Separate"
-]
+/// Translates `key` in Simplified Chinese (`true`) or English (`false`).
+// swiftlint:disable:next identifier_name
+public func L(_ key: String, chinese: Bool) -> String {
+    LocalizationCatalog.localizedString(forKey: key, language: chinese ? .zhHans : .en)
+}
 
-private let baseZhMap: [String: String] = [
-    "in": "输入",
-    "out": "输出",
-    "cache": "缓存",
-    "msgs": "条消息",
-    "total tokens": "总 token",
-    "active days": "活跃天数",
-    "cacheW (legend)": "缓存写",
-    "reason (legend)": "推理",
-    "Week": "本周",
-    "Month": "本月",
-    "Scanning agent sessions…": "正在扫描 Agent 会话…",
-    "Launch at Login": "登录时启动",
-    "Language": "语言",
-    "System": "跟随系统",
-    "Overridden by ZMETER_LANG environment variable": "当前由 ZMETER_LANG 环境变量覆盖",
-    "Refresh": "刷新频率",
-    "Auto": "自动",
-    "1 min": "1 分钟",
-    "5 min": "5 分钟",
-    "15 min": "15 分钟",
-    "30 min": "30 分钟",
-    "Manual": "手动",
-    "Refresh Now": "立即刷新",
-    "Open TUI in Terminal": "在终端打开 TUI",
-    "Quit ZMeter": "退出 ZMeter",
-    "resets": "重置",
-    "today": "今日",
-    "Model": "模型",
-    "tok": "token",
-    "all": "累计",
-    "WORKING NOW": "正在工作",
-    "All agents idle": "所有 Agent 空闲",
-    "this hour": "本小时",
-    "Export reports": "导出报表（图片 / CSV / JSON）",
-    "Monthly image": "月度图片报表",
-    "Yearly image": "年度图片报表",
-    "Copy image": "复制图片到剪贴板",
-    "Copy PNG": "复制 PNG",
-    "CSV detail": "CSV 明细表",
-    "JSON data": "JSON 数据",
-    "All months": "全部月份",
-    "All years": "全部年份",
-    "Monthly usage report": "月度用量报表",
-    "Yearly usage report": "年度用量报表",
-    "generated at": "生成于",
-    "Daily tokens by agent": "每日 Token · 按 Agent",
-    "Monthly tokens by agent": "每月 Token · 按 Agent",
-    "Agent detail": "Agent 明细",
-    "Model detail": "模型明细",
-    "Agent": "Agent",
-    "peak": "峰值",
-    "msgs (partial)": "条消息（部分来源）",
-    "top agent": "主用 Agent",
-    "token share": "Token 占比",
-    "SUBSCRIPTIONS": "订阅费用",
-    "Subscriptions": "订阅费用",
-    "Subscription": "订阅",
-    "Edit": "编辑",
-    "Agent name": "Agent 名称",
-    "Rental income": "出租收益",
-    "Waiting for first refresh…": "等待首次刷新…",
-    "Retry": "重试",
-    "Dismiss": "关闭",
-    "Remove": "移除",
-    "Delete": "删除",
-    "Export failed": "导出失败",
-    "Saved": "已保存",
-    "Copied %@ to clipboard": "已复制 %@ 到剪贴板",
-    "Reveal in Finder": "在 Finder 中显示",
-    "Other": "其他",
-    "Day": "日",
-    "Week (tab)": "周",
-    "Month (tab)": "月",
-    "Year": "年",
-    "BY MODEL": "按模型",
-    "BY AGENT": "按 Agent",
-    "BY PROJECT": "按项目",
-    "%d project": "%d 个项目",
-    "%d projects": "%d 个项目",
-    "Other (%d)": "其他 (%d)",
-    "USAGE FLOW": "用量流向",
-    "Agents": "Agent",
-    "Models": "模型",
-    "Unattributed": "未归属",
-    "Today": "今日",
-    "All": "全部",
-    "No usage in this period": "该周期暂无用量",
-    "Tracked share": "订阅覆盖",
-    "Untracked": "未归类/其他",
-    "covered": "已覆盖",
-    "Contributing agents": "归属 Agent",
-    "vs yest": "较昨日",
-    "vs prev day": "较前日",
-    "vs last wk": "较上周",
-    "vs last mo": "较上月",
-    "vs last yr": "较去年",
-    "vs prev wk": "较前周",
-    "vs prev mo": "较前月",
-    "vs prev yr": "较前年",
-    "Prev day": "前日",
-    "Previous period": "上一周期",
-    "Next period": "下一周期",
-    "Jump to current period": "点击返回本期",
-    "No subscriptions in this period": "该周期暂无订阅费用",
-    "Unused in this period": "该周期未使用",
-    "No usage in period": "该周期无用量",
-    "Set subscriptions per agent": "点击设置各 Agent 订阅 / 出租费用",
-    "Start date": "订阅/出租时间",
-    "Cycle": "周期",
-    "Pick date": "选择日期",
-    "Period total": "本期合计",
-    "active": "活跃",
-    "Net income": "净收益",
-    "other (legend)": "其他",
-    "subscriptions (kpi)": "订阅费用",
-    "MENU BAR": "状态栏显示",
-    "Color bars short": "双柱·彩色",
-    "Monochrome bars short": "双柱·单色",
-    "Bars · Color": "双柱 · 彩色",
-    "Bars · Classic": "双柱 · 单色",
-    "Unavailable": "暂未获取到",
-    "Max 3": "最多 3 家",
-    "Keep 1–3 providers in menu bar": "状态栏至少保留 1 家、最多 3 家",
-    "No 5h/weekly quota detected": "暂未检测到 5 小时 / 周配额",
-    "live quota unavailable": "暂无实时配额",
-    "Move up": "上移",
-    "Move down": "下移",
-    "Rings legend": "外环 5 小时剩余 · 内环 周剩余",
-    "Rings rainbow legend": "外环 5h 剩余 · 内环彩虹七段（亮剩余）",
-    "Rings progressive legend": "外环 5h 剩余 · 每剩 1/7 亮一色",
-    "Bars legend": "左条 5 小时剩余 · 右条 周剩余",
-    "Rings used legend": "外环 5 小时已用 · 内环 周已用",
-    "Rings rainbow used legend": "外环 5h 已用 · 内环彩虹七段（亮已用）",
-    "Rings progressive used legend": "外环 5h 已用 · 每用 1/7 亮一色，集齐 7 色用尽",
-    "Bars used legend": "左条 5 小时已用 · 右条 周已用",
-    "Readout": "数值显示",
-    "Readout percent": "%",
-    "Readout reset": "重置",
-    "Readout percent and reset": "%·重置",
-    "Readout icon only": "仅图标",
-    "Reset time": "重置时间",
-    "Countdown": "倒计时",
-    "Clock": "时间点",
-    "Both": "两者",
-    "Applies to menu bar, popover, and widgets": "应用于状态栏、弹窗和小组件",
-    "Quota": "配额口径",
-    "Remaining": "剩余",
-    "Used": "已用",
-    "Segmented": "彩虹七段",
-    "Progressive": "七色累加",
-    "Classic": "单色",
-    "Classic rings short": "单色双环",
-    "Rings · Segmented": "双环 · 彩虹七段",
-    "Rings · Progressive": "双环 · 七色累加",
-    "Rings · Classic": "双环 · 单色",
-    "Mixed styles legend": "已按跟踪对象分别设置",
-    "Settings": "设置",
-    "Settings…": "设置…",
-    "Back": "返回",
-    "POPOVER HEADER": "弹窗顶部栏",
-    "Menu bar": "状态栏",
-    "Popover header": "弹窗顶部栏",
-    "No usage today": "今日暂无用量",
-    "Daily avg": "日均",
-    "Peak": "峰值",
-    "unused": "未使用",
-    "Last refreshed": "上次刷新",
-    "Click to inspect in By Agent": "点击在按 Agent 中查看",
-    "Yesterday": "昨日",
-    "30D avg": "30天日均",
-    "30D peak": "30天峰值",
-    "Top model": "主力模型",
-    "Hover or select model for cache/in/out": "悬停或选择模型查看缓存 / 输入 / 输出",
-    "Hover or select a node or flow for cache/in/out": "悬停或选择节点或流向查看缓存 / 输入 / 输出",
-    "Unpin": "取消固定",
-    "Pinned": "已固定",
-    "of total": "占总计",
-    "Press Esc to unpin": "按 Esc 取消固定",
-    "Pin token breakdown": "选择以固定 Token 构成",
-    "Unpin token breakdown": "选择以取消固定 Token 构成",
-    "Pin flow details": "选择以固定流向详情",
-    "Unpin flow details": "选择以取消固定流向详情",
-    "Return to pinned node": "选择以返回已固定节点",
-    "Filter by agent": "选择以按 Agent 筛选",
-    "Clear agent filter": "选择以清除 Agent 筛选",
-    "Mon": "周一",
-    "Wed": "周三",
-    "Fri": "周五",
-    "Click cell to record": "点击格子记一笔",
-    "Annual ledger heatmap": "年度记账热力图",
-    "Rental": "出租",
-    "Mixed": "混合",
-    "Subscription expense": "订阅支出",
-    "Net total": "净支出",
-    "Total cost": "费用总计",
-    "Per-agent cost summary": "按 Agent 费用汇总",
-    "Entries": "笔数",
-    "Ledger entries": "账本明细",
-    "Date": "日期",
-    "Type": "类型",
-    "Amount": "金额",
-    "Undated": "未设日期",
-    "Add subscription / rental": "添加订阅 / 出租收益",
-    "Quick record": "快速记账",
-    "Hide records": "收起记录",
-    "All records": "全部记录",
-    "View": "查看",
-    "Add entry": "记一笔",
-    "No entries": "暂无记录",
-    "Click a cell to view or record": "点击热力图格子查看明细或记账",
-    "No entries on this day": "当日暂无订阅或出租记录",
-    "Custom agent…": "自定义 Agent…",
-    "Apply": "确定",
-    "Invalid date": "日期格式无效",
-    "Invalid amount": "金额无效",
-    "Enter agent name": "请输入 Agent 名称",
-    "Update entry": "更新记录",
-    "Record entry": "新增记录",
-    "Cancel": "取消",
-    "Save": "保存",
-    "Subscription ledger": "订阅费用账本",
-    "ZMeter · Subscription Ledger": "ZMeter · 订阅费用账本",
-    "Open Ledger": "打开账本",
-    "Open annual subscription ledger window": "打开年度订阅费用账本窗口",
-    "Export PNG": "导出 PNG",
-    "Export CSV": "导出 CSV",
-    "No recorded usage in available periods": "可用周期内暂无用量记录",
-    "Cost heatmap image (PNG)": "费用热力图图片 (PNG)",
-    "Cost table (CSV)": "费用明细表格 (CSV)",
-    "Click to view Subscriptions": "点击查看订阅费用",
-    "Running hot": "消耗过快",
-    "On track": "节奏平稳",
-    "Room to spare": "余量充足",
-    "Lasts until reset": "可持续至重置",
-    "Depleted": "已用尽",
-    "Resets": "重置",
-    "left": "剩余",
-    "SETUP REQUIRED": "需要配置",
-    "tokscale CLI": "tokscale CLI",
-    "Not found": "未找到",
-    "Ready": "已就绪",
-    "Copy": "复制",
-    "Copied": "已复制",
-    "Install in Terminal": "在终端安装",
-    "Run in Terminal": "在终端运行",
-    "Choose Binary…": "选择程序…",
-    "Choose tokscale Binary": "选择 tokscale 可执行文件",
-    "Re-check": "重新检测",
-    "Selected file is not executable": "所选文件不可执行",
-    "PROVIDERS & KEYS": "服务商与密钥",
-    "Z.ai / Zhipu GLM": "Z.ai / 智谱 GLM",
-    "Keychain": "钥匙串",
-    "Environment": "环境变量",
-    "Local Config": "本地配置",
-    "Not configured": "未配置",
-    "Enter GLM or Z.ai API key": "输入 GLM 或 Z.ai API Key",
-    "Saved in Keychain — enter to replace": "已存钥匙串 — 输入以替换",
-    "Save & Test": "保存并测试",
-    "Testing…": "测试中…",
-    "Clear": "清除",
-    "Failed to save API key to Keychain": "保存到 macOS 钥匙串失败",
-    "Connected — live quota updated": "已连接 — 实时配额已更新",
-    "Key saved — no Z.ai quota returned yet": "已保存 — 暂未返回 Z.ai 配额",
-    "tokscale CLI not found — install it first": "未找到 tokscale CLI — 请先安装",
-    "Quota check returned unexpected output": "配额查询返回异常输出",
-    "Quota authentication failed — check your API key": "配额鉴权失败 — 请检查 API Key",
-    "Quota request timed out": "配额请求超时",
-    "Quota request rate limited": "配额请求频率受限",
-    "Quota check failed — verify your API key": "配额查询失败 — 请检查 API Key",
-    "Quota check failed": "配额查询失败",
-    "Quota stale": "配额已过期",
-    "Quota data may be outdated": "配额数据可能已过期",
-    "Usage refresh failed": "用量刷新失败",
-    "Open Log": "查看日志",
-    "Open Logs": "打开日志",
-    "Help": "帮助",
-    "Copy Diagnostics": "复制诊断信息",
-    "Troubleshooting Guide": "故障排查指南",
-    "CLI not found": "未找到 CLI",
-    "expired credentials": "凭据已过期",
-    "rate limited": "请求频率受限",
-    "timed out": "请求超时",
-    "command failed": "命令执行失败",
-    "invalid output": "输出解析失败",
-    "fetch error": "获取失败",
-    "Check CLI login or open logs for details": "请检查 CLI 登录状态或打开日志查看详情",
-    "Paid": "已付订阅",
-    "Est. API Value": "估算 API 价值",
-    "Est. API": "估算 API",
-    "USD API est.": "美元 API 估算",
-    "No API pricing": "暂无 API 估价",
-    "saved": "省",
-    "value": "价值",
-    "Break-even": "持平",
-    "Partial API pricing": "部分 API 估价",
-    "Credentials expired": "凭据已过期",
-    "5h": "5h",
-    "weekly": "周",
-    "tokscale CLI not found": "未找到 tokscale CLI",
-    "tokscale CLI not found — install with: npm install -g tokscale": "未找到 tokscale CLI — 请运行以下命令安装：npm install -g tokscale",
-    "Install tokscale so ZMeter can scan your local agent sessions.": "请先安装 tokscale，以便 ZMeter 扫描本地 Agent 会话。",
-    "Usage scan failed": "用量扫描失败",
-    "ZMeter could not read local agent sessions from tokscale.": "ZMeter 无法从 tokscale 读取本地 Agent 会话。",
-    "Usage scan timed out": "用量扫描超时",
-    "%@ timed out after %ds": "%@ 扫描超时（%d 秒）",
-    "%@ did not finish within %d seconds.": "%@ 在 %d 秒内未完成扫描。",
-    "tokscale exited with code %d": "tokscale 退出，错误码 %d",
-    "tokscale exited with code %d: %@": "tokscale 退出（错误码 %d）：%@",
-    "Unexpected scan output": "扫描返回格式异常",
-    "tokscale returned data that ZMeter could not parse.": "tokscale 返回了 ZMeter 无法解析的数据。",
-    "tokscale returned unexpected output": "tokscale 返回了非预期的输出",
-    "%@ output exceeded %@ limit": "%@ 输出超过 %@ 上限",
-    "%@ output exceeded the %@ safety limit.": "%@ 输出超过了 %@ 安全上限。",
-    "Quota check output exceeded safety limit": "配额查询输出超过安全上限",
-    "Launch at Login failed": "登录时启动设置失败",
-    "Enable Launch at Login": "启用登录启动",
-    "Disable Launch at Login": "停用登录启动",
-    "Launch at Login (Approval Required)": "登录时启动（需要批准）",
-    "Approval required in System Settings › Login Items": "需要在“系统设置 › 登录项”中批准",
-    "Open Login Items": "打开登录项",
-    "Technical details": "技术详情",
-    "Install command": "安装命令",
-    "Retry scan": "重新扫描",
-    "Scanning…": "正在扫描…",
-    "Refreshing…": "正在刷新…",
-    "No usage data yet": "暂无用量数据",
-    "Run a scan to inspect your local agent sessions.": "点击开始扫描以查看本地 Agent 会话用量。",
-    "Scan now": "立即扫描",
-    "Show details": "展开详情",
-    "Hide details": "收起详情",
-    "Tokens": "Token",
-    "Could not render the report image. Please try exporting again.": "无法渲染报表图片，请重试导出。",
-    "Could not encode the report image as PNG. Please try exporting again.": "无法将报表图片编码为 PNG，请重试导出。",
-    "Installed": "已安装",
-    "On": "开",
-    "Off": "关",
-    "Previous year": "上一年",
-    "Next year": "下一年",
-    "Opens popup menu": "打开弹出菜单",
-    "Select to record entry": "选择以记一笔",
-    "Select to view or record entries": "选择以查看或记录明细",
-    "All in menu bar": "均已在状态栏",
-    "None available": "暂无可补充项",
-    "All quota providers hidden": "已隐藏全部配额订阅",
-    "Hide": "隐藏",
-    "Stop tracking and hide": "停止跟踪并隐藏",
-    "Restore": "恢复",
-    "Restore all": "全部恢复",
-    "Show less": "收起更多",
-    "Collapse": "收起",
-    "Idle": "空闲",
-    "PORTABLE PREFERENCES": "便携偏好设置",
-    "Versioned JSON": "版本化 JSON",
-    "Excludes Keychain keys and local paths": "不含钥匙串密钥与本地路径",
-    "Export…": "导出…",
-    "Import…": "导入…",
-    "Exported to %@": "已导出至 %@",
-    "Imported from %@": "已从 %@ 导入",
-    "Import Portable Preferences": "导入便携偏好设置",
-    "Ready to import %@": "准备导入 %@",
-    "Subscriptions: %d in file (replaces %d current)": "订阅：文件中 %d 项（将替换当前 %d 项）",
-    "Subscriptions: %d in file": "订阅：文件中 %d 项",
-    "This file has no subscriptions and will clear your 1 saved plan. You can undo right after importing.":
-        "此文件不含订阅记录，将清空你已保存的 1 项订阅。导入后可立即撤销。",
-    "This file has no subscriptions and will clear your %d saved plans. You can undo right after importing.":
-        "此文件不含订阅记录，将清空你已保存的 %d 项订阅。导入后可立即撤销。",
-    "Apply Import": "应用导入",
-    "Undo": "撤销",
-    "Previous preferences restored": "已恢复之前的偏好设置",
-    "This file is empty. Choose a ZMeter preferences backup file.":
-        "所选文件为空，请选择 ZMeter 偏好设置备份文件。",
-    "This file isn’t valid JSON. Choose a ZMeter preferences backup file.":
-        "文件不是有效的 JSON 格式，请选择 ZMeter 偏好设置备份文件。",
-    "This file isn’t a valid ZMeter preferences backup.":
-        "此文件不是有效的 ZMeter 偏好设置备份。",
-    "This file contains unrecognized settings and couldn’t be imported.":
-        "此文件包含无法识别的设置项，无法导入。",
-    "This backup was created by a newer version of ZMeter and isn’t supported yet.":
-        "此备份由更新版本的 ZMeter 创建，当前版本暂不支持。",
-    "This backup version isn’t supported by this version of ZMeter.":
-        "当前版本的 ZMeter 不支持此备份版本。",
-    "This backup is incomplete and missing required preference data.":
-        "此备份文件不完整，缺少必需的偏好设置数据。",
-    "Some settings in this backup have an invalid format and couldn’t be imported.":
-        "此备份中的部分设置格式无效，无法导入。",
-    "The selected file couldn’t be found.": "找不到所选文件。",
-    "This file is too large to import (maximum %@).": "文件过大，无法导入（最大 %@）。",
-    "Couldn’t read the selected file. Check file permissions and try again.":
-        "无法读取所选文件，请检查文件权限后重试。",
-    "Couldn’t save the preferences file. Check folder permissions and try again.":
-        "无法保存偏好设置文件，请检查文件夹权限后重试。",
-    "Cost": "费用",
-    "Reset": "重置",
-    "ACCOUNT PROFILES": "多账号配置",
-    "Add Profile": "添加账号",
-    "Add another Claude, Codex, or Z.ai account to monitor side by side.": "添加额外的 Claude、Codex 或 Z.ai 账号并排监控。",
-    "Provider": "提供商",
-    "Profile label (e.g. Work)": "账号标签（如：工作）",
-    "Profile label": "账号标签",
-    "Enter Z.ai API key": "输入 Z.ai API 密钥",
-    "No folder selected": "未选择目录",
-    "Choose Folder…": "选择目录…",
-    "Choose Account Config Folder": "选择账号配置目录",
-    "Add": "添加",
-    "Paused": "已暂停",
-    "Rename": "重命名",
-    "Save Key": "保存密钥",
-    "Edit API Key": "编辑 API 密钥",
-    "Claude config folder": "Claude 配置目录",
-    "Codex config folder": "Codex 配置目录",
-    "Config folder": "配置目录",
-    "Deletes profile and Keychain key": "将删除账号与钥匙串密钥",
-    "Enter a profile label and valid credentials.": "请输入账号标签和有效凭据。",
-    "Failed to save API key to Keychain. Check macOS Keychain access and try again.":
-        "无法将 API 密钥保存到钥匙串。请检查 macOS 钥匙串访问权限后重试。",
-    "No API key saved in Keychain": "钥匙串中未保存 API 密钥",
-    "No config folder selected — choose a valid %@ folder.": "未选择配置目录 — 请选择有效的 %@ 目录。",
-    "Config folder not found — choose a valid %@ folder.": "未找到配置目录 — 请选择有效的 %@ 目录。",
-    "Config folder cannot be read — check permissions for your %@ folder.":
-        "无法读取配置目录 — 请检查 %@ 目录权限。",
-    "Quota authentication failed — check your config folder": "配额鉴权失败 — 请检查配置目录",
-    "Quota check failed — check your config folder": "配额检查失败 — 请检查配置目录",
-    "Test": "测试",
-    "Pause": "暂停",
-    "Resume": "恢复",
-    "Enter replacement API key": "输入新的 API 密钥",
-    "Default environment": "默认环境",
-    "Saved in Keychain": "已保存至钥匙串",
-    "No key saved": "未保存密钥",
-    "No quota returned for this profile": "该账号暂未返回配额数据",
-    "Monitor AI coding agent quotas and today's token usage at a glance.": "一目了然地查看 AI 编程 Agent 配额与今日 Token 用量。",
-    "Wk": "周",
-    "No quota": "暂无配额",
-    "No active quota providers": "暂无活跃配额服务商",
-    "Refresh ZMeter": "刷新 ZMeter",
-    "Open ZMeter": "打开 ZMeter",
-    "Open ZMeter to sync quotas": "打开 ZMeter 以同步配额",
-    "Quota CLI": "配额 CLI",
-    "OAuth Quota": "OAuth 配额",
-    "Antigravity": "Antigravity",
-    "Preferences file is empty.": "偏好设置文件为空。",
-    "Invalid JSON in preferences file: %@": "偏好设置文件 JSON 格式无效：%@",
-    "Preferences JSON root must be an object.": "偏好设置 JSON 根节点必须是对象。",
-    "Unsupported top-level key(s): %@.": "不支持的顶层字段：%@。",
-    "Missing required field 'schemaVersion'.": "缺少必填字段 'schemaVersion'。",
-    "Unsupported schemaVersion %@. Expected %@.": "不支持的 schemaVersion %@，期望 %@。",
-    "Missing required field '%@'.": "缺少必填字段 '%@'。",
-    "Invalid value for field '%@'.": "字段 '%@' 的值无效。",
-    "Preferences file not found: %@": "未找到偏好设置文件：%@",
-    "Preferences file exceeds the %@ byte safety limit.": "偏好设置文件超过 %@ 字节安全上限。",
-    "Could not read preferences file: %@": "无法读取偏好设置文件：%@",
-    "Could not write preferences file: %@": "无法写入偏好设置文件：%@",
-    "KEEP AWAKE": "防休眠",
-    "Keep Awake": "防休眠",
-    "Automatic": "自动",
-    "Cooldown": "冷却时间",
-    "Prevent display sleep": "防止显示器休眠",
-    "Keeps your Mac awake while coding agents work and during cooldown.": "在编程 Agent 运行及冷却期间保持 Mac 唤醒。",
-    "Active · Auto": "运行中 · 自动",
-    "Active · Manual": "运行中 · 手动",
-    "Standby · Auto": "待命 · 自动",
-    "Inactive · Off": "未启用 · 关闭",
-    "Assertion Failed": "防休眠失败",
-    "Keep Awake: Active (Auto)": "防休眠：运行中（自动）",
-    "Keep Awake: Active (Manual)": "防休眠：运行中（手动）",
-    "Keep Awake: Cooldown": "防休眠：冷却中",
-    "Keep Awake: Standby (Auto)": "防休眠：待命（自动）",
-    "Keep Awake: Off": "防休眠：关闭",
-    "Keep Awake: Assertion Failed": "防休眠：请求失败",
-    "Click to choose Keep Awake mode": "点击选择防休眠模式",
-    "Preventing system sleep": "正在阻止系统休眠",
-    "Preventing display sleep": "正在阻止显示器休眠",
-    "Waiting for active agents": "等待活跃的 Agent",
-    "System sleep allowed": "允许系统休眠",
-    "macOS declined sleep prevention": "macOS 拒绝了防休眠请求",
-    "Assertion Failed — macOS declined sleep prevention": "防休眠失败 — macOS 拒绝了防休眠请求",
-    "macOS declined sleep prevention. Open menu to retry.": "macOS 拒绝了防休眠请求，打开菜单可重试。",
-    "Keep Awake Settings…": "防休眠设置…",
-    "Operational": "运行正常",
-    "Degraded": "性能下降",
-    "Partial outage": "部分中断",
-    "Major outage": "严重中断",
-    "Maintenance": "计划维护",
-    "Open Status Page": "查看状态页",
-    "Provider status checks": "服务商状态检查",
-    "Show outage badges for tracked providers": "为已跟踪的服务商显示故障徽标",
-    "Enter %@ API key": "输入 %@ API Key",
-    "Enter %@": "输入 %@",
-    "Key saved — no %@ quota returned yet": "已保存 — 暂未返回 %@ 配额",
-    "Secret saved — extension updated": "密钥已保存 — 扩展已更新",
-    "Secret saved — extension reported an error": "密钥已保存 — 扩展返回错误",
-    "LOCAL EXTENSIONS": "本地扩展",
-    "Reload": "重新加载",
-    "Extensions": "扩展目录",
-    "Open Extensions Folder": "打开扩展目录",
-    "Reload local extensions": "重新加载本地扩展",
-    "Disabled": "已停用",
-    "Invalid manifest": "清单无效",
-    "Required": "必填",
-    "No local extensions found": "未发现本地扩展",
-    "Drop manifest.json + script in ~/.config/zmeter/extensions/": "将 manifest.json 与脚本放入 ~/.config/zmeter/extensions/",
-    "General": "通用",
-    "Providers & Keys": "服务商与密钥",
-    "Auto: 1 min on power, 3 min on battery (3× slower when idle)": "自动：插电 1 分钟、电池 3 分钟（空闲时降至 3 倍间隔）",
-    "Keys are stored securely in macOS Keychain.": "密钥安全存储在 macOS 钥匙串中。",
-    "Captured": "采集于",
-    "Even pace": "均匀消耗",
-    "Collecting samples…": "正在采集样本…",
-    "Waiting for samples": "等待样本",
-    "Show burndown chart": "展开消耗趋势图",
-    "Hide burndown chart": "收起消耗趋势图",
-    "Global Shortcut": "全局快捷键",
-    "Toggle popover from anywhere": "在任意应用中呼出或收起面板",
-    "Record shortcut": "录制快捷键",
-    "Press shortcut…": "请按下快捷键…",
-    "Clear shortcut": "清除快捷键",
-    "Cancel shortcut recording": "取消录制快捷键",
-    "Reset to Default": "恢复默认",
-    "Include ⌘, ⌥, or ⌃ (⇧ alone is not allowed)": "请包含 ⌘、⌥ 或 ⌃（不能仅使用 ⇧）",
-    "This key isn't supported for global shortcuts": "该按键不支持设为全局快捷键",
-    "Shortcut %@ unavailable — kept %@": "快捷键 %@ 不可用 — 已保留 %@",
-    "Shortcut %@ unavailable — already used by another app": "快捷键 %@ 不可用 — 已被其他应用占用",
-    "Layout: %@": "键盘布局：%@",
-    "Menu Bar": "状态栏",
-    "Providers": "服务商",
-    "Default style": "默认样式",
-    "Used for new providers and empty widgets": "用于新服务商与空小组件",
-    "Use Default (%@)": "使用默认（%@）",
-    "Default · %@": "默认 · %@",
-    "Subscriptions are detected automatically.": "订阅信息会自动检测。",
-    "Window": "窗口",
-    "Redo": "重做",
-    "Cut": "剪切",
-    "Paste": "粘贴",
-    "Select All": "全选",
-    "Close": "关闭",
-    "Minimize": "最小化",
-    "cache hit": "缓存命中",
-    "read": "读取",
-    "written": "写入",
-    "Read": "读取",
-    "Written": "写入",
-    "Fresh": "新输入",
-    "from prompt cache": "来自提示词缓存",
-    "Partial savings estimate": "部分节省估算",
-    "Saved (cost)": "已省",
-    "Source": "来源",
-    "Auto: Limiting": "自动：最紧配额",
-    "Frontmost App": "当前应用",
-    "Frontmost": "当前应用",
-    "Follows the active AI app; falls back to pinned providers below.": "跟随当前活跃 AI 应用；其他应用时回退至下方固定提供商。",
-    "ELIGIBLE PROVIDERS": "参与自动选择的提供商",
-    "Currently limiting": "当前受限",
-    "Limiting": "当前受限",
-    "Weekly": "本周",
-    "Include in auto-selection": "纳入自动选择",
-    "Exclude from auto-selection": "从自动选择中排除",
-    "PACE SCHEDULE": "配额节奏时段",
-    "Work schedule pacing": "按工作时段计算节奏",
-    "Work days": "工作日",
-    "Work hours": "工作时间",
-    "Local time": "本地时间",
-    "Apply to": "适用范围",
-    "Weekly only": "仅周配额",
-    "All windows": "全部窗口",
-    "Work hours (off-hours)": "工作时段（非工作时间）",
-    "Pace schedule": "工作时段",
-    "Align quota pace and forecasts with your working days and hours.": "按您的工作日和工作时间计算配额节奏与耗尽预测。",
-    "to": "至",
-    "Off (schedule)": "已关闭",
-    "Example": "示例",
-    "Weekly quota": "周配额",
-    "At least one work day is required.": "至少需要保留一个工作日。",
-    "LOCAL API & MCP": "本地 API 与 MCP",
-    "Local HTTP & MCP Server": "本地 HTTP 与 MCP 服务",
-    "Read-only access on this Mac for scripts and coding tools": "供本机脚本与编程工具使用的只读访问",
-    "Only accessible on this Mac": "仅限本机访问",
-    "Unsaved": "未保存",
-    "Copy is available once the server is running.": "服务运行后即可复制命令。",
-    "Listening": "监听中",
-    "Starting": "启动中",
-    "Stopped": "已停止",
-    "Port %d in use": "端口 %d 已被占用",
-    "Port must be between 1024 and 65535.": "端口必须在 1024 到 65535 之间。",
-    "Port %d is already in use on 127.0.0.1. Enter another port and click Apply.":
-        "127.0.0.1 上的端口 %d 已被占用，请输入其他端口并点击应用。",
-    "Could not start local API on port %d (%@).": "无法在端口 %d 上启动本地 API（%@）。",
-    "Port": "端口",
-    "Display & subscriptions": "显示样式与订阅",
-    "Display settings: no changes": "显示设置：无变更",
-    "Display settings: 1 setting changed": "显示设置：1 项已变更",
-    "Display settings: %d settings changed": "显示设置：%d 项已变更",
-    "Add Provider": "添加服务商",
-    "Search and add providers or custom agents": "搜索并添加服务商或自定义 Agent",
-    "DETECTED LOCALLY": "本地已探测",
-    "ADDED & CUSTOM": "已添加与自定义",
-    "No local agents detected yet. Use Add Provider to search or create one.": "暂未探测到本地 Agent，可点击「添加服务商」搜索或自定义。",
-    "Search providers or agents…": "搜索服务商或 Agent…",
-    "No matching provider found": "未找到匹配的服务商",
-    "Add custom provider “%@”": "添加自定义服务商“%@”",
-    "Custom provider…": "自定义服务商…",
-    "Create custom provider": "创建自定义服务商",
-    "Provider name (e.g. My Gateway)": "服务商名称（如 My Gateway）",
-    "Built-in": "内置",
-    "Detected": "已探测",
-    "Added": "已添加",
-    "Custom": "自定义",
-    "Terminal": "终端",
-    "Connected — credentials verified": "已连接 — 凭据验证通过",
-    "Credential found — no test endpoint for this provider": "已检测到凭据 — 该服务商暂无在线测试接口",
-    "No %@ quota returned yet": "暂未返回 %@ 配额",
-    "No API key found for this provider": "未找到该服务商的 API 密钥",
-    "Authentication failed — check your API key": "认证失败 — 请检查你的 API 密钥",
-    "Connection test timed out": "连接测试超时",
-    "Connection test failed (HTTP %d)": "连接测试失败（HTTP %d）",
-    "Connection test failed — check network and try again": "连接测试失败 — 请检查网络后重试",
-    "Could not encode the report image as TIFF. Please try exporting again.": "无法将报表图片编码为 TIFF，请重试。",
-    "Could not copy the report image to the clipboard. Please try again.": "无法将报表图片复制到剪贴板，请重试。",
-    "Could not encode the usage report as JSON. Please try exporting again.": "无法将用量报表编码为 JSON，请重试。",
-    "Readout spend": "花费",
-    "SPEND BUDGET": "消费预算",
-    "Daily cap": "每日上限",
-    "Monthly cap": "每月上限",
-    "Daily budget": "今日预算",
-    "Monthly budget": "本月预算",
-    "Per-agent monthly caps": "按 Agent 设置月上限",
-    "Evaluated in USD against local API cost estimates.": "按美元对照本地 API 估算费用评估，不发送系统通知。",
-    "Enter a positive USD amount (e.g. 100) or leave blank to clear.": "请输入大于 0 的美元金额（如 100），留空则清除。",
-    "No limit": "无上限",
-    "On pace": "进度正常",
-    "High pace": "消耗偏快",
-    "Near cap": "接近上限",
-    "Cap": "上限",
-    "Partial API pricing · USD estimates only": "部分 API 定价 · 仅统计美元估算",
-    "Preferred Currency": "首选货币",
-    "Daily rates · Updated today": "每日汇率 · 今日已更新",
-    "Offline fallback rates": "离线备用汇率",
-    "Refresh exchange rates": "刷新汇率",
-    "Currency": "货币",
-    "API est.": "API 估算",
-    "Unsaved draft": "未保存草稿",
-    "%@, unsaved draft": "%@，有未保存草稿",
-    "CUSTOM PRICING": "自定义定价",
-    "Override file": "费率覆盖文件",
-    "Active": "已启用",
-    "Default": "默认",
-    "Fallback": "回退",
-    "Auto-price local models at $0": "本地模型自动按 $0 定价",
-    "Applies to ollama, LM Studio, llama.cpp, and open-weight models": "适用于 ollama、LM Studio、llama.cpp 及开源权重模型",
-    "Open custom-pricing.json": "打开 custom-pricing.json",
-    "Create or open custom-pricing.json in Application Support": "在 Application Support 中创建或打开 custom-pricing.json",
-    "Reload custom-pricing.json and recalculate costs": "重新加载 custom-pricing.json 并重算费用",
-    "Local $0 pricing": "本地 $0 定价",
-    "Start time": "开始时间",
-    "End time": "结束时间",
-    "Error": "错误",
-    "Stale quota data": "配额数据已过期",
-    "Follow Menu Bar": "跟随状态栏",
-    "+%d more": "+%d 项",
-    "Click to launch and refresh usage.": "点击启动并刷新用量。",
-    "Layout": "布局",
-    "Layout merged": "合并",
-    "Layout stacked": "堆叠",
-    "Layout separate": "独立",
-    "Stacks two providers into two compact rows": "将两个服务堆叠为两行紧凑显示",
-    "Creates one menu bar item per provider": "为每个服务创建独立菜单栏图标",
-    "ZMeter · Session Explorer": "ZMeter · 会话浏览器",
-    "Session Explorer": "会话浏览器",
-    "Open Session Explorer": "打开会话浏览器",
-    "DAILY ACTIVITY": "每日活跃",
-    "Sessions": "会话",
-    "Search sessions ( / )": "搜索会话 ( / )",
-    "All models": "全部模型",
-    "All Dates": "全部日期",
-    "Last 7 Days": "近 7 天",
-    "Last 30 Days": "近 30 天",
-    "Clear date filter": "清除日期筛选",
-    "Clear search": "清除搜索",
-    "Refresh sessions": "刷新会话",
-    "Indexing local sessions…": "正在索引本地会话…",
-    "No matching sessions": "无匹配会话",
-    "Try clearing search or date filters, or run an agent session.": "请尝试清除搜索或日期筛选，或运行一次 Agent 会话。",
-    "Select a session": "选择一个会话",
-    "Inspect token splits, cache savings, model switches, and per-turn costs.": "查看 Token 分布、缓存节省、模型切换及逐轮费用。",
-    "Total Cost": "总费用",
-    "Total Tokens": "总 Token",
-    "Token Distribution": "Token 分布",
-    "MODEL SWITCHES": "模型切换",
-    "TURN BREAKDOWN": "逐轮明细",
-    "Per-turn breakdown is not available in this local log.": "此本地日志未提供逐轮明细。",
-    "TIME": "时间",
-    "AGENT": "AGENT",
-    "MODEL": "模型",
-    "TOKENS": "TOKEN",
-    "CACHE %": "缓存率",
-    "TURNS": "轮次",
-    "COST": "费用",
-    "Start Time": "开始时间",
-    "Turns": "轮次",
-    "Turn": "第",
-    "turn": "轮",
-    "turns": "轮",
-    "session": "个会话",
-    "sessions": "个会话",
-    "cached": "已缓存",
-    "total": "总计",
-    "Cache": "缓存",
-    "Cache %": "缓存率",
-    "Input": "输入",
-    "Output": "输出",
-    "Time": "时间",
-    "Provider Status": "服务商状态",
-    "Status Page": "状态页",
-    "Open %@ status page": "打开 %@ 状态页",
-    "Status checks disabled": "状态检查已关闭",
-    "Status not checked yet": "尚未检查状态",
-    "Status check unavailable": "状态检查不可用",
-    "Check Now": "立即检查",
-    "Check provider statuses now": "立即检查服务商状态",
-    "GET STARTED": "开始使用",
-    "Skip for now": "暂时跳过",
-    "DETECTED AGENTS": "检测到的 Agent",
-    "Not set up": "未配置",
-    "Configured": "已配置",
-    "Set up": "去配置",
-    "View all in Providers & Keys": "在服务商与密钥中查看全部",
-    "No local coding agents detected yet. Sign in with the CLI or add a key in Providers & Keys.":
-        "尚未检测到本地编码 Agent。请通过下方 CLI 登录，或在服务商与密钥中添加。",
-    "Show setup checklist": "显示设置清单",
-    "tokscale CLI is not installed. Reopen the setup checklist to install it later.":
-        "尚未安装 tokscale CLI。可随时重新打开设置清单进行安装。",
-    "LOCAL RUNTIMES": "本地模型运行时",
-    "%d/%d live": "%d/%d 运行中",
-    "No models loaded": "未加载模型",
-    "Server stopped": "服务已停止",
-    "Monitor local models on 127.0.0.1 without affecting cloud spend.": "通过 127.0.0.1 监控本地模型，不影响云端订阅支出。",
-    "Running": "运行中",
-    "Monitored": "已监控",
-    "Manage": "管理",
-    "Not installed": "未安装",
-    "Discard": "放弃",
-    "Remove key": "移除密钥",
-    "Remove saved key?": "移除已保存的密钥？",
-    "Test draft": "测试草稿",
-    "Draft verified — click Save & Test to store in Keychain": "草稿已验证 — 点击“保存并测试”存入钥匙串",
-    "Draft tested — no %@ quota returned yet. Click Save & Test to store in Keychain":
-        "草稿已测试 — 暂未返回 %@ 配额，点击“保存并测试”存入钥匙串",
-    "API Key": "API Key",
-    "Session Key": "会话密钥",
-    "Browser OAuth": "浏览器 OAuth",
-    "Web Session": "网页会话",
-    "Paste sessionKey or Cookie header": "粘贴 sessionKey 或 Cookie 请求头",
-    "Session key saved in Keychain — paste to replace": "会话密钥已存入钥匙串 — 粘贴以替换",
-    "Failed to save session key to Keychain": "保存会话密钥到钥匙串失败",
-    "No session key found for this provider": "未找到该服务商的会话密钥",
-    "Not signed in — click Sign In to connect via Browser OAuth": "尚未登录 — 点击登录以通过浏览器 OAuth 连接",
-    "Session expired or invalid — paste a fresh session key": "会话已过期或无效 — 请粘贴新的会话密钥",
-    "Browser OAuth session expired — sign in again": "浏览器 OAuth 会话已过期 — 请重新登录",
-    "Browser OAuth is not supported for this provider": "该服务商暂不支持浏览器 OAuth",
-    "Sign In": "登录",
-    "Sign In Again": "重新登录",
-    "Signing In…": "正在登录…",
-    "Sign Out": "退出登录",
-    "Sign out of %@?": "退出登录 %@？",
-    "Complete": "完成",
-    "Finish signing in using your browser.": "请在浏览器中完成登录。",
-    "Having trouble? Paste sign-in link": "遇到问题？粘贴登录链接",
-    "Could not open browser automatically.": "无法自动打开浏览器。",
-    "Open Again": "重新打开",
-    "Copy Sign-In Link": "复制登录链接",
-    "Paste the final browser address": "粘贴浏览器最终地址",
-    "Open %@ Settings": "打开 %@ 设置",
-    "Paste callback URL or code#state": "粘贴回调 URL 或 code#state",
-    "Waiting for browser callback on %@ — or paste callback URL below": "正在 %@ 等待浏览器回调 — 或在下方粘贴回调 URL",
-    "Start Browser OAuth sign-in before pasting a callback URL": "请先开始浏览器 OAuth 登录，再粘贴回调 URL",
-    "OAuth sign-in session expired — please start sign-in again": "OAuth 登录会话已过期 — 请重新开始登录",
-    "Could not open browser automatically — paste the callback URL below after signing in":
-        "无法自动打开浏览器 — 登录后请在下方粘贴回调 URL",
-    "No project directories matched": "未匹配到项目目录",
-    "Agents without local directory logs appear here.": "未记录本地项目目录的 Agent 用量会显示在这里。",
-    "Usage from agents that do not write local project directory logs.": "来自未写入本地项目目录日志的 Agent 用量。",
-    "Agents & Models": "Agent 与模型",
-    "Branches": "分支",
-    "View sessions": "查看会话",
-    "Clear project filter": "清除项目筛选",
-    "Latest %d of %d turns": "最新 %d / 共 %d 轮",
-    "Showing latest %d turns. Turn 1 omitted; totals include all %d turns.":
-        "仅显示最新 %d 轮，已省略第 1 轮；总计包含全部 %d 轮。",
-    "Showing latest %d turns. Turns 1–%d omitted; totals include all %d turns.":
-        "仅显示最新 %d 轮，已省略第 1–%d 轮；总计包含全部 %d 轮。",
-    "Navigate": "切换",
-    "Search": "搜索",
-    "No local sessions indexed yet": "尚未索引到本地会话",
-    "No indexed sessions on %@": "%@ 暂无已索引会话",
-    "Session Explorer indexes local transcripts for Claude Code, Oh My Pi, Codex, and T3 Code.":
-        "会话浏览器仅索引 Claude Code、Oh My Pi、Codex 和 T3 Code 的本地会话记录。",
-    "Session Explorer indexes local transcripts for Claude Code, Oh My Pi, Codex, and T3 Code. "
-        + "Activity on this day may come from another agent.":
-        "会话浏览器仅索引 Claude Code、Oh My Pi、Codex 和 T3 Code 的本地会话记录，当天活动可能来自其他 Agent。",
-    "No indexed sessions match your current search or filters.": "没有已索引会话匹配当前搜索或筛选条件。",
-    "Refresh Index": "刷新索引",
-    "Show All Sessions": "显示全部会话",
-    "Reset Filters": "重置筛选",
-    "Hide personal info": "隐藏个人信息",
-    "Mask account names, plan tiers, project names, and folder paths":
-        "隐藏账号名称、套餐等级、项目名称和文件夹路径",
-    "Hidden folder": "已隐藏文件夹",
-    "Project %d": "项目 %d",
-    "/day": "/天",
-    "Biggest Movers": "变化最大项",
-    "By Model": "按模型",
-    "By Project": "按项目",
-    "Click any row to inspect sessions": "点击任意行查看对应会话",
-    "Compare": "对比",
-    "Compare periods": "对比时间段",
-    "Day %d": "第 %d 天",
-    "Delta": "差值",
-    "End": "结束",
-    "Last 30 vs prior 30": "近 30 天对比前 30 天",
-    "Last 7 vs prior 7": "近 7 天对比前 7 天",
-    "N/A": "无",
-    "New": "新增",
-    "No attributed project activity in selected ranges": "所选时间段内暂无归属项目记录",
-    "No day": "无对应日期",
-    "No day in shorter range": "较短时间段无此日",
-    "No model activity in selected ranges": "所选时间段内暂无模型记录",
-    "Paired Daily Cost (Day 1 to Day %d)": "每日费用对比（第 1 天至第 %d 天）",
-    "Paired Daily Tokens (Day 1 to Day %d)": "每日 Token 对比（第 1 天至第 %d 天）",
-    "Per 100 Messages": "每百条消息",
-    "Per Calendar Day": "每日均值",
-    "Range A": "范围 A",
-    "Range A (%d days) and Range B (%d days) differ in length — per-day rates are normalized.":
-        "范围 A（%d 天）与范围 B（%d 天）天数不同，已按自然日均值归一化对比。",
-    "Range B": "范围 B",
-    "Ranges overlap on %d shared day(s).": "两个时间段存在 %d 天重叠。",
-    "Start": "开始",
-    "Swap Range A and Range B": "交换范围 A 与范围 B",
-    "This month vs last month": "本月对比上月",
-    "vs": "对比",
-    "KEYCHAIN ACCESS": "钥匙串访问",
-    "Disable Keychain access": "禁用钥匙串访问",
-    "Skip macOS Keychain and use environment variables or local config": "跳过 macOS 钥匙串，改用环境变量或本地配置",
-    "Overridden by ZMETER_DISABLE_KEYCHAIN_ACCESS environment variable": "当前由 ZMETER_DISABLE_KEYCHAIN_ACCESS 环境变量覆盖",
-    "Background refreshes never prompt for Keychain passwords. Also supports ZMETER_DISABLE_KEYCHAIN_ACCESS=1.":
-        "后台刷新不会弹出钥匙串密码提示。同时支持 ZMETER_DISABLE_KEYCHAIN_ACCESS=1。",
-    "Enable Keychain access above to save keys in macOS Keychain": "在上方启用钥匙串访问以将密钥保存到 macOS 钥匙串",
-    "Keychain access is disabled. Credentials resolve from environment variables and local config.":
-        "已禁用钥匙串访问。凭据将从环境变量和本地配置解析。",
-    "Models & Extra Usage": "模型限额与额外用量",
-    "Additional Limits & Credits": "附加限额与额度余额",
-    "Model Limits": "模型限额",
-    "Additional Quotas": "附加配额",
-    "Extra Usage": "额外用量",
-    "Extra": "额外",
-    "Credits": "额度",
-    "Unlimited": "无限制",
-    "Show extended quota details": "展开附加配额明细",
-    "Hide extended quota details": "收起附加配额明细",
-    "Cycle Provider": "切换服务商",
-    "Switch menu bar provider without activating app": "无需激活应用即可切换菜单栏服务商",
-    "Search settings…": "搜索设置…",
-    "No matching settings": "未找到匹配的设置",
-    "Try searching by tab, section, provider name, or CLI alias": "可按标签页、分组、服务商名称或 CLI 别名搜索",
-    "HIDDEN PROVIDERS": "已隐藏的服务商",
-    "Advanced": "高级",
-    "Default pricing": "默认定价",
-    "Manage local manifest plugins": "管理本地 manifest 插件",
-    "Expanded": "已展开",
-    "Collapsed": "已折叠"
-]
-
-private let zhMap: [String: String] = baseZhMap.merging(zhMapExtended) { _, new in new }
+/// Formats a CLDR-pluralized string from `Localizable.stringsdict`.
+// swiftlint:disable:next identifier_name
+public func LPlural(_ key: String, count: Int, language: AppLanguageCode? = nil) -> String {
+    LocalizationCatalog.localizedPlural(
+        forKey: key,
+        count: count,
+        language: language ?? AppLanguage.activeLanguage()
+    )
+}
