@@ -263,6 +263,9 @@ extension ProvidersAndKeysSectionView {
         let canSave = ((hasNonEmptyDraft && !keychainDisabled) || hasEnvVarDraft)
             && envVarValid && !store.isTestingAPIKey
 
+        let isZed = key == "zed"
+        let canImportZed = isZed && !keychainDisabled && !store.isTestingAPIKey
+
         return KeychainActionRowView(
             saveTitle: supportsProbe ? L("Save & Test") : L("Save"),
             isTesting: store.isTestingKeyTarget("provider:\(key)"),
@@ -285,6 +288,10 @@ extension ProvidersAndKeysSectionView {
                 }
             },
             onRemoveSavedKey: { store.clearSavedAPIKey(forProvider: key) },
+            secondaryActionTitle: isZed ? L("Import from Zed") : nil,
+            canRunSecondaryAction: canImportZed,
+            isRunningSecondaryAction: store.isTestingKeyTarget("provider-import:zed"),
+            onSecondaryAction: isZed ? { store.importZedCredentialFromKeychain() } : nil,
             testTitle: hasNonEmptyDraft ? L("Test draft") : L("Test"),
             canTest: canTest,
             isTestingConnection: store.isTestingKeyTarget("provider-test:\(key)"),

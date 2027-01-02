@@ -20,7 +20,7 @@ public struct DirectAPICategorizedError: Equatable, Sendable {
 /// Native direct HTTP API balance poller with typed provider adapters for pay-as-you-go API keys.
 public enum DirectAPIBalancePoller {
     public static let defaultMaxConcurrency = 3
-    public static let supportedProviderKeys: [String] = ["deepseek", "openrouter", "copilot"]
+    public static let supportedProviderKeys: [String] = ["deepseek", "openrouter", "copilot", "amp", "droid", "zed"]
 
     static let deepSeekBalanceURLString = "https://api.deepseek.com/user/balance"
     static let openRouterCreditsURLString = "https://openrouter.ai/api/v1/credits"
@@ -81,12 +81,18 @@ public enum DirectAPIBalancePoller {
         }
 
         switch providerKey {
+        case "amp":
+            return try fetchAmpQuota(apiKey: trimmedKey, timeout: timeout, runner: execute)
         case "deepseek":
             return try fetchDeepSeekBalance(apiKey: trimmedKey, timeout: timeout, runner: execute)
+        case "droid":
+            return try fetchFactoryDroidQuota(apiKey: trimmedKey, timeout: timeout, runner: execute)
         case "openrouter":
             return try fetchOpenRouterBalance(apiKey: trimmedKey, timeout: timeout, runner: execute)
         case "copilot":
             return try fetchCopilotQuota(apiKey: trimmedKey, timeout: timeout, runner: execute)
+        case "zed":
+            return try fetchZedQuota(apiKey: trimmedKey, timeout: timeout, runner: execute)
         default:
             throw DirectAPIBalanceError.invalidURL
         }
@@ -100,6 +106,7 @@ public enum DirectAPIBalancePoller {
         keychain: APIKeyStoring,
         environment: [String: String],
         localConfigURL: URL,
+        ampSecretsURL: URL? = nil,
         pausedProviderKeys: Set<String> = [],
         customProviders: [CustomProviderEntry] = [],
         maxConcurrency: Int = defaultMaxConcurrency,
@@ -117,6 +124,7 @@ public enum DirectAPIBalancePoller {
             keychain: keychain,
             environment: environment,
             localConfigURL: localConfigURL,
+            ampSecretsURL: ampSecretsURL,
             pausedProviderKeys: pausedProviderKeys,
             customProviders: customProviders,
             maxConcurrency: maxConcurrency,

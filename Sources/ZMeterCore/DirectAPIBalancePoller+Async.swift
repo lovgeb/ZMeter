@@ -24,12 +24,18 @@ public extension DirectAPIBalancePoller {
         }
 
         switch providerKey {
+        case "amp":
+            return try await fetchAmpQuotaAsync(apiKey: trimmedKey, timeout: timeout, runner: execute)
         case "copilot":
             return try await fetchCopilotQuotaAsync(apiKey: trimmedKey, timeout: timeout, runner: execute)
         case "deepseek":
             return try await fetchDeepSeekBalanceAsync(apiKey: trimmedKey, timeout: timeout, runner: execute)
+        case "droid":
+            return try await fetchFactoryDroidQuotaAsync(apiKey: trimmedKey, timeout: timeout, runner: execute)
         case "openrouter":
             return try await fetchOpenRouterBalanceAsync(apiKey: trimmedKey, timeout: timeout, runner: execute)
+        case "zed":
+            return try await fetchZedQuotaAsync(apiKey: trimmedKey, timeout: timeout, runner: execute)
         default:
             throw DirectAPIBalanceError.invalidURL
         }
@@ -41,6 +47,7 @@ public extension DirectAPIBalancePoller {
         keychain: APIKeyStoring,
         environment: [String: String],
         localConfigURL: URL,
+        ampSecretsURL: URL? = nil,
         pausedProviderKeys: Set<String> = [],
         customProviders: [CustomProviderEntry] = [],
         maxConcurrency: Int = defaultMaxConcurrency,
@@ -55,6 +62,7 @@ public extension DirectAPIBalancePoller {
             pausedProviderKeys: pausedProviderKeys,
             customProviders: customProviders,
             ghAuthTokenProvider: ghAuthTokenProvider,
+            ampSecretsURL: ampSecretsURL,
             backoff: backoff
         )
         let entries = await QuotaPollingSupport.runOnDispatchQueue {
@@ -85,6 +93,7 @@ extension DirectAPIBalancePoller {
         keychain: APIKeyStoring,
         environment: [String: String],
         localConfigURL: URL,
+        ampSecretsURL: URL? = nil,
         pausedProviderKeys: Set<String> = [],
         customProviders: [CustomProviderEntry] = [],
         maxConcurrency: Int = defaultMaxConcurrency,
@@ -101,6 +110,7 @@ extension DirectAPIBalancePoller {
             keychain: keychain,
             environment: environment,
             localConfigURL: localConfigURL,
+            ampSecretsURL: ampSecretsURL,
             pausedProviderKeys: pausedProviderKeys,
             customProviders: customProviders,
             ghAuthTokenProvider: ghAuthTokenProvider

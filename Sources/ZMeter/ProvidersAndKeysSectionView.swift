@@ -302,6 +302,12 @@ private extension ProvidersAndKeysSectionView {
             if supportsCustomEnv {
                 referenceOnlyGuidance(for: item, hasKeychain: hasKeychain)
             }
+            if key == "zed" {
+                Text(L("Polls cloud.zed.dev using ZMeter Keychain token (non-interactive in background)."))
+                    .font(ZType.micro)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if keychainDisabled {
                 keychainDisabledNotice()
             }

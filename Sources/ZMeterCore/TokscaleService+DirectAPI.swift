@@ -22,6 +22,7 @@ extension TokscaleService {
             keychain: keychain.nonInteractive,
             environment: environmentProvider(),
             localConfigURL: localConfigURL,
+            ampSecretsURL: ampSecretsURL,
             pausedProviderKeys: pausedDirectProviders,
             customProviders: customProviders,
             runner: resolvedAsyncDirectAPIRunner,

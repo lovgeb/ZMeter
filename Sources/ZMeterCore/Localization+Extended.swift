@@ -152,5 +152,14 @@ let zhMapExtended: [String: String] = [
     "API only": "仅 API",
     "Auto-detect": "自动检测",
     "Loading organizations…": "正在加载组织…",
-    "Saved workspace unavailable — switched to %@": "已保存的工作区不可用 — 已切换至 %@"
+    "Saved workspace unavailable — switched to %@": "已保存的工作区不可用 — 已切换至 %@",
+    "Import from Zed": "从 Zed 导入",
+    "Polls cloud.zed.dev using ZMeter Keychain token (non-interactive in background).":
+        "使用 ZMeter 钥匙串令牌轮询 cloud.zed.dev（后台无交互弹窗）。",
+    "Keychain access is disabled.": "钥匙串访问已禁用。",
+    "No Zed credential found in macOS Keychain.": "在 macOS 钥匙串中未找到 Zed 凭据。",
+    "Keychain access was canceled.": "已取消钥匙串访问。",
+    "Failed to save imported Zed credential to Keychain.": "无法将导入的 Zed 凭据保存至钥匙串。",
+    "Could not read Zed credential from Keychain (status %d).": "无法从钥匙串读取 Zed 凭据（状态码 %d）。",
+    "Imported Zed credential from Keychain": "已从钥匙串导入 Zed 凭据"
 ]

@@ -9,6 +9,7 @@ public struct ProviderCredentialDescriptor: Identifiable, Equatable, Sendable {
     public let supportsLocalZCodeConfig: Bool
     public let supportsLocalGHCLI: Bool
     public let supportsLocalCursorState: Bool
+    public let supportsLocalAmpSecrets: Bool
 
     public init(
         canonicalKey: String,
@@ -16,7 +17,8 @@ public struct ProviderCredentialDescriptor: Identifiable, Equatable, Sendable {
         environmentVariables: [String],
         supportsLocalZCodeConfig: Bool = false,
         supportsLocalGHCLI: Bool = false,
-        supportsLocalCursorState: Bool = false
+        supportsLocalCursorState: Bool = false,
+        supportsLocalAmpSecrets: Bool = false
     ) {
         self.canonicalKey = canonicalKey
         self.keychainAccount = keychainAccount
@@ -24,6 +26,7 @@ public struct ProviderCredentialDescriptor: Identifiable, Equatable, Sendable {
         self.supportsLocalZCodeConfig = supportsLocalZCodeConfig
         self.supportsLocalGHCLI = supportsLocalGHCLI
         self.supportsLocalCursorState = supportsLocalCursorState
+        self.supportsLocalAmpSecrets = supportsLocalAmpSecrets
     }
 
     public var sessionKeychainAccount: String {
@@ -97,6 +100,22 @@ public enum ProviderCredentialRegistry {
             keychainAccount: KeychainStore.providerAccount(for: "cursor"),
             environmentVariables: ["CURSOR_API_KEY"],
             supportsLocalCursorState: true
+        ),
+        ProviderCredentialDescriptor(
+            canonicalKey: "amp",
+            keychainAccount: KeychainStore.providerAccount(for: "amp"),
+            environmentVariables: ["AMP_API_KEY"],
+            supportsLocalAmpSecrets: true
+        ),
+        ProviderCredentialDescriptor(
+            canonicalKey: "droid",
+            keychainAccount: KeychainStore.providerAccount(for: "droid"),
+            environmentVariables: ["FACTORY_API_KEY"]
+        ),
+        ProviderCredentialDescriptor(
+            canonicalKey: "zed",
+            keychainAccount: KeychainStore.providerAccount(for: "zed"),
+            environmentVariables: ["ZED_AUTH_TOKEN"]
         )
     ]
 
@@ -155,7 +174,8 @@ public enum ProviderCredentialRegistry {
         environment: [String: String],
         localConfigURL: URL,
         cursorStateDBURL: URL? = nil,
-        ghAuthTokenProvider: (() -> String?)? = nil
+        ghAuthTokenProvider: (() -> String?)? = nil,
+        ampSecretsURL: URL? = nil
     ) -> (key: String?, source: APIKeySource) {
         let descriptor = resolvedDescriptor(for: rawProviderKey)
         for envVar in descriptor.environmentVariables {
@@ -171,7 +191,8 @@ public enum ProviderCredentialRegistry {
             for: descriptor,
             localConfigURL: localConfigURL,
             cursorStateDBURL: cursorStateDBURL,
-            ghAuthTokenProvider: ghAuthTokenProvider
+            ghAuthTokenProvider: ghAuthTokenProvider,
+            ampSecretsURL: ampSecretsURL
         ) {
             ZMeterLogger.registerSensitiveValue(localKey, forKey: descriptor.keychainAccount)
             return (localKey, .localConfig)
@@ -242,7 +263,8 @@ extension ProviderCredentialRegistry {
         environment: [String: String],
         localConfigURL: URL,
         cursorStateDBURL: URL? = nil,
-        ghAuthTokenProvider: (() -> String?)? = nil
+        ghAuthTokenProvider: (() -> String?)? = nil,
+        ampSecretsURL: URL? = nil
     ) -> ResolvedProviderEnvironment {
         let descriptor = resolvedDescriptor(for: rawProviderKey)
         let resolved = resolveCredential(
@@ -251,7 +273,8 @@ extension ProviderCredentialRegistry {
             environment: environment,
             localConfigURL: localConfigURL,
             cursorStateDBURL: cursorStateDBURL,
-            ghAuthTokenProvider: ghAuthTokenProvider
+            ghAuthTokenProvider: ghAuthTokenProvider,
+            ampSecretsURL: ampSecretsURL
         )
         guard let key = resolved.key, !key.isEmpty else {
             return ResolvedProviderEnvironment(environment: [:], key: nil, source: resolved.source)
@@ -274,7 +297,8 @@ extension ProviderCredentialRegistry {
         environment: [String: String],
         localConfigURL: URL,
         cursorStateDBURL: URL? = nil,
-        ghAuthTokenProvider: (() -> String?)? = nil
+        ghAuthTokenProvider: (() -> String?)? = nil,
+        ampSecretsURL: URL? = nil
     ) -> ResolvedProviderEnvironment {
         let descriptor = resolvedDescriptor(for: rawProviderKey)
         for envVar in descriptor.environmentVariables {
@@ -290,7 +314,8 @@ extension ProviderCredentialRegistry {
             for: descriptor,
             localConfigURL: localConfigURL,
             cursorStateDBURL: cursorStateDBURL,
-            ghAuthTokenProvider: ghAuthTokenProvider
+            ghAuthTokenProvider: ghAuthTokenProvider,
+            ampSecretsURL: ampSecretsURL
         ) {
             ZMeterLogger.registerSensitiveValue(localKey, forKey: descriptor.keychainAccount)
             if descriptor.supportsLocalCursorState {
@@ -357,7 +382,8 @@ extension ProviderCredentialRegistry {
         for descriptor: ProviderCredentialDescriptor,
         localConfigURL: URL,
         cursorStateDBURL: URL?,
-        ghAuthTokenProvider: (() -> String?)?
+        ghAuthTokenProvider: (() -> String?)?,
+        ampSecretsURL: URL?
     ) -> String? {
         if descriptor.supportsLocalZCodeConfig, let localKey = readLocalZCodeAPIKey(at: localConfigURL) {
             return localKey
@@ -373,6 +399,12 @@ extension ProviderCredentialRegistry {
            let localToken = CursorLocalTokenReader.readAccessToken(at: dbURL)
         {
             return localToken
+        }
+        if descriptor.supportsLocalAmpSecrets,
+           let secretsURL = ampSecretsURL,
+           let ampKey = AmpLocalSecretsReader.readAPIKey(at: secretsURL)
+        {
+            return ampKey
         }
         return nil
     }

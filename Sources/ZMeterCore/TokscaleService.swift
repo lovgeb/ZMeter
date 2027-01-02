@@ -169,6 +169,7 @@ public enum QuotaSource: Codable, Equatable, Hashable, Sendable {
     case tokscale
     case omp
     case agy
+    case amp
     case localExtension(id: String)
     case directAPI(provider: String)
     case webSession(provider: String)
@@ -178,6 +179,7 @@ public enum QuotaSource: Codable, Equatable, Hashable, Sendable {
         case .tokscale: "tokscale"
         case .omp: "omp"
         case .agy: "agy"
+        case .amp: "amp"
         case let .localExtension(id): "extension:\(id)"
         case let .directAPI(provider): "direct_api:\(provider)"
         case let .webSession(provider): "web_session:\(provider)"
@@ -196,6 +198,8 @@ public enum QuotaSource: Codable, Equatable, Hashable, Sendable {
             return L("OAuth Quota", chinese: chinese)
         case .agy:
             return L("Antigravity", chinese: chinese)
+        case .amp:
+            return "Amp"
         case let .localExtension(id):
             return id
         case let .directAPI(provider):
@@ -213,6 +217,7 @@ public enum QuotaSource: Codable, Equatable, Hashable, Sendable {
         switch self {
         case .omp: "omp login"
         case .agy: "agy login"
+        case .amp: "amp login"
         case .tokscale: "tokscale login"
         case .localExtension, .directAPI, .webSession: nil
         }
@@ -228,6 +233,8 @@ public enum QuotaSource: Codable, Equatable, Hashable, Sendable {
             self = .omp
         case "agy":
             self = .agy
+        case "amp":
+            self = .amp
         default:
             if raw.hasPrefix("extension:") {
                 self = .localExtension(id: String(raw.dropFirst("extension:".count)))
@@ -568,12 +575,14 @@ public final class TokscaleService {
         case tokscale
         case omp
         case agy
+        case amp
 
         public var command: String {
             switch self {
             case .tokscale: "tokscale"
             case .omp: "omp"
             case .agy: "agy"
+            case .amp: "amp"
             }
         }
 
@@ -582,6 +591,14 @@ public final class TokscaleService {
             case .tokscale: "tokscalePath"
             case .omp: "ompPath"
             case .agy: "agyPath"
+            case .amp: "ampPath"
+            }
+        }
+
+        var quotaArguments: [String] {
+            switch self {
+            case .amp: ["usage"]
+            case .tokscale, .omp, .agy: ["usage", "--json"]
             }
         }
     }
@@ -608,6 +625,7 @@ public final class TokscaleService {
     let keychain: APIKeyStoring
     let localConfigURL: URL
     let cursorStateDBURL: URL?
+    let ampSecretsURL: URL?
     let ghAuthTokenProvider: (() -> String?)?
     let userDefaults: UserDefaults
     public let backoffStore: QuotaBackoffStore
@@ -616,6 +634,7 @@ public final class TokscaleService {
     private let tokscaleCandidatePaths: [String]
     private let ompCandidatePaths: [String]
     private let agyCandidatePaths: [String]
+    private let ampCandidatePaths: [String]
     let environmentProvider: () -> [String: String]
     let shellWhichProvider: (String) -> String?
     let isExecutableFile: (String) -> Bool
@@ -657,6 +676,7 @@ public final class TokscaleService {
         keychain: APIKeyStoring = KeychainStore.shared,
         localConfigURL: URL? = nil,
         cursorStateDBURL: URL? = nil,
+        ampSecretsURL: URL? = nil,
         ghAuthTokenProvider: (() -> String?)? = nil,
         extensionsDirectoryURL: URL? = nil,
         userDefaults: UserDefaults = .standard,
@@ -666,6 +686,7 @@ public final class TokscaleService {
         tokscaleCandidatePaths: [String]? = nil,
         ompCandidatePaths: [String]? = nil,
         agyCandidatePaths: [String]? = nil,
+        ampCandidatePaths: [String]? = nil,
         environmentProvider: (() -> [String: String])? = nil,
         shellWhichProvider: ((String) -> String?)? = nil,
         isExecutableFile: @escaping (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) },
@@ -684,9 +705,12 @@ public final class TokscaleService {
             .appending(path: ".zcode/cli/config.json")
         let useProductionLocalFallbacks = localConfigURL == nil && shellWhichProvider == nil && commandRunner == nil
             && tokscaleCandidatePaths == nil && ompCandidatePaths == nil && agyCandidatePaths == nil
+            && ampCandidatePaths == nil && ampSecretsURL == nil
             && directAPIResponseRunner == nil && connectionProbeRunner == nil && userDefaults === UserDefaults.standard
         self.cursorStateDBURL = cursorStateDBURL
             ?? (useProductionLocalFallbacks ? CursorLocalTokenReader.defaultStateDBURL : nil)
+        self.ampSecretsURL = ampSecretsURL
+            ?? (useProductionLocalFallbacks ? AmpLocalSecretsReader.defaultSecretsURL : nil)
         self.ghAuthTokenProvider = ghAuthTokenProvider
             ?? (useProductionLocalFallbacks ? { ProviderCredentialRegistry.readGitHubCLIToken() } : nil)
         self.userDefaults = userDefaults
@@ -696,6 +720,7 @@ public final class TokscaleService {
         self.tokscaleCandidatePaths = tokscaleCandidatePaths ?? Self.defaultTokscalePaths(home: home)
         self.ompCandidatePaths = ompCandidatePaths ?? Self.defaultOmpPaths(home: home)
         self.agyCandidatePaths = agyCandidatePaths ?? Self.defaultAgyPaths(home: home)
+        self.ampCandidatePaths = ampCandidatePaths ?? Self.defaultAmpPaths(home: home)
         self.environmentProvider = environmentProvider
             ?? (useProductionLocalFallbacks ? { ProcessInfo.processInfo.environment } : { [:] })
         self.shellWhichProvider = shellWhichProvider ?? Self.shellWhich
@@ -765,6 +790,7 @@ public final class TokscaleService {
         tokscaleResult: Result<[ProviderQuota], Error>,
         ompResult: Result<OmpUsageParser.ParsedResult, TokscaleError>?,
         agyResult: Result<ProviderQuota?, TokscaleError>?,
+        ampResult: Result<ProviderQuota?, TokscaleError>? = nil,
         extensionResults: [(id: String, result: Result<[ProviderQuota], Error>)] = [],
         directAPIResults: [(provider: String, result: Result<[ProviderQuota], Error>)] = [],
         webSessionResults: [(provider: String, result: Result<[ProviderQuota], Error>)] = [],
@@ -775,6 +801,7 @@ public final class TokscaleService {
         let (tokQuotas, tokError) = collectTokscaleResult(tokscaleResult, at: now, into: &sourceHealth, logger: logger)
         let (ompQuotas, ompUnavailable) = collectOmpResult(ompResult, at: now, into: &sourceHealth, logger: logger)
         let agyQuotas = collectAgyResult(agyResult, at: now, into: &sourceHealth, logger: logger)
+        let ampQuotas = collectAmpResult(ampResult, at: now, into: &sourceHealth, logger: logger)
         let batchContext = (now: now, logger: logger)
         let extensionQuotas = collectBatchResults(
             extensionResults, into: &sourceHealth, context: batchContext,
@@ -790,12 +817,12 @@ public final class TokscaleService {
         )
 
         if let tokError {
-            let hasFallback = !ompQuotas.isEmpty || !agyQuotas.isEmpty
+            let hasFallback = !ompQuotas.isEmpty || !agyQuotas.isEmpty || !ampQuotas.isEmpty
                 || !extensionQuotas.isEmpty || !directAPIQuotas.isEmpty
                 || !webSessionQuotas.isEmpty || !ompUnavailable.isEmpty
             if hasFallback {
                 return .success(buildMergedQuotaResult(
-                    tokscale: [], omp: ompQuotas, agy: agyQuotas, extensions: extensionQuotas,
+                    tokscale: [], omp: ompQuotas, agy: agyQuotas, amp: ampQuotas, extensions: extensionQuotas,
                     directAPI: directAPIQuotas, webSession: webSessionQuotas,
                     ompUnavailable: ompUnavailable, sourceHealth: sourceHealth
                 ))
@@ -809,7 +836,7 @@ public final class TokscaleService {
         }
 
         return .success(buildMergedQuotaResult(
-            tokscale: tokQuotas, omp: ompQuotas, agy: agyQuotas, extensions: extensionQuotas,
+            tokscale: tokQuotas, omp: ompQuotas, agy: agyQuotas, amp: ampQuotas, extensions: extensionQuotas,
             directAPI: directAPIQuotas, webSession: webSessionQuotas,
             ompUnavailable: ompUnavailable, sourceHealth: sourceHealth
         ))
@@ -869,6 +896,25 @@ public final class TokscaleService {
         }
     }
 
+    private static func collectAmpResult(
+        _ result: Result<ProviderQuota?, TokscaleError>?,
+        at now: Date,
+        into sourceHealth: inout [SourceHealth],
+        logger: ZMeterLogger
+    ) -> [ProviderQuota] {
+        switch result {
+        case let .some(.success(quota)):
+            sourceHealth.append(.healthy(source: .amp, at: now))
+            return quota.map { [$0] } ?? []
+        case let .some(.failure(error)):
+            recordQuotaSourceFailure(source: .amp, error: error, at: now, into: &sourceHealth, logger: logger)
+            return []
+        case .none:
+            sourceHealth.append(.notInstalled(source: .amp, at: now))
+            return []
+        }
+    }
+
     private static func collectBatchResults<Item>(
         _ results: [Item],
         into sourceHealth: inout [SourceHealth],
@@ -922,6 +968,7 @@ public final class TokscaleService {
         tokscale: [ProviderQuota],
         omp: [ProviderQuota],
         agy: [ProviderQuota],
+        amp: [ProviderQuota] = [],
         extensions: [ProviderQuota] = [],
         directAPI: [ProviderQuota] = [],
         webSession: [ProviderQuota] = [],
@@ -933,6 +980,7 @@ public final class TokscaleService {
             omp: omp,
             agy: agy,
             extensions: extensions,
+            amp: amp,
             directAPI: directAPI,
             webSession: webSession
         )
@@ -990,17 +1038,21 @@ public final class TokscaleService {
         extraEnvironment: [String: String] = [:]
     ) throws -> Data {
         try runCommand(
-            argv: [binary, "usage", "--json"],
+            argv: [binary] + tool.quotaArguments,
             extraEnvironment: extraEnvironment,
             timeout: 12,
             toolLabel: tool.command
         )
     }
 
-    private func parseCLIQuotaOutput<T>(_ output: Data, parse: (Data) throws -> T) -> Result<T, TokscaleError> {
-        let trimmed = trimmingLeadingNoise(output)
+    private func parseCLIQuotaOutput<T>(
+        _ output: Data,
+        tool: CLITool,
+        parse: (Data) throws -> T
+    ) -> Result<T, TokscaleError> {
+        let payload = tool == .amp ? output : trimmingLeadingNoise(output)
         do {
-            return try .success(parse(trimmed))
+            return try .success(parse(payload))
         } catch {
             return .failure(.invalidOutput)
         }
@@ -1025,14 +1077,14 @@ public final class TokscaleService {
                         binary: retryBinary,
                         extraEnvironment: extraEnvironment
                     )
-                    return parseCLIQuotaOutput(retryOutput, parse: parse)
+                    return parseCLIQuotaOutput(retryOutput, tool: tool, parse: parse)
                 } catch let retryError {
                     return .failure(Self.asTokscaleError(retryError))
                 }
             }
             return .failure(Self.asTokscaleError(initialError))
         }
-        return parseCLIQuotaOutput(output, parse: parse)
+        return parseCLIQuotaOutput(output, tool: tool, parse: parse)
     }
 
     private static func asTokscaleError(_ error: Error) -> TokscaleError {
@@ -1232,7 +1284,8 @@ public final class TokscaleService {
             environment: environmentProvider(),
             localConfigURL: localConfigURL,
             cursorStateDBURL: cursorStateDBURL,
-            ghAuthTokenProvider: ghAuthTokenProvider
+            ghAuthTokenProvider: ghAuthTokenProvider,
+            ampSecretsURL: ampSecretsURL
         )
     }
 
@@ -1645,7 +1698,7 @@ public final class TokscaleService {
 
     public func invalidateBinaryCaches() {
         pathLock.lock()
-        for tool in [CLITool.tokscale, .omp, .agy] {
+        for tool in [CLITool.tokscale, .omp, .agy, .amp] {
             if let cached = cachedBinaries[tool], !isExecutableFile(cached) {
                 cachedBinaries.removeValue(forKey: tool)
                 userDefaults.removeObject(forKey: tool.defaultsKey)
@@ -1921,6 +1974,7 @@ public final class TokscaleService {
         case .tokscale: tokscaleCandidatePaths
         case .omp: ompCandidatePaths
         case .agy: agyCandidatePaths
+        case .amp: ampCandidatePaths
         }
     }
 
@@ -2090,6 +2144,17 @@ private extension TokscaleService {
             "/usr/local/bin/agy",
             home + "/.local/bin/agy",
             home + "/bin/agy"
+        ]
+    }
+
+    static func defaultAmpPaths(home: String) -> [String] {
+        [
+            "/opt/homebrew/bin/amp",
+            "/usr/local/bin/amp",
+            home + "/.local/bin/amp",
+            home + "/.amp/bin/amp",
+            home + "/.bun/bin/amp",
+            home + "/bin/amp"
         ]
     }
 }
