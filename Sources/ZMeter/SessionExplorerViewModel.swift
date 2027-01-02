@@ -17,6 +17,7 @@ final class SessionExplorerViewModel: ObservableObject {
     @Published private(set) var currencyDisplayContext: CurrencyDisplayContext = .usdFallback
     @Published private(set) var snapshot: UsageSnapshot?
     @Published private(set) var comparisonResult: PeriodComparisonResult?
+    @Published private(set) var exportNotice: Store.ExportNotice?
 
     private(set) var queryExecutionCount = 0
     private(set) var facetRecomputationCount = 0
@@ -95,6 +96,7 @@ final class SessionExplorerViewModel: ObservableObject {
         syncStoreSnapshot(store.snapshot, fallbackDate: store.now())
         isRefreshingSessionIndex = store.isRefreshingSessionIndex
         currencyDisplayContext = store.currencyDisplayContext
+        exportNotice = store.exportNotice
         syncCriteriaFromState()
         applyIndexedSessions(store.indexedSessions, forceFacetUpdate: facetRecomputationCount == 0)
         recomputeComparisonIfNeeded()
@@ -109,6 +111,7 @@ final class SessionExplorerViewModel: ObservableObject {
         storeCancellables.removeAll()
         stateCancellables.removeAll()
         state.onBatchUpdateComplete = nil
+        exportNotice = nil
         isBound = false
     }
 
@@ -125,6 +128,16 @@ final class SessionExplorerViewModel: ObservableObject {
 
     func refreshSessionIndex(forceFullScan: Bool) {
         store?.refreshSessionIndex(forceFullScan: forceFullScan)
+    }
+
+    func notifyExported(url: URL, sessionCount: Int) {
+        let detail = SessionExplorerCSVExporter.exportNoticeDetail(sessionCount: sessionCount)
+        store?.notifyExported(url: url, detail: detail)
+    }
+
+    func dismissExportNotice() {
+        store?.dismissExportNotice()
+        if store == nil { exportNotice = nil }
     }
 }
 
@@ -164,6 +177,14 @@ private extension SessionExplorerViewModel {
             .dropFirst()
             .sink { [weak self] context in
                 self?.currencyDisplayContext = context
+            }
+            .store(in: &storeCancellables)
+
+        store.usageStore.$exportNotice
+            .dropFirst()
+            .removeDuplicates()
+            .sink { [weak self] notice in
+                self?.exportNotice = notice
             }
             .store(in: &storeCancellables)
     }

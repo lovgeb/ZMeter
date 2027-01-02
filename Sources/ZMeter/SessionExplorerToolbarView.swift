@@ -16,6 +16,16 @@ struct SessionExplorerToolbarView: View {
     var referenceDate = Date()
     var calendar: Calendar = .current
     var onRefreshIndex: () -> Void = {}
+    var onExported: (URL, Int) -> Void = { _, _ in }
+
+    static func handleCSVExportResult(
+        url: URL?,
+        sessionCount: Int,
+        onExported: (URL, Int) -> Void
+    ) {
+        guard let url else { return }
+        onExported(url, sessionCount)
+    }
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -261,10 +271,16 @@ private extension SessionExplorerToolbarView {
         case .all: "all"
         }
         return Button {
-            SessionExplorerCSVExporter.exportWithSavePanel(
-                sessions: visibleSessions,
+            let exportedSessions = visibleSessions
+            let savedURL = SessionExplorerCSVExporter.exportWithSavePanel(
+                sessions: exportedSessions,
                 dateTag: dateTag,
                 currencyContext: currencyContext
+            )
+            Self.handleCSVExportResult(
+                url: savedURL,
+                sessionCount: exportedSessions.count,
+                onExported: onExported
             )
         } label: {
             HStack(spacing: 4) {
