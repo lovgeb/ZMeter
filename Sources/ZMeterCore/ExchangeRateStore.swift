@@ -194,73 +194,46 @@ public struct URLSessionExchangeRateTransport: ExchangeRateTransport {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
-        let ownsSession = customSession == nil && timeout > Self.defaultTimeout
-        let activeSession = session
-        defer {
-            if ownsSession {
-                activeSession.finishTasksAndInvalidate()
-            }
+        let reusableSession: URLSession? = if let customSession {
+            customSession
+        } else if timeout <= Self.defaultTimeout {
+            Self.sharedSession
+        } else {
+            nil
         }
+        let configuration = reusableSession?.configuration ?? Self.makeDefaultSessionConfiguration(timeout: timeout)
 
-        #if canImport(FoundationNetworking)
-            return try await fetchBuffered(request, session: activeSession)
-        #else
-            return try await fetchStreaming(request, session: activeSession)
-        #endif
+        let response: BoundedHTTPResponse
+        do {
+            response = try await BoundedHTTPTransport.executeAsync(
+                request: request,
+                timeout: timeout,
+                maxResponseBytes: maxResponseBytes,
+                redirectPolicy: .sameHostHTTPS(maxRedirects: maxRedirects),
+                configuration: configuration,
+                session: reusableSession
+            )
+        } catch let error as BoundedHTTPStreamingError {
+            throw Self.mapStreamingError(error)
+        }
+        guard (200 ... 299).contains(response.statusCode) else {
+            throw ExchangeRateError.httpStatus(response.statusCode)
+        }
+        return response.body
     }
 
-    #if canImport(FoundationNetworking)
-        private func fetchBuffered(_ request: URLRequest, session: URLSession) async throws -> Data {
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse else {
-                throw ExchangeRateError.invalidPayload
-            }
-            if http.expectedContentLength > Int64(maxResponseBytes) || data.count > maxResponseBytes {
-                throw ExchangeRateError.responseTooLarge(maxBytes: maxResponseBytes)
-            }
-            guard (200 ... 299).contains(http.statusCode) else {
-                throw ExchangeRateError.httpStatus(http.statusCode)
-            }
-            return data
+    private static func mapStreamingError(_ error: BoundedHTTPStreamingError) -> Error {
+        switch error {
+        case .invalidResponse, .noResponse:
+            ExchangeRateError.invalidPayload
+        case .disallowedRedirect:
+            ExchangeRateError.disallowedRedirect
+        case let .responseTooLarge(maxBytes):
+            ExchangeRateError.responseTooLarge(maxBytes: maxBytes)
+        case .timedOut:
+            URLError(.timedOut)
         }
-    #else
-        private func fetchStreaming(_ request: URLRequest, session: URLSession) async throws -> Data {
-            let delegate = BoundedHTTPStreamingDelegate(
-                maxResponseBytes: maxResponseBytes,
-                redirectPolicy: .sameHostHTTPS(maxRedirects: maxRedirects)
-            )
-            let task = session.dataTask(with: request)
-            task.delegate = delegate
-
-            let response: BoundedHTTPResponse
-            do {
-                response = try await BoundedHTTPTransport.executeAsync(
-                    task: task,
-                    delegate: delegate,
-                    timeout: timeout
-                )
-            } catch let error as BoundedHTTPStreamingError {
-                throw Self.mapStreamingError(error)
-            }
-            guard (200 ... 299).contains(response.statusCode) else {
-                throw ExchangeRateError.httpStatus(response.statusCode)
-            }
-            return response.body
-        }
-
-        private static func mapStreamingError(_ error: BoundedHTTPStreamingError) -> Error {
-            switch error {
-            case .invalidResponse, .noResponse:
-                ExchangeRateError.invalidPayload
-            case .disallowedRedirect:
-                ExchangeRateError.disallowedRedirect
-            case let .responseTooLarge(maxBytes):
-                ExchangeRateError.responseTooLarge(maxBytes: maxBytes)
-            case .timedOut:
-                URLError(.timedOut)
-            }
-        }
-    #endif
+    }
 }
 
 public enum ExchangeRateError: Error, Equatable, Sendable {

@@ -186,4 +186,24 @@ extension ProviderStatusTransportTests {
             "1 MiB multi-chunk fetch should complete well under 1s (measured avg: \(averageElapsed * 1000) ms)"
         )
     }
+
+    func testTransportEnforcesRequestTimeoutIntervalViaDelegateTimer() async throws {
+        let stubID = UUID().uuidString
+        defer { StubProviderStatusURLProtocol.unregister(id: stubID) }
+        let url = try XCTUnwrap(URL(string: "https://status.claude.com/api/v2/status.json"))
+        StubProviderStatusURLProtocol.register(id: stubID) { _ in
+            .hang {}
+        }
+
+        let transport = URLSessionProviderStatusTransport(session: makeStubSession())
+        var request = makeStubRequest(url: url, stubID: stubID)
+        request.timeoutInterval = 0.15
+
+        do {
+            _ = try await transport.fetch(request)
+            XCTFail("Expected URLError(.timedOut) for stalled provider status request")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .timedOut)
+        }
+    }
 }

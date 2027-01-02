@@ -79,60 +79,39 @@ public struct URLSessionProviderStatusTransport: ProviderStatusTransport {
     }
 
     public func fetch(_ request: URLRequest) async throws -> ProviderStatusHTTPResponse {
-        #if canImport(FoundationNetworking)
-            try await fetchBuffered(request)
-        #else
-            try await fetchStreaming(request)
-        #endif
+        let effectiveTimeout = request.timeoutInterval.isFinite && request.timeoutInterval > 0
+            ? request.timeoutInterval
+            : Self.defaultTimeout
+        let session = activeSession
+        do {
+            let response = try await BoundedHTTPTransport.executeAsync(
+                request: request,
+                timeout: effectiveTimeout,
+                maxResponseBytes: maxResponseBytes,
+                redirectPolicy: .sameHostHTTPS(maxRedirects: maxRedirects),
+                configuration: session.configuration,
+                session: session
+            )
+            return ProviderStatusHTTPResponse(
+                statusCode: response.statusCode,
+                etag: response.etag,
+                body: response.body
+            )
+        } catch let error as BoundedHTTPStreamingError {
+            throw Self.mapStreamingError(error)
+        }
     }
 
-    #if canImport(FoundationNetworking)
-        private func fetchBuffered(_ request: URLRequest) async throws -> ProviderStatusHTTPResponse {
-            let (data, response) = try await activeSession.data(for: request)
-            guard let httpResponse = response as? HTTPURLResponse else {
-                throw ProviderStatusTransportError.invalidResponse
-            }
-            if httpResponse.expectedContentLength > Int64(maxResponseBytes) || data.count > maxResponseBytes {
-                throw ProviderStatusTransportError.responseTooLarge(maxBytes: maxResponseBytes)
-            }
-            return ProviderStatusHTTPResponse(
-                statusCode: httpResponse.statusCode,
-                etag: httpResponse.value(forHTTPHeaderField: "ETag"),
-                body: data
-            )
+    private static func mapStreamingError(_ error: BoundedHTTPStreamingError) -> Error {
+        switch error {
+        case .invalidResponse, .noResponse:
+            ProviderStatusTransportError.invalidResponse
+        case .disallowedRedirect:
+            ProviderStatusTransportError.disallowedRedirect
+        case let .responseTooLarge(maxBytes):
+            ProviderStatusTransportError.responseTooLarge(maxBytes: maxBytes)
+        case .timedOut:
+            URLError(.timedOut)
         }
-    #else
-        private func fetchStreaming(_ request: URLRequest) async throws -> ProviderStatusHTTPResponse {
-            let delegate = BoundedHTTPStreamingDelegate(
-                maxResponseBytes: maxResponseBytes,
-                redirectPolicy: .sameHostHTTPS(maxRedirects: maxRedirects)
-            )
-            let task = activeSession.dataTask(with: request)
-            task.delegate = delegate
-
-            do {
-                let response = try await BoundedHTTPTransport.executeAsync(task: task, delegate: delegate)
-                return ProviderStatusHTTPResponse(
-                    statusCode: response.statusCode,
-                    etag: response.etag,
-                    body: response.body
-                )
-            } catch let error as BoundedHTTPStreamingError {
-                throw Self.mapStreamingError(error)
-            }
-        }
-
-        private static func mapStreamingError(_ error: BoundedHTTPStreamingError) -> Error {
-            switch error {
-            case .invalidResponse, .noResponse:
-                ProviderStatusTransportError.invalidResponse
-            case .disallowedRedirect:
-                ProviderStatusTransportError.disallowedRedirect
-            case let .responseTooLarge(maxBytes):
-                ProviderStatusTransportError.responseTooLarge(maxBytes: maxBytes)
-            case .timedOut:
-                URLError(.timedOut)
-            }
-        }
-    #endif
+    }
 }
