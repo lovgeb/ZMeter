@@ -867,7 +867,7 @@ final class Store: ObservableObject {
     private var snapshotRebuildInflight = false
     private var snapshotRevision: UInt64 = 0
     private var appliedSnapshotRevision: UInt64 = 0
-    private var lastQuotaFetch: Date?
+    var lastQuotaFetch: Date?
     private var lastHourlyFetch: Date?
     private var lastHourlyBreakdownFetch: Date?
     private var lastInstalledScan: Date?
