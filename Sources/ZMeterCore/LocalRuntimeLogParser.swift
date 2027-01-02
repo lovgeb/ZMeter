@@ -16,68 +16,6 @@ public enum LocalRuntimeLogParser {
             .appending(path: ".omlx/logs/server.log", directoryHint: .notDirectory)
     }
 
-    public static func parseLMStudioDailyTokens(
-        logsDirectory: URL = defaultLMStudioLogsDirectory,
-        now: Date = Date(),
-        calendar: Calendar = .current
-    ) -> Int {
-        let dayPrefix = isoDayKey(for: now, calendar: calendar)
-        let candidateFiles = recentLogFiles(in: logsDirectory, dayPrefix: dayPrefix, now: now, calendar: calendar)
-        var total = 0
-        for fileURL in candidateFiles {
-            guard let data = BoundedFileReader.readData(
-                at: fileURL,
-                maxBytes: maxLogFileBytes,
-                followSymlinks: false
-            ) else {
-                continue
-            }
-            let fileMatchesDay = fileURL.lastPathComponent.contains(dayPrefix)
-            let tokens = LocalRuntimeLogScanner.scanData(
-                data,
-                initialActiveDate: nil,
-                dayPrefix: dayPrefix,
-                fileMatchesDay: fileMatchesDay
-            ).totalTokens
-            total = total.addingSaturating(tokens)
-        }
-        return total
-    }
-
-    public static func parseOMLXDailyTokens(
-        logFileURL: URL = defaultOMLXLogFile,
-        now: Date = Date(),
-        calendar: Calendar = .current
-    ) -> Int {
-        guard let data = BoundedFileReader.readData(
-            at: logFileURL,
-            maxBytes: maxLogFileBytes,
-            followSymlinks: false
-        ) else {
-            return 0
-        }
-        let dayPrefix = isoDayKey(for: now, calendar: calendar)
-        return LocalRuntimeLogScanner.scanData(
-            data,
-            initialActiveDate: nil,
-            dayPrefix: dayPrefix,
-            fileMatchesDay: false
-        ).totalTokens
-    }
-
-    /// Sums token metrics from log text for lines belonging to `dayPrefix` (`YYYY-MM-DD`).
-    public static func parseDailyTokens(
-        from text: String,
-        dayPrefix: String,
-        fileMatchesDay: Bool
-    ) -> Int {
-        LocalRuntimeLogScanner.scanString(
-            text,
-            dayPrefix: dayPrefix,
-            fileMatchesDay: fileMatchesDay
-        )
-    }
-
     static func isoDayKey(for date: Date, calendar: Calendar = .current) -> String {
         let components = calendar.dateComponents([.year, .month, .day], from: date)
         let year = components.year ?? 1970

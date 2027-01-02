@@ -102,8 +102,8 @@ final class LocalRuntimeLogScannerTests: XCTestCase {
         \(day) 00:04:00 total_tokens=999999999999999999999999999 totalTokens=45
         \(day) 00:05:00 prompt_tokens=10 prompt_tokens=999 output_tokens=15
         """
-        let tokens = LocalRuntimeLogParser.parseDailyTokens(
-            from: text,
+        let tokens = LocalRuntimeLogScanner.scanString(
+            text,
             dayPrefix: day,
             fileMatchesDay: false
         )

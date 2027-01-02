@@ -29,27 +29,6 @@ public extension LocalRuntimeCollector {
         )
     }
 
-    static func fetchLoopbackHTTP(
-        url: URL,
-        timeout: TimeInterval,
-        session: URLSession? = nil,
-        maxResponseBytes: Int = LocalRuntimeCollector.maxResponseBytes,
-        extraHeaders: [String: String] = [:]
-    ) async -> (Data, Int)? {
-        switch await fetchLoopbackHTTPDetailed(
-            url: url,
-            timeout: timeout,
-            session: session,
-            maxResponseBytes: maxResponseBytes,
-            extraHeaders: extraHeaders
-        ) {
-        case let .response(data, statusCode):
-            (data, statusCode)
-        case .timedOut, .connectionFailed, .invalidResponse:
-            nil
-        }
-    }
-
     static func fetchLoopbackHTTPDetailed(
         url: URL,
         timeout: TimeInterval,
