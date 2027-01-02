@@ -14,6 +14,7 @@ final class DashboardViewState: ObservableObject {
     @Published var sankeyAnchorNode: SankeyInteractionTarget?
     @Published var expandedQuotaProviders: Set<String>
     @Published var expandedQuotaDetailsProviders: Set<String>
+    @Published var restingOverrideProviderKeys: Set<String>
     @Published var scrollContentHeight: CGFloat
     @Published var headerHeight: CGFloat
     @Published var footerHeight: CGFloat
@@ -31,6 +32,36 @@ final class DashboardViewState: ObservableObject {
         return true
     }
 
+    func isRestingOverridden(for rawKey: String) -> Bool {
+        let key = QuotaParser.accountKey(for: rawKey)
+        return !key.isEmpty && restingOverrideProviderKeys.contains(key)
+    }
+
+    func setRestingOverride(_ overridden: Bool, for rawKey: String) {
+        let key = QuotaParser.accountKey(for: rawKey)
+        guard !key.isEmpty else { return }
+        if overridden {
+            restingOverrideProviderKeys.insert(key)
+        } else {
+            restingOverrideProviderKeys.remove(key)
+        }
+    }
+
+    /// Automatically clears transient `Show anyway` overrides for any provider that is no longer
+    /// in the resting state (e.g. refreshed quota rose above 0%, or Rest-when-empty was disabled).
+    func pruneRestingOverrides(quotas: [ProviderQuota], settings: QuotaDisplaySettings) {
+        guard !restingOverrideProviderKeys.isEmpty else { return }
+        let stillRestingKeys = Set(
+            quotas
+                .filter { QuotaDisplaySettings.isProviderResting($0, settings: settings) }
+                .map(\.accountKey)
+        )
+        let filtered = restingOverrideProviderKeys.intersection(stillRestingKeys)
+        if filtered != restingOverrideProviderKeys {
+            restingOverrideProviderKeys = filtered
+        }
+    }
+
     nonisolated static func defaultSelectedAgent(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> String? {
@@ -44,6 +75,7 @@ final class DashboardViewState: ObservableObject {
         selectedModelAgent: String? = DashboardViewState.defaultSelectedAgent(),
         expandedQuotaProviders: Set<String> = [],
         expandedQuotaDetailsProviders: Set<String> = [],
+        restingOverrideProviderKeys: Set<String> = [],
         scrollContentHeight: CGFloat = ZMetrics.defaultScrollContentHeight,
         headerHeight: CGFloat = ZMetrics.defaultHeaderHeight,
         footerHeight: CGFloat = ZMetrics.defaultFooterHeight
@@ -53,6 +85,7 @@ final class DashboardViewState: ObservableObject {
         self.selectedModelAgent = selectedModelAgent
         self.expandedQuotaProviders = expandedQuotaProviders
         self.expandedQuotaDetailsProviders = expandedQuotaDetailsProviders
+        self.restingOverrideProviderKeys = restingOverrideProviderKeys
         self.scrollContentHeight = scrollContentHeight
         self.headerHeight = headerHeight
         self.footerHeight = footerHeight

@@ -160,6 +160,7 @@ struct SettingsNavigationHeader: View {
     @Binding var searchQuery: String
     var searchFocusRequestID: Int = 0
     var isRecordingShortcut: Bool = false
+    var hasUnsavedGeneralDrafts: Bool = false
     var hasUnsavedProviderDrafts: Bool = false
     var hasUnsavedAdvancedDrafts: Bool = false
     var onBack: (() -> Void)?
@@ -174,6 +175,7 @@ struct SettingsNavigationHeader: View {
         searchQuery: Binding<String> = .constant(""),
         searchFocusRequestID: Int = 0,
         isRecordingShortcut: Bool = false,
+        hasUnsavedGeneralDrafts: Bool = false,
         hasUnsavedProviderDrafts: Bool = false,
         hasUnsavedAdvancedDrafts: Bool = false,
         onBack: (() -> Void)? = nil,
@@ -183,6 +185,7 @@ struct SettingsNavigationHeader: View {
         _searchQuery = searchQuery
         self.searchFocusRequestID = searchFocusRequestID
         self.isRecordingShortcut = isRecordingShortcut
+        self.hasUnsavedGeneralDrafts = hasUnsavedGeneralDrafts
         self.hasUnsavedProviderDrafts = hasUnsavedProviderDrafts
         self.hasUnsavedAdvancedDrafts = hasUnsavedAdvancedDrafts
         self.onBack = onBack
@@ -195,10 +198,12 @@ struct SettingsNavigationHeader: View {
 
     nonisolated static func showsUnsavedDot(
         for tab: SettingsTab,
+        hasUnsavedGeneralDrafts: Bool = false,
         hasUnsavedProviderDrafts: Bool,
         hasUnsavedAdvancedDrafts: Bool
     ) -> Bool {
-        (tab == .providers && hasUnsavedProviderDrafts)
+        (tab == .general && hasUnsavedGeneralDrafts)
+            || (tab == .providers && hasUnsavedProviderDrafts)
             || (tab == .advanced && hasUnsavedAdvancedDrafts)
     }
 
@@ -280,11 +285,7 @@ struct SettingsNavigationHeader: View {
         )
         let isFocused = focusedTab == tab
         let title = tab.title()
-        let showsUnsavedDot = Self.showsUnsavedDot(
-            for: tab,
-            hasUnsavedProviderDrafts: hasUnsavedProviderDrafts,
-            hasUnsavedAdvancedDrafts: hasUnsavedAdvancedDrafts
-        )
+        let showsUnsavedDot = showsUnsavedDot(for: tab)
         let accessibilityTitle = showsUnsavedDot ? String(format: L("%@, unsaved draft"), title) : title
         let shape = RoundedRectangle(cornerRadius: 6.5, style: .continuous)
         return Button {
@@ -322,6 +323,15 @@ struct SettingsNavigationHeader: View {
         .help(tab.tooltip())
         .accessibilityLabel(accessibilityTitle)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
+    }
+
+    private func showsUnsavedDot(for tab: SettingsTab) -> Bool {
+        Self.showsUnsavedDot(
+            for: tab,
+            hasUnsavedGeneralDrafts: hasUnsavedGeneralDrafts,
+            hasUnsavedProviderDrafts: hasUnsavedProviderDrafts,
+            hasUnsavedAdvancedDrafts: hasUnsavedAdvancedDrafts
+        )
     }
 
     private func tabForeground(isSelected: Bool, isHovered: Bool) -> Color {

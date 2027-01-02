@@ -15,12 +15,27 @@ enum ZMeterWidgetQuotaStyling {
         }
     }
 
-    static func paceColor(for tier: QuotaPaceTier, colorScheme: ColorScheme) -> Color {
+    static func paceColor(
+        for tier: QuotaPaceTier,
+        colorScheme: ColorScheme,
+        contrast: ColorSchemeContrast = .standard,
+        preferences: StatusColorPreferences = .default
+    ) -> Color {
+        let highContrast = preferences.effectiveHighContrast(for: contrast)
+        let overrides = preferences.overrides
         switch tier {
         case .runningHot:
-            SharedQuotaColors.critical(for: colorScheme)
+            return SharedQuotaColors.critical(
+                for: colorScheme,
+                highContrast: highContrast,
+                overrides: overrides
+            )
         case .onTrack, .roomToSpare:
-            SharedQuotaColors.positive(for: colorScheme)
+            return SharedQuotaColors.positive(
+                for: colorScheme,
+                highContrast: highContrast,
+                overrides: overrides
+            )
         }
     }
 
@@ -29,14 +44,18 @@ enum ZMeterWidgetQuotaStyling {
         pace: QuotaPaceAssessment?,
         isWeekly: Bool,
         isFullColor: Bool,
-        colorScheme: ColorScheme
+        colorScheme: ColorScheme,
+        contrast: ColorSchemeContrast = .standard,
+        preferences: StatusColorPreferences = .default
     ) -> Color {
         SharedQuotaColors.healthColor(
             remainingPercent: remainingPercent,
             pace: pace,
             isWeekly: isWeekly,
             isFullColor: isFullColor,
-            colorScheme: colorScheme
+            colorScheme: colorScheme,
+            highContrast: preferences.effectiveHighContrast(for: contrast),
+            overrides: preferences.overrides
         )
     }
 
@@ -58,11 +77,18 @@ struct ZMeterWidgetPaceBadge: View {
     var verticalPadding: CGFloat = 4
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.statusColorPreferences) private var statusColorPreferences
     @Environment(\.widgetRenderingMode) private var renderingMode
 
     var body: some View {
         let isFullColor = renderingMode.isFullColor
-        let color = ZMeterWidgetQuotaStyling.paceColor(for: tier, colorScheme: colorScheme)
+        let color = ZMeterWidgetQuotaStyling.paceColor(
+            for: tier,
+            colorScheme: colorScheme,
+            contrast: colorSchemeContrast,
+            preferences: statusColorPreferences
+        )
         let textColor: Color = isFullColor ? color : .primary
         let fillColor: Color = isFullColor
             ? color.opacity(colorScheme == .dark ? 0.16 : 0.12)
@@ -188,11 +214,18 @@ struct ZMeterWidgetRunningHotIcon: View {
     var fontSize: CGFloat = 10.5
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.statusColorPreferences) private var statusColorPreferences
     @Environment(\.widgetRenderingMode) private var renderingMode
 
     var body: some View {
+        let highContrast = statusColorPreferences.effectiveHighContrast(for: colorSchemeContrast)
         let color: Color = renderingMode.isFullColor
-            ? SharedQuotaColors.critical(for: colorScheme)
+            ? SharedQuotaColors.critical(
+                for: colorScheme,
+                highContrast: highContrast,
+                overrides: statusColorPreferences.overrides
+            )
             : .primary
         Image(systemName: "flame.fill")
             .font(.system(size: fontSize, weight: .semibold))

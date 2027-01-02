@@ -23,6 +23,15 @@ import Foundation
         }
     }
 
+    public extension QuotaDisplaySettings {
+        var statusColors: StatusColorPreferences {
+            StatusColorPreferences(
+                highContrast: highContrastStatusColors,
+                overrides: statusColorOverrides
+            )
+        }
+    }
+
     private struct StatusColorPreferencesKey: EnvironmentKey {
         static let defaultValue = StatusColorPreferences.default
     }
@@ -306,7 +315,9 @@ import Foundation
             pace: QuotaPaceAssessment? = nil,
             isWeekly: Bool = false,
             isFullColor: Bool = true,
-            colorScheme: ColorScheme
+            colorScheme: ColorScheme,
+            highContrast: Bool = false,
+            overrides: StatusColorOverrides = .empty
         ) -> Color {
             guard isFullColor else { return .primary }
             let tone = QuotaBarPair.fillTone(
@@ -319,12 +330,12 @@ import Foundation
                 return .primary
             case .positive:
                 return isWeekly
-                    ? maintenance(for: colorScheme)
-                    : positive(for: colorScheme)
+                    ? maintenance(for: colorScheme, highContrast: highContrast)
+                    : positive(for: colorScheme, highContrast: highContrast, overrides: overrides)
             case .warning:
-                return warning(for: colorScheme)
+                return warning(for: colorScheme, highContrast: highContrast, overrides: overrides)
             case .critical:
-                return critical(for: colorScheme)
+                return critical(for: colorScheme, highContrast: highContrast, overrides: overrides)
             }
         }
     }

@@ -9,6 +9,8 @@ struct ZMeterPinnedUnavailableView: View {
     let isCompact: Bool
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.statusColorPreferences) private var statusColorPreferences
     @Environment(\.widgetRenderingMode) private var renderingMode
 
     private var symbolName: String {
@@ -116,7 +118,12 @@ struct ZMeterPinnedUnavailableView: View {
 
     private func statusIcon(diameter: CGFloat, symbolSize: CGFloat) -> some View {
         let isFullColor = renderingMode.isFullColor
-        let accent = SharedQuotaColors.warning(for: colorScheme)
+        let highContrast = statusColorPreferences.effectiveHighContrast(for: colorSchemeContrast)
+        let accent = SharedQuotaColors.warning(
+            for: colorScheme,
+            highContrast: highContrast,
+            overrides: statusColorPreferences.overrides
+        )
         let iconColor: Color = isFullColor ? accent : .primary
         let bgColor: Color = isFullColor
             ? accent.opacity(colorScheme == .dark ? 0.16 : 0.12)

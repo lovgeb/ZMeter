@@ -99,6 +99,46 @@ extension SettingsWindowTests {
         XCTAssertTrue(SettingsSearchIndex.search(query: "   ", chinese: false).isEmpty)
     }
 
+    func testSettingsSearchMatchesRecentControlsInEnglishAndChinese() {
+        let enCases: [(String, SettingsSectionAnchor)] = [
+            ("proxy", .general), ("socks5", .general), ("low power", .general),
+            ("battery", .general), ("fx", .general), ("exchange rate", .general),
+            ("status colors", .menuBar), ("high contrast", .menuBar),
+            ("env var", .providersAndKeys), ("quota endpoint", .providersAndKeys),
+            ("json", .providersAndKeys)
+        ]
+        for (query, expected) in enCases {
+            let results = SettingsSearchIndex.search(query: query, chinese: false)
+            XCTAssertEqual(results.first?.anchor, expected, "EN mismatch for '\(query)'")
+        }
+        let zhCases: [(String, SettingsSectionAnchor)] = [
+            ("代理", .general), ("低电量", .general), ("汇率", .general),
+            ("状态颜色", .menuBar), ("高对比度", .menuBar),
+            ("环境变量", .providersAndKeys), ("额度端点", .providersAndKeys)
+        ]
+        for (query, expected) in zhCases {
+            let results = SettingsSearchIndex.search(query: query, chinese: true)
+            XCTAssertEqual(results.first?.anchor, expected, "ZH mismatch for '\(query)'")
+        }
+    }
+
+    func testSettingsSearchSectionRowsUseTitleCaseAndNonDuplicateSubtitles() {
+        let enSections = SettingsSearchIndex.staticIndex(chinese: false).sectionEntriesWithHidden
+        let zhSections = SettingsSearchIndex.staticIndex(chinese: true).sectionEntriesWithHidden
+        XCTAssertEqual(enSections.count, zhSections.count)
+        for (enEntry, zhEntry) in zip(enSections, zhSections) {
+            XCTAssertNotEqual(enEntry.title, enEntry.title.uppercased(), "ALL-CAPS title: \(enEntry.title)")
+            let enSub = enEntry.subtitle ?? ""
+            let zhSub = zhEntry.subtitle ?? ""
+            XCTAssertFalse(enSub.isEmpty)
+            XCTAssertFalse(zhSub.isEmpty)
+            XCTAssertNotEqual(enSub, enEntry.tab.title(chinese: false))
+            XCTAssertNotEqual(zhSub, zhEntry.tab.title(chinese: true))
+            XCTAssertNotEqual(enEntry.title, zhEntry.title)
+            XCTAssertNotEqual(enSub, zhSub)
+        }
+    }
+
     func testSettingsSearchAndCycleProviderLocalizationKeys() {
         let keys = [
             "Cycle Provider",
