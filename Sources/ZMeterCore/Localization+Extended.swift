@@ -145,5 +145,25 @@ let zhMapExtended: [String: String] = [
         "出于安全考虑，此文件中的 %d 个自定义服务商接口不会被导入：%@。如需使用，请在“服务商与密钥”中手动重新填写。",
     "This file specifies a different Keychain access setting. " +
         "Your current Mac's Keychain access preference will be preserved.":
-        "此文件包含不同的钥匙串访问设置，导入时将保留当前 Mac 的钥匙串访问偏好。"
+        "此文件包含不同的钥匙串访问设置，导入时将保留当前 Mac 的钥匙串访问偏好。",
+    "Weekly usage report": "周度使用报告",
+    "WEEKLY RECAP": "周度回顾",
+    "MONTHLY RECAP": "月度回顾",
+    "This week": "本周",
+    "Last week": "上周",
+    "This month": "本月",
+    "Last month": "上月",
+    "Top Agent": "主力 Agent",
+    "Top Model": "主力模型",
+    "Peak Day": "峰值日",
+    "Cache Savings": "缓存读占比",
+    "Export Interactive HTML": "导出交互式 HTML",
+    "HTML report": "交互式 HTML 报告",
+    "Weekly HTML report": "周度 HTML 报告",
+    "Monthly HTML report": "月度 HTML 报告",
+    "7-day pace (Mon–Sun)": "7 天节奏（周一–周日）",
+    "Daily pace": "每日节奏",
+    "No usage in this period": "该周期暂无用量",
+    "Could not generate the interactive HTML report. Please try exporting again.":
+        "无法生成交互式 HTML 报告，请重试导出。"
 ]

@@ -884,7 +884,7 @@ public struct GraphJSON: Decodable, Equatable {
         public var totalCost: Double? = nil
     }
 
-    public struct TokenBreakdown: Decodable, Equatable {
+    public struct TokenBreakdown: Decodable, Equatable, Sendable {
         public var input: Int
         public var output: Int
         public var cacheRead: Int
@@ -896,7 +896,7 @@ public struct GraphJSON: Decodable, Equatable {
         }
     }
 
-    public struct Totals: Decodable, Equatable {
+    public struct Totals: Decodable, Equatable, Sendable {
         public var tokens: Int
         public var messages: Int
         public var cost: Double? = nil
@@ -1621,7 +1621,7 @@ public struct MaxDayInfo: Codable, Equatable, Sendable {
     }
 }
 
-public struct NormalizedClientRow {
+public struct NormalizedClientRow: Sendable {
     public let client: String
     public let canonicalModel: String
     public let rawModelId: String
@@ -1659,7 +1659,7 @@ public struct NormalizedClientRow {
     }
 }
 
-public struct NormalizedDay {
+public struct NormalizedDay: Sendable {
     public let date: String
     public let totals: GraphJSON.Totals
     public let rows: [NormalizedClientRow]
@@ -1707,6 +1707,8 @@ public struct UsageSnapshot {
     public let periods: [TimePeriod: PeriodSnapshot]
     /// Normalized daily contributions powering arbitrary historical period queries.
     public let dailyContributions: [NormalizedDay]
+    /// ISO calendar-week rollups over the full history, newest first
+    public let weeks: [WeekReport]
     /// calendar-month rollups over the full history, newest first
     /// (monthly export)
     public let months: [MonthReport]
@@ -1786,6 +1788,7 @@ public struct UsageSnapshot {
             all: all,
             periods: updatedPeriods,
             dailyContributions: dailyContributions,
+            weeks: weeks,
             months: months,
             years: years,
             projectUsage: projectUsage
@@ -2629,6 +2632,17 @@ public enum SnapshotBuilder {
         for i in months.indices {
             months[i].colorOrder = yearOrder[String(months[i].key.prefix(4))] ?? []
         }
+        let weekClientMessages: [(clientID: String, daily: [String: [String: Int]]?)] = [
+            (autoclawID, autoclaw?.daily.mapValues { $0.mapValues(\.messages) }),
+            (devecoID, deveco?.daily.mapValues { $0.mapValues(\.messages) }),
+            (antigravityID, antigravity?.daily.mapValues { $0.mapValues(\.messages) })
+        ]
+        let weeks = WeeklyBuilder.buildFromNormalizedDays(
+            dailyContributions,
+            clientMessages: weekClientMessages,
+            yearOrder: yearOrder,
+            calendar: calendar
+        )
         let mergedProjectUsage: ProjectUsageSummary? = if let t3Projects = t3?.projectUsage, !t3Projects.isEmpty {
             (projectUsage ?? ProjectUsageSummary()).merging(t3Projects)
         } else {
@@ -2669,6 +2683,7 @@ public enum SnapshotBuilder {
             all: all,
             periods: periods,
             dailyContributions: dailyContributions,
+            weeks: weeks,
             months: months,
             years: years,
             projectUsage: mergedProjectUsage

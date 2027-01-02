@@ -126,6 +126,40 @@ enum ExportPipeline {
         return write(data, to: url, logPrefix: logPrefix)
     }
 
+    /// Presents a save panel (or custom chooser) on `@MainActor`, then builds
+    /// and writes the payload off `@MainActor` inside `Task.detached` so large
+    /// exports never block the menu bar popover.
+    @discardableResult
+    static func saveDataAsync(
+        chooseURL: () -> URL?,
+        makeData: @escaping @Sendable () throws -> Data,
+        writeData: @escaping @Sendable (Data, URL) throws -> Void = { try $0.write(to: $1) },
+        onError: (Error) -> Void,
+        onExportStateChange: ((Bool) -> Void)? = nil
+    ) async -> URL? {
+        guard let url = chooseURL() else { return nil }
+        onExportStateChange?(true)
+        defer { onExportStateChange?(false) }
+
+        let result: Result<URL, Error> = await Task.detached(priority: .userInitiated) {
+            do {
+                let data = try makeData()
+                try writeData(data, url)
+                return .success(url)
+            } catch {
+                return .failure(error)
+            }
+        }.value
+
+        switch result {
+        case let .success(savedURL):
+            return savedURL
+        case let .failure(error):
+            onError(error)
+            return nil
+        }
+    }
+
     /// Presents a save panel (or custom chooser) on `@MainActor`, captures a
     /// `CGImage` on `@MainActor` (allowing callers to await async icon
     /// prewarming first), then encodes PNG bytes and writes them to disk off
