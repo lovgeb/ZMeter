@@ -96,6 +96,7 @@ struct DashboardView: View {
                             ),
                             searchFocusRequestID: store.settingsSearchFocusRequestID,
                             isRecordingShortcut: store.isRecordingGlobalHotkey,
+                            hasUnsavedGeneralDrafts: store.hasUnsavedGeneralDrafts,
                             hasUnsavedProviderDrafts: store.hasUnsavedProviderDrafts,
                             hasUnsavedAdvancedDrafts: store.hasUnsavedExtensionSecretDrafts,
                             onBack: {
@@ -611,6 +612,7 @@ struct DashboardView: View {
                 )
             }
             StoreObserverView<QuotaStore, _> {
+                autoRefreshConstraintBanner()
                 if !store.visibleProviderIncidents.isEmpty {
                     ProviderOutageBannerListView()
                 }

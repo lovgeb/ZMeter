@@ -112,6 +112,8 @@ final class QuotaStore: ObservableObject {
     @Published var isQuotaRefreshing = false
     @Published var quotaStatusNotice: Store.QuotaStatusNotice?
     @Published var providerOrderUndoSnapshot: ProviderOrderUndoSnapshot?
+    @Published var autoRefreshConstraintReason: AutoRefreshConstraintReason?
+    @Published var isAutoRefreshConstraintBannerDismissed = false
 
     var onQuotasDidSet: (() -> Void)?
     var onQuotaHealthDidSet: (() -> Void)?
@@ -255,6 +257,8 @@ final class SettingsStore: ObservableObject {
     @Published var settingsExtensionSecretDrafts: [String: String] = [:]
     @Published var settingsCustomEndpointDrafts: [String: CustomProviderEndpointDraft] = [:]
     @Published var settingsProviderEnvVarDrafts: [String: String] = [:]
+    @Published var settingsNetworkProxyDraft: String?
+    @Published var networkProxyProbeState: NetworkProxyProbeState = .idle
     @Published var settingsExpandedProviderKey: String?
     @Published var localAPIServerStatus: LocalAPIServerStatus = .stopped
 
